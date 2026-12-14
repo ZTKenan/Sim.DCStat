@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WFSim 贡献者积分统计</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2312151b'/%3E%3Cpath d='M6 23 L12 14 L17 19 L26 8' fill='none' stroke='%234a9eff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<meta name="description" content="WFSim 社区项目：贡献者积分统计网页版。功能有：增速、相对增速、分差、积分、区间柱、积分分布、活跃画像、全站算力。">
+<style>
+  /* 配色与类名都照 wfsim.app 主站来：变量同名、组件同名（.topbar / .brand / .ghost-btn /
+     .tag / .jump* / .seg），以后要并回主站时这套样式能直接搬过去。 */
+  :root {
+    color-scheme: dark;
+    --plane: #0e1014;
+    --surface: #171a21;
+    --panel2: #1e222b;
+    --panel3: #12151b;
+    --text: #f2f4f8;
+    --text-2: #a6adbb;
+    --muted: #6b7280;
+    --line: rgba(255,255,255,.09);
+    --accent: #4a9eff;
+    --good: #3ddc84;
+    --gold: #e8c37a;
+    --critical: #e05656;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body {
+    background: var(--plane);
+    color: var(--text);
+    font: 14px/1.45 system-ui, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ---------------------------------------------------------------- 顶栏 */
+  /* dc: 顶栏已隐藏——里面的按钮都收进了图表窗口左下角的「菜单」里 */
+  .topbar { display: none !important; }
+  .topbar {
+    position: fixed; top: 0; left: 0; right: 0; height: 46px; z-index: 100000;
+    background: var(--surface); border-bottom: 1px solid var(--line);
+  }
+  .topbar-inner {
+    max-width: 1180px; height: 100%; margin: 0 auto; padding: 0 14px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .brand {
+    margin: 0; display: flex; align-items: baseline; gap: 6px;
+    font-size: 14px; font-weight: 600; white-space: nowrap;
+  }
+  .brand .logo { color: var(--gold); font-weight: 700; letter-spacing: .2px; }
+  .brand .sub { color: var(--text-2); font-weight: 500; font-size: 13px; }
+  .spacer { flex: 1 1 auto; }
+  .muted { color: var(--muted); }
+
+  #status {
+    font-size: 12px; color: var(--text-2); min-width: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  #status b { color: var(--text); font-weight: 600; }
+  #status .badge {
+    display: inline-flex; align-items: center; height: 18px; margin-left: 6px; padding: 0 7px;
+    border: 1px solid var(--line); border-radius: 999px; background: var(--plane);
+    color: var(--text-2); font-size: 10.5px; line-height: 1; vertical-align: 1px;
+  }
+
+  .ghost-btn {
+    flex: 0 0 auto; background: transparent; border: 1px solid var(--line); color: var(--text);
+    border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 12px; cursor: pointer;
+    white-space: nowrap;
+  }
+  .ghost-btn:hover { background: var(--plane); }
+  .ghost-btn:active { transform: translateY(1px); }
+  /* 顶栏的下载按钮是 <a>，样式跟 .ghost-btn 保持一致 */
+  a.ghost-btn { display: inline-flex; align-items: center; text-decoration: none; }
+  .ghost-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .ghost-btn.primary:hover { background: var(--accent); filter: brightness(1.08); }
+  .ghost-btn.danger:hover { border-color: var(--critical); color: var(--critical); }
+  /* 导入 / 清空这类写操作只在本机访问时出现（由 shim 按服务端返回的 local 决定） */
+  .ghost-btn.local-only { display: none; }
+
+  /* main 只是语义容器：里面的说明卡片是 fixed 浮层，隐藏榜单自己 display:none。
+     不能给 main 设 display:none，那会把说明卡片一起藏掉。 */
+  main { display: contents; }
+
+  /* ---------------------------------------------------------------- 说明卡片 */
+  #hint { display: none; }
+  #hint.show {
+    display: block; position: fixed; top: 10px; right: 14px;
+    width: min(620px, calc(100vw - 28px)); max-height: calc(100vh - 20px); overflow: auto;
+    z-index: 100001; padding: 14px 16px;
+    background: color-mix(in srgb, var(--panel2) 92%, transparent);
+    backdrop-filter: blur(10px);
+    border: 1px solid var(--line); border-radius: 12px;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, .32);
+  }
+  #hint h2 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--text); }
+  #hint h3 {
+    margin: 14px 0 4px; font-size: 11.5px; font-weight: 600; letter-spacing: .04em;
+    text-transform: none; color: var(--muted);
+  }
+  #hint p, #hint li, #hint .row { color: var(--text-2); font-size: 12.5px; }
+  #hint b { color: var(--text); font-weight: 600; }
+  #hint .k { color: var(--accent); }
+  #hint code {
+    background: var(--panel3); border: 1px solid var(--line); border-radius: 5px;
+    padding: 0 4px; color: var(--text); font-size: 11.5px;
+  }
+  #hint ul { margin: 4px 0 0; padding-left: 18px; }
+  #hint li { margin: 3px 0; }
+  #hint .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: baseline; }
+  #hint .tip { color: var(--muted); }
+
+  /* ---------------------------------------------------------------- 浮动提示 */
+  #toast {
+    position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%) translateY(10px);
+    background: var(--panel2); border: 1px solid var(--line); color: var(--text);
+    border-radius: 10px; padding: 8px 14px; font-size: 12.5px; z-index: 100002;
+    opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, .32); max-width: 80vw;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  /* 隐藏的榜单 DOM：脚本会从这里读名字（.rank-list .rank-row .rank-name/.rank-pts） */
+  #dc-board { position: absolute; left: -99999px; top: 0; width: 10px; height: 10px; overflow: hidden; }
+
+  /* ---------------------------------------------------------------- 窄屏（手机） */
+  /* 顶上那一排按钮在 390 宽的机型上会挤出屏幕（实测 total 635px），改成可横向滑动；
+     品牌副标题、说明卡片宽度一并收一档。 */
+  @media (max-width: 720px) {
+    .topbar-inner { gap: 6px; padding: 0 8px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+    .topbar-inner::-webkit-scrollbar { display: none; }
+    .brand .sub { display: none; }
+    .brand { font-size: 13px; }
+    .ghost-btn { padding: 4px 8px; font-size: 11.5px; }
+    #hint.show { top: 10px; right: 8px; left: 8px; width: auto; max-height: calc(100vh - 20px); }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <h1 class="brand"><span class="logo">WFSim</span><span class="sub">贡献者积分统计</span></h1>
+    <span id="status">正在连接服务器…</span>
+    <span class="spacer"></span>
+    <button id="btn-hint" class="ghost-btn" title="显示这份说明（Esc 或再点一次关闭）">说明</button>
+    <button id="btn-refresh" class="ghost-btn primary" title="立刻从服务器取一次最新数据">刷新</button>
+    <button id="btn-export" class="ghost-btn" title="导出服务端全部历史（脚本 1.74 的 v2 格式，含名字映射与当日 key 映射）">导出 JSON</button>
+    <button id="btn-import" class="ghost-btn local-only" title="导入脚本导出的 JSON（v2 外壳或旧的裸数组都认），写进服务端">导入 JSON</button>
+    <button id="btn-reset-ui" class="ghost-btn" title="把图表窗口的位置和大小恢复成默认">重置面板</button>
+    <button id="btn-clear" class="ghost-btn danger local-only" title="清空服务端保存的历史快照">清空历史</button>
+    <a id="btn-script" class="ghost-btn" href="/download/wfsim-contrib-stats.user.js" download="WFSim 贡献者积分统计.user.js" title="下载原始油猴脚本（装到 Tampermonkey / Violentmonkey 后用）">油猴脚本</a>
+    <input type="file" id="file-input" accept=".json,application/json" hidden>
+  </div>
+</header>
+
+<main>
+  <div id="hint">
+    <h2>网站说明</h2>
+    <div class="row">
+      <b>数据来源</b>：
+      <span><code>https://cdn.wfsim.app/stats/contributors.json</code></span>数据的获取与处理已获得开发者授权。
+    </div>
+    <ul>
+      <li>本站是WFSim（<a href="https://wfsim.app" target="_blank">wfsim.app</a>）的社区项目，下文所述的“服务器”均指本网站开发者（季·术宅）个人的服务器，而非上游的WFSim。</li>
+      <li>历史快照由<b>服务器</b>每 <span class="k">10 分钟</span>采集一次并存在服务端。匿名用户的跨天匹配根据积分与积分增速推测。</li>
+      <li>网页默认只载入最近 <span class="k">30 天</span>的数据；服务端存得比这久（7 天内全留、7~90 天按小时、更早按 6 小时）。想在图上看到更早的，点图表「<b>菜单 ▾</b>」里的「<b>载入全部历史数据</b>」，之后一直生效；再点一次改回 30 天。</li>
+    </ul>
+
+    <h3>面板左下角「菜单」</h3>
+    <ul>
+      <li><b>下载油猴脚本</b>：菜单里这一项，下载 <code>.user.js</code>，装进 Tampermonkey / Violentmonkey 就能在 wfsim.app 的贡献者页面直接看同一份图表。下载的是<b>已内置同样的修正</b>的版本（按 profile 认人、配色对齐主站、面板居中、记住视图/榜单页签、对数轴按需启用等），不是上游原版。</li>
+      <li><b>说明</b>：就是这张卡片。再点一次或按 <code>Esc</code> 关闭。</li>
+      <li><b>刷新数据</b>：立刻尝试更新数据，上游数据源未更新时则图像不会变化。</li>
+      <li><b>导出数据</b>：把服务端历史导出成脚本认识的 v2 格式，可供脚本版导入。下载前会先按<b>采样间隔</b>（10 分钟）抽稀——同一个采样间隔内只留最后一条，文件更小。</li>
+      <li><b>重置面板位置</b>：把图表窗口的<b>位置和大小</b>恢复成默认——默认是居中、最宽 1180px、铺满可视高度。你自己拖过标题栏、或者拉过右下角之后，窗口会记住你的位置，改浏览器大小时只做边界钳制（不会弹回默认）；想回到默认就点它。</li>
+    </ul>
+
+    <h3>图表窗口</h3>
+    <ul>
+      <li>「菜单 ▾」里有<b>「匿名备注」</b>（给某个名次起备注名，只存在你自己浏览器里）和<b>「载入全部历史数据」</b>（把窗口从默认 30 天切到全部，再点一次切回）。油猴脚本版还有「加速豁免」和「采样间隔」两项功能可自行配置。</li>
+      <li>右下角「<b>记录点</b>」按钮：左键单击记录当前时间选区的起点，作为本设备的默认值，右键清除。分差、积分模式共用一个记录点，其余支持的模式共用另一个。</li>
+      <li>用户筛选滑块、按钮：用面板顶部的「展示第 A 到 B 名」滑块筛选当前榜单的用户，记录每个榜单的前20名；拖动模式栏可移动面板（油猴脚本版就有的功能）；拖动右下角可以更改面板尺寸。想恢复「居中铺满」就在菜单里点<b>重置面板位置</b>。</p>
+  </div>
+</main>
+
+<div id="dc-board"><div class="rank-list" id="dc-rank-list"></div></div>
+<div id="toast"></div>
+
+<!-- shim 先跑：补 GM 接口、铺好面板几何、从 /api/bootstrap 取共享历史写进 localStorage，
+     然后才动态加载脚本本体（脚本是同步立即初始化的，早于数据写入就画不出东西） -->
+<script src="/shim.js?v=20261212h"></script>
+</body>
+</html>

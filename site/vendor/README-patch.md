@@ -1,0 +1,191 @@
+# vendor/wfsim-userscript.js 的部署端补丁
+
+`wfsim-userscript.js` 是油猴脚本 `WFSim 贡献者积分统计.user.js`（上游 **v1.74**，7897 行）的拷贝，
+**由 `apply-patch.js` 从 `wfsim-userscript.orig.js` 自动生成，不要手改**——手改下次重新生成就被覆盖了。
+
+```
+cd "C:\Program Files\nginx-1.29.5\dc-site\vendor"
+node apply-patch.js
+```
+
+脚本用「锚点必须恰好命中 1 次」的硬匹配：上游一改、锚点对不上就直接
+`[FAIL] 锚点…出现 N 次` 退出，不会写出半成品。升级上游的流程：
+覆盖 `wfsim-userscript.orig.js` → 跑 `node apply-patch.js` → 报锚点失败就按提示改锚点 → 再跑一遍。
+
+补丁一共 10 组，全部标了 `★ 部署端改动（dc.jiuuvd.cn）`：
+
+| # | 位置 | 改什么 | 为什么 |
+| - | ---- | ------ | ------ |
+| A | `drawRatioChart` | `userDeltas == 0` 时不记 0，留 `null` | 相对增速别每隔半小时扎到底 |
+| B | 数据菜单「导入数据…」 | 转调 `window.__dcPanelImport()` | 历史在服务端，脚本自带导入只写 localStorage |
+| C | 数据菜单「导出数据…」 | 转调 `window.__dcPanelExport()` | 导出走 `/api/export`（v2 外壳，带 names/keys） |
+| D | 注入的 `#wfsim-hb-style` | tab 改成主站胶囊用色（颜色全部变量化） | 和 wfsim.app 的深色风格一致 |
+| E | `generatePalette()` 起始色 | 换成主站 --s1…--s8 折线色 | 折线配色跟主站一致 |
+| F | 脚本里的硬编码色值 | 统一替换为主站 design token（共 234 处） | 时间轴/图例/弹窗/标注都是同一套灰蓝 |
+| G | 增速纵轴常量 | `RATE_LOGLINE`/`RATE_COMPTOP` → 2000/2000、`RATE_COMP_PCT` → 1.0、对数刻度补 2.5k | 2k 以下统一线性、以上按需对数 |
+| H | `UI_KEY` | `wfsim-hist-ui-v1` → `wfsim-hist-ui-v2` | 旧存档可能是偏左的几何，换键重新取居中默认值 |
+| I | `drawRankChart` 增速轴 | 对数段「按需」启用 + yAt/刻度分支改看 `rateUseLog` | 最大值只比 2k 多一点点时不该切出 20% 对数区 |
+| J | 脚本末尾 | 暴露 `window.__dcSetView({view,scope,from,to,spanHours,useLeftMark})` | 截图/QQ 机器人/自动化要一次性设置视图+榜单+名次+时间窗 |
+
+
+`wfsim-userscript.orig.js` 是没打补丁的同一版上游原版（v1.74），留作对照 / 回滚：
+
+```powershell
+Copy-Item "C:\Program Files\nginx-1.29.5\dc-site\vendor\wfsim-userscript.orig.js" `
+          "C:\Program Files\nginx-1.29.5\dc-site\vendor\wfsim-userscript.js" -Force
+```
+
+对照上游新版时注意行尾：上游文件是 LF，直接 `diff` 会因为行尾差异整篇不同，
+要用 `diff --strip-trailing-cr -u wfsim-userscript.orig.js "<上游文件>"`。
+
+## 补丁 A：相对增速别掉 0
+
+原逻辑在这段（v1.74 的 2916 行附近）：
+
+```js
+if (totalGlobalDelta > 0) {
+    for (var b = 0; b < ids.length; b++) {
+        var pid2 = ids[b];
+        series[b][i] = Math.min(100, (userDeltas[pid2] / totalGlobalDelta) * 100);
+    }
+}
+```
+
+`userDeltas[pid]` 只有「相邻两个快照之间该用户涨分、折算每分钟不超过 2000 分、且不是故障补分段」时才累加。
+所以 `userDeltas == 0` 有几种完全不同的含义，而它们全被画成了同一个 0%：
+
+1. **测不到**：这一小时每一段都因为超过 2000 分/分钟被当成补分剔除（采样间隔 30 分钟时涨 6 万分就触发）；
+2. **停更**：这个人这段时间根本没涨分（退坑账号，分数卡死不动，比如导入数据里的 id 5）；
+3. **掉分**：清榜 / 跨天 id 接续造成的负增量，也被丢弃。
+
+数据体检（927 条服务端快照，最近 3 天 225 点）：id 2 的 15 个 0 全是「超上限剔除」，id 4 的 63 个 0 多数是
+「这段没涨分」，id 5 恒为 0（停更）。同一算法在原始导出样本上 11.9% 的 0、在服务端数据上 12.3%，说明算法同源，
+0 来自数据本身。
+
+改成：
+
+```diff
+             if (totalGlobalDelta > 0) {
+                 for (var b = 0; b < ids.length; b++) {
+                     var pid2 = ids[b];
++                    // ★ 部署端改动（dc.jiuuvd.cn）：这一小时里该用户没有任何「可信增量」时不再记 0。
++                    //   0 会被画成一条直落到底的竖线，看起来像「占比为零」；留空让前后点直接连过去。
++                    //   常见成因：单段增速超过 2000 分/分钟被当成补分剔除、清榜/跨天造成的 id 错配、
++                    //   或者这个人本来就停更（这种情况整条线都不会再画出来）。
++                    if (!(userDeltas[pid2] > 0)) continue;
+                     series[b][i] = Math.min(100, (userDeltas[pid2] / totalGlobalDelta) * 100);
+                 }
+             }
+```
+
+脚本本来就把 `null` 当「这点没数据」：画线时跳过、用前后有效点连过去，间隔超过 `DASH_GAP_MS`（3 小时）才画虚线跨接。
+
+## 补丁 B / C：面板里的「导入数据…」「导出数据…」改走服务端
+
+v1.74 在「数据 ▾」菜单里加了「导入数据…」。脚本自带的 `applyImport()` 只写 localStorage，
+而这个站点的历史每 10 分钟会从 `/api/bootstrap` 覆盖回来——本地导入的数据下次刷新就没了。
+所以把这两个菜单项转调 shim 里的钩子：
+
+```diff
+             importMi.addEventListener('click', function (ev) {
+                 ev.stopPropagation();
+                 openDataMenu(false);
++                if (typeof window.__dcPanelImport === 'function') { window.__dcPanelImport(); return; }
+                 pickHistoryFile();
+             });
+```
+
+```diff
+         dataMenuEl.querySelector('[data-mi="export"]').addEventListener('click', function (ev) {
+             ev.stopPropagation();
+             openDataMenu(false);
++            if (typeof window.__dcPanelExport === 'function') { window.__dcPanelExport(); return; }
+```
+
+`dc-site/shim.js` 里：
+
+- `window.__dcPanelImport` = 非本机直接提示「导入只允许在本机」；本机则点顶栏那个文件选择框，
+  走的是 `POST /api/import`（带预览对话框：文件 / 快照数 / 时间跨度 / 名字映射 / 当日映射 / 服务端现有条数）。
+- `window.__dcPanelExport` = 直接 `doExport()`，取 `/api/export` 的 v2 外壳。
+
+## 补丁 D / E / F：把面板配色换成主站那套
+
+⚠ 面板的**外部**（卡片、标题栏、菜单、按钮）在 `dc-site/shim.js` 的 `PANEL_CSS` 里改，不改脚本；
+这里动的只是脚本**内部绘制**出来的颜色：注入的 tab 样式、折线调色板、以及散落在绘图代码里的硬编码色值。
+
+D. 注入样式里 `.wfsim-tab / .wfsim-hb` 整块替换成主站胶囊（颜色全部走 `var(--line)` 这类变量）：
+
+```css
+.wfsim-hb{border:1px solid var(--line);border-radius:999px;background:var(--panel2);color:var(--text-2)}
+.wfsim-tab{border-radius:999px;padding:3px 11px;background:var(--panel2);border:1px solid var(--line);color:var(--text-2)}
+.wfsim-tab.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+```
+
+E. 折线调色板的起始色（原来只有一支金色 `hslToHex(38,78,60)`，其余由贪心最远点采样自动补）：
+
+```diff
+-    var chosen = [hslToHex(38, 78, 60)];
++    var chosen = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#008300', '#9085e9', '#e66767'];
+```
+
+F. 脚本里 234 处硬编码色值一次性替换成主站 token，例如：
+`#c9a24a→#4a9eff`（26 处）、`#f1cf84→#e8eaee`（41 处）、`#9c927f→#8b93a3`（53 处）、
+`#6b5a2b→#2c323d`（15 处）、`rgba(201,162,74,…)→rgba(74,158,255,…)`（9 处，时间轴/标注虚线）、
+`#a5dc86→#3ddc84`、`#ff6b6b→#e05656`。完整映射表见 `apply-patch.js` 里的 `COLOR_MAP`。
+
+## 补丁 G / I：增速纵轴（2k 以下线性、以上按需对数）
+
+G 把三处常量改成主线性的形态：
+
+```diff
+-    var RATE_LOGLINE = 2400;   // 对数段起点
+-    var RATE_COMPTOP = 1200;   // 压缩段顶点
++    var RATE_LOGLINE = 2000;   // dc: 2k 以下统一线性，以上按需对数
++    var RATE_COMPTOP = 2000;   // dc: 压缩段取消（与对数线同值，配合下面 COMP_PCT=1）
+-    var RATE_COMP_PCT = 0.30;
++    var RATE_COMP_PCT = 1.0;   // dc: 不再压缩，0~2000 铺满线性段
+```
+
+I 再把「什么时候切对数段」改成按需——先算纯线性时 2000 以上那截要占多少高度：
+
+```js
+var dcNeed = rateDataMax > RATE_LOGLINE
+    ? (rateDataMax - RATE_LOGLINE) / rateDataMax : 0;
+rateUseLog = dcNeed > 0.10;            // 只超出一点点就用纯线性
+rateLogTopH = rateUseLog
+    ? plotH * Math.min(RATE_LOG_PCT, Math.max(0.08, dcNeed)) : 0;
+```
+
+同时把 `yAt` 与刻度里「无压缩段 ⇒ 线性到底」的判断从 `!rateUseComp` 改成 `!rateUseLog`：
+`RATE_COMP_PCT = 1.0` 之后 `rateCompH == plotH`，若仍按 `rateUseComp` 走第三分支，
+2000 以上的点会全部贴顶。
+
+实测（plotH=600）：max=2100 → 纯线性；max=2222 → 纯线性；max=2400 → 对数区 16.7%；max=6000 → 对数区封顶 20%。
+
+## 补丁 J：`window.__dcSetView(opts)`
+
+脚本的 `viewMode` / `scopeMode` / `showFrom` / `showTo` / `viewSpanMs` 都在 IIFE 里，外面拿不到。
+J 在 `window.wfsimStorage = storageInfo;` 之后挂了一个一次性设置函数：
+
+```js
+window.__dcSetView = function (opts) {
+    opts = opts || {};
+    if (opts.view) 点 [data-view="…"] 按钮
+    if (opts.scope) 点 [data-scope="…"] 按钮
+    if (opts.from || opts.to) 写 showFrom/showTo + #-from/#-to 的 value + #-fromv/#-tov 文字
+    if (opts.spanHours > 0) { viewSpanMs = spanHours*3600e3; viewEndT = null;
+                             followLatest = true; leftMarkTemp[slot] = null; }  // 屏蔽记录点
+    else if (opts.useLeftMark !== false) delete leftMarkTemp[slot];            // 回到记录点
+    render(lastRenderHistory);
+};
+```
+
+页面侧入口是 `?view=&scope=&range=&span=`（见 `DC-SITE-README.md` 的「截图参数」一节），
+`shim.js` 解析完会调它，并在 `window.__dcViewApplied` 留下应用记录供截图侧轮询。
+
+## 注意
+
+- `dc.jiuuvd.cn.conf` 里 `/vendor/` 特意设成 `Cache-Control: no-cache`（走 ETag/304 校验），
+  改完补丁刷新页面就能生效，不用担心浏览器拿着 600 秒的旧缓存。
+- 补丁 A 只动「相对增速」的数值计算，其它视图（增速 / 分差 / 积分 / 区间柱 / 积分分布 / 活跃画像 / 全站算力）不受影响。
+- 补丁 B / C 只改菜单项的去向；脚本面板自己采到的样本仍然写 localStorage（那是本地缓存，服务端是唯一真源）。
