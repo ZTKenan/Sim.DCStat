@@ -3,7 +3,8 @@
  * node merge-split-ids.js         写回（自动备份）
  */
 const fs = require('fs');
-const FILE = process.env.DC_DATA || process.argv[2] || 'data/dc-data.json';
+const path = require('path');
+const FILE = process.env.DC_DATA || process.argv[2] || path.join(__dirname, '..', 'data', 'dc-data.json');
 const DRY = process.argv.includes('--dry');
 const st = JSON.parse(fs.readFileSync(FILE, 'utf8'));
 const es = st.entries;

@@ -7,7 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const FILE = process.env.DC_DATA || process.argv[2] || 'data/dc-data.json';
+const FILE = process.env.DC_DATA || process.argv[2] || path.join(__dirname, '..', 'data', 'dc-data.json');
 const DRY = process.argv.includes('--dry');
 
 const st = JSON.parse(fs.readFileSync(FILE, 'utf8'));

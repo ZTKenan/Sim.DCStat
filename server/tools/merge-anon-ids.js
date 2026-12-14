@@ -7,7 +7,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const DATA = path.join(__dirname, 'data', 'dc-data.json');
+const DATA = path.join(__dirname, '..', 'data', 'dc-data.json');
 const dry = process.argv.includes('--dry');
 
 const raw = JSON.parse(fs.readFileSync(DATA, 'utf8'));
@@ -75,7 +75,7 @@ for (const l of links.slice(0, 40)) console.log(`  ${l.id} -> ${l.old} (dp=${l.d
 if (dry) { console.log('[dry] 不写文件'); process.exit(0); }
 
 const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
-const bak = path.join(__dirname, 'data', `dc-data.before-anon-merge-${stamp}.json`);
+const bak = path.join(__dirname, '..', 'data', `dc-data.before-anon-merge-${stamp}.json`);
 fs.copyFileSync(DATA, bak);
 
 // 关键：把 key→id / profile→id 映射里指向「已合并掉的新 id」的值改回旧 id，

@@ -1,4 +1,4 @@
-const s = require(process.env.DC_DATA || process.argv[2] || 'data/dc-data.json');
+const s = require(process.env.DC_DATA || process.argv[2] || require('path').join(__dirname, '..', 'data', 'dc-data.json'));
 const es = s.entries;
 
 // 1. 快照内 id 重复
