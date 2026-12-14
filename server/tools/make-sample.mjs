@@ -1,44 +1,67 @@
-// Generates dcstat/server/data/sample.json — a synthetic 30-day, 6-hour-granularity
-// history for twenty fictional contributors. No real names, profiles or points are used.
-// Run: node tools/make-sample.mjs
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+// Generates server/data/sample.json for the audit demo.
+//
+// The service samples every ten minutes (DC_SAMPLE_MS, ten minutes by
+// default), and the page derives its time axis and growth rate from that
+// interval. A demo history that is thinner than one interval per point makes
+// the chart render empty, so this generator emits one snapshot per interval
+// and never reuses a timestamp.
+//
+// Output is deterministic: the same seed always writes the same bytes.
+
+import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const out = join(here, "..", "data", "sample.json");
-const DAY = 86400 * 1000;
-const STEP = 6 * 3600 * 1000;
-const USERS = 20;
-const DAYS = 30;
+const SAMPLE_MS = 600_000;
+const SNAPSHOTS = 288;                       // 48 hours at one snapshot per interval
+const ACCOUNTS = 20;
+const END_T = Date.UTC(2026, 11, 14, 8, 0, 0); // fixed so output stays reproducible
+const SEED = 0x5eed_2026;
 
-// Deterministic pseudo-random so the sample is reproducible.
-let seed = 20261213;
-const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 0x100000000);
+const rand = (() => {
+  let s = SEED >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+})();
+
+const base = [];
+const rate = [];
+for (let a = 0; a < ACCOUNTS; a++) {
+  const rank = 1 - a / ACCOUNTS;             // earlier accounts are the steady climbers
+  base.push(Math.round(500_000 + rand() * 110_000_000));
+  rate.push(Math.round(200 + rank * (3000 * rand() + 2500))); // points per snapshot
+}
 
 const names = {};
 const idMap = {};
-for (let id = 0; id < USERS; id += 1) {
-  names[String(id)] = `Volunteer ${String(id + 1).padStart(2, "0")}`;
-  idMap[`sample-${id}`] = id;
+for (let a = 0; a < ACCOUNTS; a++) {
+  names[a] = `Volunteer ${String(a + 1).padStart(2, "0")}`;
+  idMap[`sample-${a}`] = a;
 }
 
-const start = Math.floor(Date.now() / STEP) * STEP - DAYS * DAY;
-const score = new Array(USERS).fill(0).map(() => 1_000_000 + rnd() * 9_000_000);
 const entries = [];
-for (let t = start; t <= Date.now(); t += STEP) {
-  for (let id = 0; id < USERS; id += 1) score[id] += rnd() * 120_000;
-  const order = [...score.keys()].sort((a, b) => score[b] - score[a]);
-  entries.push({
-    t,
-    p: order.map((id) => Math.round(score[id])),
-    i: order,
-  });
+const points = base.slice();
+const energy = base.map(() => 1);            // slow random walk of each account's activity
+for (let n = 0; n < SNAPSHOTS; n++) {
+  const t = END_T - (SNAPSHOTS - 1 - n) * SAMPLE_MS;
+  for (let a = 0; a < ACCOUNTS; a++) {
+    energy[a] = Math.min(2.6, Math.max(0.25, energy[a] + (rand() - 0.5) * 0.18));
+    const inc = rate[a] * energy[a] * (0.6 + rand() * 0.8);
+    points[a] += Math.round(inc / 10) * 10;
+  }
+  const order = points
+    .map((pts, a) => ({ pts, a }))
+    .sort((x, y) => y.pts - x.pts || x.a - y.a)
+    .slice(0, 20);
+  entries.push({ t, p: order.map((o) => o.pts), i: order.map((o) => o.a) });
 }
 
-const payload = {
+const lastT = entries[entries.length - 1].t;
+const out = {
   v: 2,
-  nextId: USERS,
+  nextId: ACCOUNTS,
   idMap,
   profiles: {},
   names,
@@ -48,14 +71,15 @@ const payload = {
   loglineAt: 0,
   entries,
   engineEvents: [],
-  engineInfo: null,
-  engineUpdatedAt: 0,
-  lastSampleAt: entries.at(-1).t,
-  upstreamAt: new Date(entries.at(-1).t).toISOString(),
-  upstreamDay: new Date(entries.at(-1).t).toISOString().slice(0, 10),
+  engineInfo: {},
+  engineUpdatedAt: lastT,
+  lastSampleAt: lastT,
+  upstreamAt: new Date(lastT).toISOString(),
+  upstreamDay: new Date(lastT).toISOString().slice(0, 10),
   lastError: null,
 };
 
-mkdirSync(dirname(out), { recursive: true });
-writeFileSync(out, JSON.stringify(payload), "utf8");
-console.log(`wrote ${out}: ${entries.length} samples, ${USERS} users`);
+const here = dirname(fileURLToPath(import.meta.url));
+const target = join(here, "..", "data", "sample.json");
+writeFileSync(target, `${JSON.stringify(out)}\n`);
+console.log(`wrote ${target}: ${entries.length} snapshots, ${ACCOUNTS} accounts`);
