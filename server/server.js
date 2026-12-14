@@ -132,6 +132,7 @@ function loadState() {
 
 let saveTimer = null;
 function save(now = false) {
+    if (process.env.DC_DEMO === '1') return; // the demo keeps its bundled sample read-only
     if (saveTimer && !now) return;
     if (!now) {
         saveTimer = setTimeout(() => { saveTimer = null; save(true); }, 800);
