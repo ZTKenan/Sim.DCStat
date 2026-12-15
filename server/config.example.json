@@ -1,0 +1,12 @@
+{
+    "host": "127.0.0.1",
+    "port": 40111,
+    "dataFile": "server/data/dc-data.json",
+    "logFile": "server/data/server.log",
+    "upstream": "https://cdn.wfsim.app/stats/contributors.json",
+    "engineUrl": "https://wfsim.app/release.json",
+    "enginePollMs": 300000,
+    "sampleMs": 600000,
+    "allowOrigins": ["https://wfsim.app", "https://www.wfsim.app"],
+    "demo": false
+}

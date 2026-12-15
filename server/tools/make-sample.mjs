@@ -47,11 +47,12 @@ for (let n = 0; n < SNAPSHOTS; n += 1) {
 }
 
 const payload = {
-  v: 2,
+  v: 3,
   nextId: USERS,
   idMap,
   profiles: {},
   names,
+  curves: {},
   leftmarks: {},
   leftmarksAt: 0,
   logline: null,

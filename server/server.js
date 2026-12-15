@@ -1,976 +1,112 @@
 'use strict';
 /**
- * WFSim 贡献者积分统计 —— 服务端采集 + 共享历史接口
+ * WFSim 贡献者积分统计 —— 只读 HTTP 服务
  *
- * 目的：历史快照统一存在服务器上，所有访客看到的是同一份数据。
- *   · 每 10 分钟抓一次 https://cdn.wfsim.app/stats/contributors.json
- *   · 快照格式与油猴脚本导出的 JSON 完全一致（{t,p,w,r,g,i,...}），可直接互相导入导出
- *   · 只在局域网/本机回环地址上开放「导入 / 清空 / 强制采样」这类写操作
+ * 只提供 GET 接口和静态页面；任何会改数据的动作都在本机用 tools/dc.js 完成
+ * （导入 / 清空 / 记录点 / 纵轴分界 / 强制采样），所以对外端口不需要写权限。
  *
- * 运行：node server.js（由 nssm 注册成 Windows 服务 dc-wfsim-stats）
+ * 运行：node server.js [--config path/to/config.json]
+ * 上游 demo：config.json 里 "demo": true 或 DC_DEMO=1 —— 只发随仓库附带的样本，不碰上游、不写盘。
+ * 配置字段见 config.js 的 DEFAULTS 与 config.example.json。
  */
 
 const http = require('http');
-const https = require('https');
 const fs = require('fs');
 const path = require('path');
-
-const ROOT = __dirname;
-const SITE_DIR = process.env.DC_SITE ? path.resolve(process.env.DC_SITE) : path.resolve(ROOT, '..', 'site');
-const DATA_DIR = path.join(ROOT, 'data');
-const DATA_FILE = process.env.DC_DATA ? path.resolve(process.env.DC_DATA) : path.join(DATA_DIR, 'dc-data.json');
-const LOG_FILE = path.join(DATA_DIR, 'server.log');
-
-const PORT = Number(process.env.DC_PORT || 40111);
-const HOST = process.env.DC_HOST || '127.0.0.1';
-const UPSTREAM = process.env.DC_UPSTREAM || 'https://cdn.wfsim.app/stats/contributors.json';
-const SAMPLE_MS = Math.max(60e3, Number(process.env.DC_SAMPLE_MS || 10 * 60 * 1000));
-
-const TOP_N = 20;               // 总榜/周榜/月榜各取前 N 名记为快照成员（与脚本一致）
-const KEEP_RAW_DAYS = 7;        // 最近 7 天保留全部采样
-const KEEP_FINE_DAYS = 90;      // 90 天以内按小时抽稀，更早按 6 小时
-const KEEP_DAYS = 400;          // 最多留 400 天
-const BOOTSTRAP_DAYS = 30;      // /api/bootstrap 默认只发最近 30 天（?days=0 表示全部）
-const DUP_HEARTBEAT_MS = 6 * 3600e3;
-const MAX_BODY = 64 * 1024 * 1024;
-const CACHE_MS = 20e3;          // /api/contributors 上游缓存
-const ENGINE_URL = process.env.DC_ENGINE_URL || 'https://wfsim.app/release.json';
-const ENGINE_RELEASES_URL = 'https://api.github.com/repos/superexboom/simfleet/releases?per_page=40';
-const ENGINE_POLL_MS = Math.max(60e3, Number(process.env.DC_ENGINE_POLL_MS || 5 * 60 * 1000));
-
-// ---------------------------------------------------------------- 日志
-
-function log(...args) {
-    const line = new Date().toISOString() + ' ' + args.map(a => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ');
-    console.log(line);
-    try {
-        fs.mkdirSync(DATA_DIR, { recursive: true });
-        if (fs.existsSync(LOG_FILE) && fs.statSync(LOG_FILE).size > 4 * 1024 * 1024) {
-            fs.renameSync(LOG_FILE, LOG_FILE + '.1');
-        }
-        fs.appendFileSync(LOG_FILE, line + '\n');
-    } catch (e) { /* 日志失败不影响主流程 */ }
-}
-
-// ---------------------------------------------------------------- 状态
-
-const state = {
-    v: 2,
-    nextId: 0,
-    idMap: {},          // 上游 key -> 稳定整数 id
-    profiles: {},       // 上游 profile -> 稳定整数 id（改名 / key 每日轮换都不会断）
-    names: {},          // id -> 用户名（导出 v2 的 names 表；导入时以文件为准）
-    leftmarks: {},      // 记录点（左界）：slot('rate|total' 等) -> 时间戳，本机设置后给所有人当默认值
-    leftmarksAt: 0,     // 记录点最后一次更新时间
-    logline: null,      // 增速纵轴「线性/对数」分界（分/分钟），本机设置后给所有访客当默认值
-    loglineAt: 0,       // 分界最后一次更新时间
-    entries: [],        // 快照数组，按 t 升序
-    engineEvents: [],   // 计算引擎事件（native release 发布时间 / 未就绪的上游更新）
-    engineInfo: null,   // 最近一次引擎检查：上游版本、已发布 native、是否回退
-    engineUpdatedAt: 0,
-    lastSampleAt: 0,
-    lastError: null,
-    upstreamAt: null,   // 上游榜单的更新时间（接口里的 at 字段）
-    upstreamDay: null,
-    createdAt: Date.now()
-};
-
-/**
- * 上游偶尔会返回「整张榜分数全是 0」的坏快照（2026-11-11 08:43、11-12 00:37 这类），
- * 画出来是一条贴底的假线，而且会把增速 / 相对增速的窗口算歪，所以直接丢弃。
- */
-function isZeroSnapshot(p) {
-    if (!Array.isArray(p) || !p.length) return false;
-    for (const v of p) if (Number(v) > 0) return false;
-    return true;
-}
-
-function sanitizeEngineEvents(events) {
-    const list = Array.isArray(events) ? events : [];
-    const nativeFirst = Object.create(null);
-    for (const e of list) {
-        if (!e || e.kind !== 'native' || !e.engine) continue;
-        if (nativeFirst[e.engine] == null || e.t < nativeFirst[e.engine]) nativeFirst[e.engine] = e.t;
-    }
-    // native 已经先于该 upstream 事件发布时，这条 upstream 只是重启后的补记噪声
-    return list.filter(e => !(e && e.kind === 'upstream' && e.engine &&
-        nativeFirst[e.engine] != null && e.t > nativeFirst[e.engine]));
-}
-
-function loadState() {
-    try {
-        if (!fs.existsSync(DATA_FILE)) return;
-        const raw = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-        if (!raw || !Array.isArray(raw.entries)) return;
-        const before = raw.entries.length;
-        state.entries = raw.entries.filter(e => e && typeof e.t === 'number' && Array.isArray(e.p) && !isZeroSnapshot(e.p));
-        if (before !== state.entries.length) log('[load] 丢弃全 0 坏快照 ' + (before - state.entries.length) + ' 条');
-        const loadedEngineEvents = Array.isArray(raw.engineEvents) ? raw.engineEvents.filter(e => e && e.id && typeof e.t === 'number') : [];
-        state.engineEvents = sanitizeEngineEvents(loadedEngineEvents);
-        if (loadedEngineEvents.length !== state.engineEvents.length) {
-            log('[engine] 清理 ' + (loadedEngineEvents.length - state.engineEvents.length) + ' 条 native 已发布后的 upstream 补记');
-        }
-        state.engineInfo = raw.engineInfo && typeof raw.engineInfo === 'object' ? raw.engineInfo : null;
-        state.engineUpdatedAt = Number(raw.engineUpdatedAt) || 0;
-        state.idMap = raw.idMap && typeof raw.idMap === 'object' ? raw.idMap : {};
-        state.profiles = raw.profiles && typeof raw.profiles === 'object' ? raw.profiles : {};
-        state.names = raw.names && typeof raw.names === 'object' ? raw.names : {};
-        state.leftmarks = raw.leftmarks && typeof raw.leftmarks === 'object' ? raw.leftmarks : {};
-        state.leftmarksAt = Number(raw.leftmarksAt) || 0;
-        state.logline = (raw.logline === 0 || (typeof raw.logline === "number" && raw.logline > 0)) ? Number(raw.logline) : null;
-        state.loglineAt = Number(raw.loglineAt) || 0;
-        state.nextId = Math.max(Number(raw.nextId) || 0, ...state.entries.flatMap(e => (e.i || [])).filter(n => typeof n === 'number').map(n => n + 1), 0);
-        state.lastSampleAt = Number(raw.lastSampleAt) || 0;
-        state.upstreamAt = raw.upstreamAt || null;
-        state.upstreamDay = raw.upstreamDay || null;
-        state.lastError = raw.lastError || null;
-        log('[load] 已载入历史 ' + state.entries.length + ' 条，id 水位 ' + state.nextId);
-    } catch (e) {
-        log('[load] 读取数据失败：' + e.message);
-    }
-}
-
-let saveTimer = null;
-function save(now = false) {
-    if (process.env.DC_DEMO === '1') return; // the demo keeps its bundled sample read-only
-    if (saveTimer && !now) return;
-    if (!now) {
-        saveTimer = setTimeout(() => { saveTimer = null; save(true); }, 800);
-        return;
-    }
-    try {
-        fs.mkdirSync(DATA_DIR, { recursive: true });
-        const payload = JSON.stringify({
-            v: state.v,
-            nextId: state.nextId,
-            idMap: state.idMap,
-            profiles: state.profiles,
-            names: state.names,
-            leftmarks: state.leftmarks,
-            leftmarksAt: state.leftmarksAt || 0,
-            logline: state.logline,
-            loglineAt: state.loglineAt || 0,
-            entries: state.entries,
-            engineEvents: state.engineEvents,
-            engineInfo: state.engineInfo,
-            engineUpdatedAt: state.engineUpdatedAt,
-            lastSampleAt: state.lastSampleAt,
-            upstreamAt: state.upstreamAt,
-            upstreamDay: state.upstreamDay,
-            lastError: state.lastError
-        });
-        const tmp = DATA_FILE + '.tmp';
-        fs.writeFileSync(tmp, payload, 'utf8');
-        fs.renameSync(tmp, DATA_FILE);
-    } catch (e) {
-        log('[save] 写盘失败：' + e.message);
-    }
-}
-
-// ---------------------------------------------------------------- 上游
-
-function fetchJson(url, timeoutMs = 20000) {
-    return new Promise((resolve, reject) => {
-        let settled = false;
-        let hard = null;
-        const finish = (fn, value) => {
-            if (settled) return;
-            settled = true;
-            if (hard) clearTimeout(hard);
-            fn(value);
-        };
-        // 总时长兜底：GitHub 的 releases 可能不紧不慢地吐数据，socket idle timeout 不一定能打断
-        hard = setTimeout(() => {
-            try { req.destroy(); } catch (e) { /* ignore */ }
-            finish(reject, new Error('上游请求超时（总时长）'));
-        }, timeoutMs + 2000);
-        const req = https.get(url, {
-            headers: {
-                'user-agent': 'Mozilla/5.0 (compatible; dc-wfsim-stats/1.0)',
-                'accept': 'application/json,text/plain,*/*',
-                'cache-control': 'no-cache'
-            },
-            timeout: timeoutMs
-        }, res => {
-            if (res.statusCode !== 200) {
-                res.resume();
-                return finish(reject, new Error('上游返回 HTTP ' + res.statusCode));
-            }
-            const chunks = [];
-            res.on('data', c => chunks.push(c));
-            res.on('end', () => {
-                try { finish(resolve, JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
-                catch (e) { finish(reject, new Error('上游响应不是合法 JSON：' + e.message)); }
-            });
-        });
-        req.on('timeout', () => {
-            req.destroy();
-            finish(reject, new Error('上游请求超时'));
-        });
-        req.on('error', e => finish(reject, e));
-    });
-}
-
-let upCache = { at: 0, json: null };
-async function getUpstream(force) {
-    if (!force && upCache.json && Date.now() - upCache.at < CACHE_MS) return upCache.json;
-    const json = await fetchJson(UPSTREAM);
-    upCache = { at: Date.now(), json };
-    return json;
-}
-
-/** 把上游 rankings 拆成「快照成员（总榜前 N + 周榜前 N + 月榜前 N 去重）」和全站合计 */
-function buildSnapshot(json) {
-    const all = (json && json.rankings && json.rankings.all) || [];
-    if (!Array.isArray(all) || all.length < TOP_N) throw new Error('上游数据不完整（rankings.all 只有 ' + (all ? all.length : 0) + ' 条）');
-
-    const seen = Object.create(null);
-    const people = [];
-    for (const c of all) {
-        if (!c || c.key == null) continue;
-        const key = String(c.key);
-        if (seen[key]) continue;
-        seen[key] = 1;
-        const name = (typeof c.name === 'string' && c.name.trim()) ? c.name : ('匿名_' + key.slice(0, 4));
-        people.push({
-            key,
-            name,
-            profile: c.profile ? String(c.profile) : null,
-            pts: Number(c.points) || 0,
-            week: Number(c.week) || 0,
-            recent: Number(c.recent) || 0
-        });
-    }
-
-    const byPts = people.slice().sort((a, b) => b.pts - a.pts);
-    const top = byPts.slice(0, TOP_N);
-    const used = Object.create(null);
-    top.forEach(p => { used[p.key] = 1; });
-    const addBy = field => {
-        const arr = people.filter(p => typeof p[field] === 'number').sort((a, b) => b[field] - a[field]);
-        let added = 0;
-        for (let i = 0; i < arr.length && added < TOP_N; i++) {
-            const p = arr[i];
-            if (used[p.key]) continue;
-            used[p.key] = 1;
-            top.push(p);
-            added++;
-        }
-    };
-    addBy('week');
-    addBy('recent');
-
-    const g = { t: 0, w: 0, r: 0 };
-    for (const p of people) { g.t += p.pts; g.w += p.week; g.r += p.recent; }
-
-    return { top, g, people: byPts, at: json.at || null, day: json.day || null };
-}
-
-// ---------------------------------------------------------------- 快照记录
-
-const utcDay = t => new Date(t).toISOString().slice(0, 10);
-
-function arraysEqual(a, b) {
-    if (!a || !b || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-    return true;
-}
-
-function pointsEqual(a, b) {
-    if (!a || !b || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) {
-        const x = a[i], y = b[i];
-        if (x == null && y == null) continue;
-        if (x !== y) return false;
-    }
-    return true;
-}
-
-/** 清榜时刻（本地时间：周一 08:00 / 每月 1 日 08:00） */
-function resetTimes(nowMs) {
-    const d = new Date(nowMs);
-    const week = new Date(d);
-    week.setHours(8, 0, 0, 0);
-    const dow = week.getDay();
-    week.setDate(week.getDate() - (dow === 0 ? 6 : dow - 1));
-    let weekT = week.getTime();
-    if (nowMs < weekT) weekT -= 7 * 86400e3;
-
-    const month = new Date(d);
-    month.setHours(8, 0, 0, 0);
-    month.setDate(1);
-    let monthT = month.getTime();
-    if (nowMs < monthT) {
-        month.setMonth(month.getMonth() - 1);
-        monthT = month.getTime();
-    }
-    return { weekT, monthT };
-}
-
-function detectResets(last, top, now) {
-    const { weekT, monthT } = resetTimes(now);
-    let dropped = 0;
-    let isWeekCrossed = false, isMonthCrossed = false;
-    let weekVerified = false, monthVerified = false;
-    let weekHadData = false, monthHadData = false;
-
-    if (last && last.p && last.p.length >= TOP_N && top.length >= TOP_N) {
-        isWeekCrossed = last.t < weekT && now >= weekT;
-        isMonthCrossed = last.t < monthT && now >= monthT;
-        for (let d = 0; d < TOP_N && d < top.length; d++) {
-            if (top[d].pts < last.p[d]) dropped++;
-            if (last.w && last.w[d] != null) {
-                weekHadData = true;
-                if (isWeekCrossed && last.w[d] > 1000 && top[d].week < last.w[d] * 0.5) weekVerified = true;
-            }
-            if (last.r && last.r[d] != null) {
-                monthHadData = true;
-                if (isMonthCrossed && last.r[d] > 1000 && top[d].recent < last.r[d] * 0.5) monthVerified = true;
-            }
-        }
-    }
-    return {
-        dropped,
-        clearWeek: weekVerified || (isWeekCrossed && !weekHadData),
-        clearMonth: monthVerified || (isMonthCrossed && !monthHadData)
-    };
-}
-
-/**
- * 给快照成员分配稳定 id。
- * 已知 key 直接用 map 里的 id；未知 key 先尝试按「分数最接近上一条快照里的成员」继承旧 id，
- * 这样导入历史之后，服务端继续采样时能跟历史里的 id 接上（曲线不串人）。
- */
-function allocateIds(top, lastEntry) {
-    const out = new Array(top.length).fill(null);
-    const used = Object.create(null);
-
-    // 第一轮：profile 已知的人先认领 id。上游 profile 是稳定的用户 id，
-    //   改名、key 每日轮换都不变，比「名字 / 分数接近」可靠得多。
-    for (let j = 0; j < top.length; j++) {
-        const pf = top[j].profile ? ('p:' + top[j].profile) : null;
-        if (!pf) continue;
-        const known = state.profiles[pf];
-        if (typeof known === 'number' && used[known] == null) {
-            out[j] = known;
-            used[known] = 1;
-        }
-    }
-
-    // 第一轮半：匿名用户（上游没有 profile）在日界会换 key，靠 key 认不出来。
-    //   保守接续：上一条快照里有 id「消失」了、而且总分几乎没变（|Δp| ≤ max(200, 0.05%)），
-    //   就把那个旧 id 给这个人。只接受一对一、且最佳候选明显领先的情况，避免张冠李戴。
-    if (lastEntry && Array.isArray(lastEntry.i) && lastEntry.i.length) {
-        const liveIds = new Set();
-        for (let j = 0; j < top.length; j++) {
-            const mapped = state.idMap[top[j].key];
-            if (typeof mapped === 'number') liveIds.add(mapped);
-        }
-        const vanished = [];
-        for (let k = 0; k < lastEntry.i.length; k++) {
-            const id = lastEntry.i[k];
-            if (used[id] != null || liveIds.has(id)) continue;
-            vanished.push({
-                id,
-                p: lastEntry.p[k],
-                w: lastEntry.w ? lastEntry.w[k] : 0,
-                r: lastEntry.r ? lastEntry.r[k] : 0
-            });
-        }
-        for (let j = 0; j < top.length; j++) {
-            if (out[j] != null) continue;
-            const person = top[j];
-            if (person.profile) continue;
-            if (state.idMap[person.key] != null) continue;
-            const tol = Math.max(200, person.pts * 0.0005);
-            let best = null, bestScore = Infinity, second = Infinity;
-            for (let k = 0; k < vanished.length; k++) {
-                const c = vanished[k];
-                if (used[c.id] != null) continue;
-                const dp = Math.abs(c.p - person.pts);
-                if (dp > tol) continue;
-                const score = dp + 0.2 * (Math.abs((c.w || 0) - (person.week || 0)) + Math.abs((c.r || 0) - (person.recent || 0)));
-                if (score < bestScore) { second = bestScore; bestScore = score; best = c; } else if (score < second) second = score;
-            }
-            if (best && second > bestScore * 1.5 + 1) {
-                out[j] = best.id;
-                used[best.id] = 1;
-            }
-        }
-    }
-
-    // 第二轮：key 映射 → 与上一条快照分数接近者继承 → 新 id
-    for (let j = 0; j < top.length; j++) {
-        if (out[j] != null) continue;
-        const person = top[j];
-        let id = state.idMap[person.key];
-        if (id != null && used[id] != null) id = null;   // 已被别的 profile 认领，改走分数继承
-        // dc: 不再用「分数最接近」去认人。分数相邻的两个人（比如都冻结在同一个分数上）
-        //     会被张冠李戴，2026-12-02 00:01 那次 16 ↔ 111 互换就是这么来的。
-        //     现在只认 profile（稳定用户 id）和 key，都没有就发新 id。
-        if (id == null || used[id] != null) id = state.nextId++;
-        used[id] = 1;
-        out[j] = id;
-    }
-
-    // 第三轮：写回 key / profile / 用户名映射
-    for (let j = 0; j < top.length; j++) {
-        const person = top[j];
-        const id = out[j];
-        state.idMap[person.key] = id;
-        if (person.profile) state.profiles['p:' + person.profile] = id;
-        if (person.name) state.names[id] = person.name;
-    }
-    return out;
-}
-
-/** 用一次上游快照更新历史；返回 {added, updated} */
-function recordSnapshot(snap, opts = {}) {
-    const now = opts.t || Date.now();
-    const top = snap.top;
-    const p = top.map(r => r.pts);
-    const w = top.map(r => r.week);
-    const r = top.map(r => r.recent);
-    const last = state.entries[state.entries.length - 1];
-
-    if (isZeroSnapshot(p)) {
-        log('[sample] 上游返回全 0 榜单（疑似站点故障），本次快照丢弃');
-        state.lastError = '上游返回全 0 榜单，已丢弃';
-        save();
-        return { added: false, updated: false, skipped: 'zero' };
-    }
-
-    const sameTop = last && Array.isArray(last.p) && last.p.length >= TOP_N && top.length >= TOP_N &&
-        pointsEqual(last.p.slice(0, TOP_N), p.slice(0, TOP_N));
-
-    if (sameTop && !opts.forceNew && now - last.t < DUP_HEARTBEAT_MS) {
-        // 上游还没刷新：不新增快照，只把周榜/月榜/全站字段就地更新
-        let dirty = false;
-        if (!arraysEqual(last.w, w)) { last.w = w; dirty = true; }
-        if (!arraysEqual(last.r, r)) { last.r = r; dirty = true; }
-        if (snap.g) {
-            const ng = { t: snap.g.t, w: snap.g.w, r: snap.g.r };
-            if (!last.g || last.g.t !== ng.t || last.g.w !== ng.w || last.g.r !== ng.r) { last.g = ng; dirty = true; }
-        }
-        if (dirty) save();
-        return { added: false, updated: dirty };
-    }
-
-    const resets = detectResets(last, top, now);
-    const ids = allocateIds(top, last);
-
-    const entry = { t: now, p, w, r, i: ids };
-    if (snap.g) entry.g = { t: snap.g.t, w: snap.g.w, r: snap.g.r };
-    if (resets.dropped > 2) entry.x = 1;
-    if (resets.clearWeek) entry.xw = 1;
-    if (resets.clearMonth) entry.xr = 1;
-    if (last && last.t && utcDay(last.t) !== utcDay(now)) entry.nf = 1;
-
-    state.entries.push(entry);
-    state.lastSampleAt = now;
-    state.upstreamAt = snap.at;
-    state.upstreamDay = snap.day;
-    state.lastError = null;
-    compact();
-    save();
-    return { added: true, updated: false };
-}
-
-/** 最近 7 天全留；7~90 天按小时；更早按 6 小时；超过 400 天丢弃 */
-function compact() {
-    const now = Date.now();
-    const rawCut = now - KEEP_RAW_DAYS * 86400e3;
-    const fineCut = now - KEEP_FINE_DAYS * 86400e3;
-    const hardCut = now - KEEP_DAYS * 86400e3;
-    const es = state.entries;
-    const out = [];
-    for (let i = 0; i < es.length; i++) {
-        const e = es[i];
-        if (e.t < hardCut) continue;
-        if (e.t >= rawCut) { out.push(e); continue; }
-        const next = es[i + 1];
-        if (e.t < fineCut) {
-            // 更老的按 6 小时一段，历史越长也不会无限膨胀
-            if (!next || Math.floor(next.t / (6 * 3600e3)) !== Math.floor(e.t / (6 * 3600e3))) out.push(e);
-            continue;
-        }
-        if (!next || Math.floor(next.t / 3600e3) !== Math.floor(e.t / 3600e3)) out.push(e);
-    }
-    if (out.length !== es.length) {
-        state.entries = out;
-        log('[compact] 抽稀后剩余 ' + out.length + ' 条');
-    }
-    pruneNames();
-}
-
-/** 只取最近 days 天（0 / 非正数 = 全部） */
-function entriesWithin(days) {
-    const es = state.entries;
-    if (!(days > 0)) return es;
-    const cut = Date.now() - days * 86400e3;
-    let i = 0;
-    while (i < es.length && es[i].t < cut) i++;
-    return es.slice(i);
-}
-
-/** 按采样间隔抽稀：同一个 stepMs 桶里只留最后一条（导出用） */
-function thinByInterval(entries, stepMs) {
-    const out = [];
-    let bucket = null;
-    for (let i = 0; i < entries.length; i++) {
-        const b = Math.floor(entries[i].t / stepMs);
-        if (b === bucket) { out[out.length - 1] = entries[i]; continue; }
-        bucket = b;
-        out.push(entries[i]);
-    }
-    return out;
-}
-
-/** 从 URL 取 days 参数：没传用 defaultDays，0 表示全部 */
-function queryDays(query, defaultDays) {
-    if (!query.has('days')) return defaultDays;
-    const n = Number(query.get('days'));
-    if (!isFinite(n) || n < 0) return defaultDays;
-    return Math.min(KEEP_DAYS, Math.round(n));
-}
-
-/** names 只留「历史里出现过 / 当前映射还在用」的 id，避免无限膨胀 */
-function pruneNames() {
-    const keys = Object.keys(state.names);
-    if (keys.length <= 1200) return;
-    const alive = Object.create(null);
-    for (const e of state.entries) for (const id of (e.i || [])) alive[id] = 1;
-    for (const k of Object.keys(state.idMap)) alive[state.idMap[k]] = 1;
-    let removed = 0;
-    for (const id of keys) if (!alive[id]) { delete state.names[id]; removed++; }
-    if (removed) log('[names] 剪枝 ' + removed + ' 条，剩 ' + Object.keys(state.names).length + ' 条');
-}
-
-async function sampleOnce(opts = {}) {
-    const json = await getUpstream(true);
-    const snap = buildSnapshot(json);
-    return recordSnapshot(snap, opts);
-}
-
-// ---------------------------------------------------------------- 采样循环
-
-let sampling = false;
-let sampleTimer = null;
-let lastAttemptAt = 0;
-
-async function tickSample() {
-    if (sampling) return;
-    sampling = true;
-    lastAttemptAt = Date.now();
-    let nextDelay = SAMPLE_MS;
-    try {
-        const res = await sampleOnce();
-        log('[sample] ' + (res.added ? '新增快照' : res.updated ? '上游未变，就地更新周/月/全站' : '上游未变，跳过') +
-            '，历史 ' + state.entries.length + ' 条');
-    } catch (e) {
-        state.lastError = e.message;
-        save();
-        nextDelay = 60e3;   // 失败后 1 分钟重试，别干等 10 分钟
-        log('[sample] 失败：' + e.message + '，60 秒后重试');
-    } finally {
-        sampling = false;
-        clearTimeout(sampleTimer);
-        sampleTimer = setTimeout(tickSample, nextDelay);
-        if (sampleTimer.unref) sampleTimer.unref();
-    }
-}
-
-// ---------------------------------------------------------------- 计算引擎事件
-
-/**
- * 两路数据源：
- *   1) wfsim.app/release.json —— 上游当前 engine/wasm/data，权威且轻量
- *   2) GitHub simfleet releases 的 engine-<12hex> —— native 构建是否已发布，带 exact published_at
- * 只把「native 发布」当精确时间点；上游换了但 native 还没发布时，按首次观察到的时间记一条回退事件。
- */
-let engineTimer = null;
-let engineBusy = false;
-
-function shortEngine(id) { return String(id || '').slice(0, 12); }
-
-function addEngineEvent(events, ev) {
-    if (!ev || !ev.id || !isFinite(ev.t)) return false;
-    if (events.some(x => x.id === ev.id)) return false;
-    events.push(ev);
-    return true;
-}
-
-async function fetchNativeReleases(engine) {
-    let list = null;
-    // 优先只查当前上游对应的精确 tag：比全量 releases 小得多，轮询时不会被 293KB 拖到超时
-    if (engine && /^[0-9a-f]{12}$/i.test(String(engine))) {
-        try {
-            const one = await fetchJson('https://api.github.com/repos/superexboom/simfleet/releases/tags/engine-' +
-                encodeURIComponent(engine), 15000);
-            if (one && one.tag_name) list = [one];
-        } catch (e) {
-            if (/HTTP 404/.test(String(e && e.message))) {
-                // 当前上游还没发布 native：不要为了一个不存在的 tag 去拉 293KB 全量列表
-                log('[engine] 当前上游 ' + shortEngine(engine) + ' 的 native 尚未发布');
-                if (state.engineEvents && state.engineEvents.length) list = [];
-            } else {
-                log('[engine] 精确 tag 查询失败，回退全量列表：' + (e && e.message));
-            }
-        }
-    }
-    if (!list) list = await fetchJson(ENGINE_RELEASES_URL, 25000);
-    if (!Array.isArray(list)) throw new Error('GitHub releases 不是数组');
-    const out = [];
-    for (const r of list) {
-        if (!r || r.draft) continue;
-        const m = /^engine-([0-9a-f]{12})$/i.exec(String(r.tag_name || ''));
-        if (!m) continue;
-        const t = Date.parse(r.published_at || r.created_at || '');
-        if (!isFinite(t)) continue;
-        out.push({
-            id: 'native:engine-' + m[1],
-            kind: 'native',
-            engine: m[1],
-            t,
-            tag: r.tag_name,
-            url: r.html_url || ''
-        });
-    }
-    return out;
-}
-
-async function pollEngine() {
-    if (engineBusy) return;
-    engineBusy = true;
-    try {
-        let rel = null, natives = null;
-        try { rel = await fetchJson(ENGINE_URL, 20000); } catch (e) { log('[engine] release.json 失败：' + e.message); }
-
-        const now = Date.now();
-        const prevEngine = state.engineInfo && state.engineInfo.upstream && state.engineInfo.upstream.engine;
-        let changed = false;
-
-        let up = null;
-        if (rel && /^[0-9a-f]{12}$/i.test(String(rel.engine || ''))) {
-            up = {
-                engine: rel.engine,
-                wasm: rel.wasm || null,
-                data: rel.data || null,
-                release: rel.release || null,
-                commit: rel.commit || null,
-                protocols: Array.isArray(rel.protocols_served) ? rel.protocols_served : null,
-                seenAt: now
-            };
-        }
-
-        // 拿到上游版本后再查 native：精确 tag 只需几 KB，避免全量 releases 超时
-        try { natives = await fetchNativeReleases(up && up.engine); } catch (e) { log('[engine] GitHub releases 失败：' + e.message); }
-
-        if (natives) {
-            for (const ev of natives) {
-                if (addEngineEvent(state.engineEvents, ev)) changed = true;
-            }
-        }
-
-        const currentNative = up && natives ? (natives.find(x => x.engine === up.engine) || null) : null;
-        // 只有 upstream 已切换且 native 尚未发布时才记「官方回退」；已发布 native 的引擎不补 upstream 噪声
-        if (up && natives && !currentNative && prevEngine !== up.engine) {
-            if (addEngineEvent(state.engineEvents, {
-                id: 'upstream:' + up.engine,
-                kind: 'upstream',
-                engine: up.engine,
-                t: now,
-                wasm: up.wasm,
-                data: up.data,
-                release: up.release
-            })) changed = true;
-        }
-
-        if (up || natives) {
-            const sorted = state.engineEvents.slice().sort((a, b) => a.t - b.t);
-            const cutoff = now - 400 * 86400e3;
-            state.engineEvents = sorted.filter(e => e.t >= cutoff).slice(-600);
-            const latestNative = state.engineEvents.filter(e => e.kind === 'native').slice(-1)[0] || null;
-            state.engineInfo = {
-                upstream: up,
-                native: latestNative,
-                fallback: up && natives ? !currentNative : null,
-                nativeKnown: !!natives,
-                checkedAt: now
-            };
-            state.engineUpdatedAt = now;
-            changed = true;
-        }
-
-        if (changed) {
-            save();
-            const evs = state.engineEvents.filter(e => e.kind === 'native');
-            log('[engine] 事件 ' + state.engineEvents.length + ' 条（native ' + evs.length + '），当前上游 ' +
-                (up ? shortEngine(up.engine) : '?') + '，native 最新 ' +
-                (state.engineInfo && state.engineInfo.native ? shortEngine(state.engineInfo.native.engine) : '无'));
-        }
-    } catch (e) {
-        log('[engine] 检查失败：' + (e && e.message));
-    } finally {
-        engineBusy = false;
-        clearTimeout(engineTimer);
-        engineTimer = setTimeout(pollEngine, ENGINE_POLL_MS);
-        if (engineTimer.unref) engineTimer.unref();
-    }
-}
-
-// ---------------------------------------------------------------- 导入 / 清空
-
-function normalizeIncoming(raw) {
-    if (!raw || typeof raw !== 'object' || typeof raw.t !== 'number' || !isFinite(raw.t)) return null;
-    const e = { t: Math.round(raw.t) };
-    if (Array.isArray(raw.p)) e.p = raw.p.map(v => Number(v) || 0);
-    else if (Array.isArray(raw.snap)) e.p = raw.snap.map(s => Number(s && s.pts) || 0);   // 旧格式
-    else return null;
-    if (!e.p.length) return null;
-    if (isZeroSnapshot(e.p)) return null;   // 整张榜全 0 的坏快照（站点故障产物）不导入
-    if (Array.isArray(raw.w)) e.w = raw.w.map(v => Number(v) || 0);
-    if (Array.isArray(raw.r)) e.r = raw.r.map(v => Number(v) || 0);
-    if (Array.isArray(raw.i)) e.i = raw.i.map(v => Number(v)).filter(v => isFinite(v));
-    if (raw.g && typeof raw.g === 'object') {
-        e.g = { t: Number(raw.g.t) || 0, w: Number(raw.g.w) || 0, r: Number(raw.g.r) || 0 };
-    }
-    for (const f of ['x', 'xw', 'xr', 'nf']) if (raw[f]) e[f] = 1;   // xs / nr 已废弃（脚本 1.74 起不再读写）
-    return e;
-}
-
-/**
- * 导出 v2 附带的两张表（与脚本 importExtras 同口径）：
- *   names = id → 用户名；keys = 当日「站点 key → 内部 id」映射（隔天自动作废，不能合并）
- */
-function importExtras(payload) {
-    const out = { names: {}, keys: null, profiles: {} };
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return out;
-    const nm = payload.names || payload.idNames || payload.nameMap;
-    if (nm && typeof nm === 'object') {
-        for (const k of Object.keys(nm)) {
-            if (typeof nm[k] === 'string' && nm[k]) out.names[k] = nm[k];
-        }
-    }
-    const pm = payload.profiles || payload.profileMap;
-    if (pm && typeof pm === 'object') {
-        for (const k of Object.keys(pm)) {
-            const v = Number(pm[k]);
-            if (isFinite(v)) out.profiles[k] = v;
-        }
-    }
-    const ks = payload.keys || payload.keyState;
-    if (ks && typeof ks === 'object' && ks.map && typeof ks.map === 'object') {
-        out.keys = { day: String(ks.day || ''), next: Number(ks.next) || 0, map: {} };
-        for (const k of Object.keys(ks.map)) {
-            const v = Number(ks.map[k]);
-            if (isFinite(v)) out.keys.map[k] = v;
-        }
-    }
-    return out;
-}
-
-/** 把导入里的 names / 当日 keys 并进服务端状态；返回合并计数 */
-function applyImportExtras(extras) {
-    const res = { names: 0, keys: 0, profiles: 0, keysSkipped: false, nextRaised: false };
-    if (!extras) return res;
-    let dirty = false;
-
-    if (extras.profiles) {
-        for (const k of Object.keys(extras.profiles)) {
-            const id = extras.profiles[k];
-            if (state.profiles[k] === id) continue;
-            // 同一个 profile 已经有 id 就保留目标那份（不能把已认领的人改到别的号上）
-            if (typeof state.profiles[k] === 'number') continue;
-            state.profiles[k] = id;
-            res.profiles++;
-            dirty = true;
-            if (id + 1 > state.nextId) { state.nextId = id + 1; res.nextRaised = true; }
-        }
-    }
-
-    for (const id of Object.keys(extras.names)) {
-        const name = extras.names[id];
-        if (state.names[id] !== name) { state.names[id] = name; res.names++; dirty = true; }
-    }
-
-    if (extras.keys && Object.keys(extras.keys.map).length) {
-        const today = utcDay(Date.now());
-        if (extras.keys.day && extras.keys.day === today) {
-            let maxId = -1;
-            for (const key of Object.keys(extras.keys.map)) {
-                const id = extras.keys.map[key];
-                if (state.idMap[key] !== id) { state.idMap[key] = id; res.keys++; dirty = true; }
-                if (id > maxId) maxId = id;
-            }
-            // ★ next 是「下一个新 key 用的 id」，必须越过导入里出现过的最大 id，
-            //   否则下一个新成员会拿到已被占用的 id，那条线立刻和旧人重合。
-            if (maxId + 1 > state.nextId) { state.nextId = maxId + 1; res.nextRaised = true; dirty = true; }
-        } else {
-            res.keysSkipped = true;
-        }
-    }
-    if (dirty) save();
-    return res;
-}
-
-/**
- * 导入时的 id 重映射：两边的 id 各自独立分配，直接混用会把人接错。
- *   - 目标是空库（第一次导入）：原样接受文件里的 id（种子）。
- *   - 实名用户：文件里同名的人在目标里唯一存在 → 就用目标那个 id。
- *   - 匿名用户：目标里这个号没被占用就保留；被别的名字占了就发新号。
- * 返回 Map<导入 id, 目标 id>（只包含需要改的）。
- */
-function planImportIdRemap(incoming, extras) {
-    const remap = new Map();
-    if (!state.entries.length) return remap;
-    const srcNames = (extras && extras.names) || {};
-    const used = new Set();
-    for (const e of state.entries) for (const id of e.i) used.add(id);
-    const byName = new Map();
-    for (const id of Object.keys(state.names)) {
-        const n = state.names[id];
-        if (!n || /^匿名/.test(n)) continue;
-        const k = n.trim();
-        if (!k) continue;
-        if (!byName.has(k)) byName.set(k, []);
-        byName.get(k).push(Number(id));
-    }
-    const ids = new Set();
-    for (const e of incoming) if (e.i) for (const id of e.i) ids.add(id);
-    let next = state.nextId;
-    for (const id of ids) {
-        const nm = srcNames[id];
-        const cand = (nm && !/^匿名/.test(nm)) ? (byName.get(String(nm).trim()) || []) : [];
-        if (cand.length === 1 && cand[0] !== id) { remap.set(id, cand[0]); continue; }
-        if (!used.has(id)) continue;                 // 目标里没这个号，原样保留
-        const cur = state.names[id];
-        if (cur && nm && cur === nm) continue;       // 同号同名，就是同一个人
-        remap.set(id, next++);                       // 撞号且不是同一个人 → 换新号
-    }
-    state.nextId = next;
-    return remap;
-}
-
-function importEntries(list, opts = {}) {
-    if (!Array.isArray(list)) throw new Error('导入内容必须是数组（脚本导出的 JSON）');
-    const incoming = [];
-    let maxId = -1;
-    for (const raw of list) {
-        const e = normalizeIncoming(raw);
-        if (!e) continue;
-        if (e.i) for (const id of e.i) if (id > maxId) maxId = id;
-        incoming.push(e);
-    }
-    if (!incoming.length) throw new Error('没有可用的快照（需要 {t,p,...} 结构）');
-    if (maxId >= state.nextId) state.nextId = maxId + 1;
-
-    // 两边的 id 各自独立分配，合并前先对齐（见 planImportIdRemap）
-    const extras = opts.extras || null;
-    const remap = planImportIdRemap(incoming, extras);
-    for (const e of incoming) {
-        if (!e.i) continue;
-        for (let k = 0; k < e.i.length; k++) {
-            const to = remap.get(e.i[k]);
-            if (to != null) e.i[k] = to;
-        }
-    }
-    const srcNames = (extras && extras.names) || {};
-    for (const [from, to] of remap) {
-        const nm = srcNames[from];
-        if (nm && !state.names[to]) state.names[to] = nm;
-    }
-
-    const byT = new Map(state.entries.map(e => [e.t, e]));
-    if (opts.replace) byT.clear();
-    let added = 0, replaced = 0;
-    for (const e of incoming) {
-        const old = byT.get(e.t);
-        if (!old) { byT.set(e.t, e); added++; continue; }
-        // 同一时刻：以导入的为准
-        byT.set(e.t, e);
-        replaced++;
-    }
-    state.entries = Array.from(byT.values()).sort((a, b) => a.t - b.t);
-    compact();
-    save(true);
-    log('[import] 导入 ' + incoming.length + ' 条：新增 ' + added + '，覆盖 ' + replaced + '，现有 ' + state.entries.length + ' 条');
-    return { added, replaced, total: state.entries.length, skipped: list.length - incoming.length, idsRemapped: remap.size };
-}
-
-function resetHistory() {
-    const n = state.entries.length;
-    state.entries = [];
-    state.idMap = {};
-    state.profiles = {};
-    state.names = {};
-    state.nextId = 0;
-    state.lastSampleAt = 0;
-    state.upstreamAt = null;
-    state.upstreamDay = null;
-    state.lastError = null;
-    save(true);
-    log('[reset] 已清空 ' + n + ' 条历史');
-    return { cleared: n };
-}
-
-// ---------------------------------------------------------------- HTTP 辅助
+const { loadConfig } = require('./config');
+const core = require('./core');
+
+const argv = process.argv.slice(2);
+const configArg = (() => {
+    for (let i = 0; i < argv.length; i++) if (argv[i] === '--config' && argv[i + 1]) return path.resolve(argv[i + 1]);
+    return null;
+})();
+
+const cfg = loadConfig(Object.assign({}, process.env, configArg ? { DC_CONFIG: configArg } : {}), argv);
+core.configure(cfg);
+core.loadState();
 
 const JSON_TYPE = 'application/json; charset=utf-8';
+const LOCK_FILE = cfg.dataFile + '.lock';
 
-function sendJson(res, code, obj) {
+function originAllowed(req) {
+    const origin = req.headers.origin;
+    if (!origin) return null;
+    return cfg.allowOrigins.indexOf(origin) >= 0 ? origin : null;
+}
+
+function sendJson(req, res, code, obj, headers = {}) {
     const body = Buffer.from(JSON.stringify(obj), 'utf8');
-    res.writeHead(code, {
+    const h = Object.assign({
         'Content-Type': JSON_TYPE,
         'Content-Length': body.length,
         'Cache-Control': 'no-store',
-        'Access-Control-Allow-Origin': '*'
-    });
+        'Vary': 'Origin',
+        'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS'
+    }, headers);
+    const origin = originAllowed(req);
+    if (origin) h['Access-Control-Allow-Origin'] = origin;
+    res.writeHead(code, h);
     res.end(body);
 }
 
-function clientIp(req) {
-    const raw = req.headers['x-real-ip'] || (req.headers['x-forwarded-for'] || '').split(',')[0] || req.socket.remoteAddress || '';
-    return String(raw).trim().replace(/^::ffff:/, '');
-}
-
-function isLocal(req) {
-    const ip = clientIp(req);
-    return ip === '127.0.0.1' || ip === '::1' || ip === 'localhost';
-}
-
-function readBody(req) {
-    return new Promise((resolve, reject) => {
-        let size = 0;
-        const chunks = [];
-        req.on('data', c => {
-            size += c.length;
-            if (size > MAX_BODY) { reject(Object.assign(new Error('请求体过大'), { status: 413 })); req.destroy(); return; }
-            chunks.push(c);
-        });
-        req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-        req.on('error', reject);
-    });
+function sendMethodNotAllowed(req, res) {
+    sendJson(req, res, 405, {
+        ok: false,
+        error: 'read-only service: writes run locally through server/tools/dc.js'
+    }, { 'Allow': 'GET, HEAD, OPTIONS' });
 }
 
 function metaPayload(req) {
+    const state = core.state;
     const es = state.entries;
     return {
         ok: true,
-        local: isLocal(req),
-        clientIp: clientIp(req),
+        readOnly: true,
+        demo: !!cfg.demo,
         count: es.length,
         first: es.length ? es[0].t : null,
         last: es.length ? es[es.length - 1].t : null,
-        sampleMs: SAMPLE_MS,
+        sampleMs: cfg.sampleMs,
         lastSampleAt: state.lastSampleAt || null,
-        lastAttemptAt: lastAttemptAt || null,
+        lastAttemptAt: core.lastAttempt(),
         upstreamAt: state.upstreamAt,
         upstreamDay: state.upstreamDay,
         lastError: state.lastError,
-        nextSampleAt: state.lastSampleAt ? state.lastSampleAt + SAMPLE_MS : null,
+        curves: Object.keys(state.curves).length,
+        nextSampleAt: state.lastSampleAt ? state.lastSampleAt + cfg.sampleMs : null,
         serverTime: Date.now()
     };
+}
+
+/** 按名字或 profile 取一条个人曲线；只有公开期（curve:true）里采到的点 */
+function curvePayload(query) {
+    const state = core.state;
+    const days = core.queryDays(query, 0);
+    const name = query.get('name');
+    const profile = query.get('profile');
+    let key = null;
+    if (profile) key = 'p:' + profile;
+    else if (name) {
+        for (const k of Object.keys(state.curves)) {
+            if (state.curves[k].name === name) { key = k; break; }
+        }
+    } else {
+        return {
+            ok: true,
+            curves: Object.keys(state.curves).map(k => ({
+                name: state.curves[k].name,
+                points: state.curves[k].pts.length,
+                first: state.curves[k].pts.length ? state.curves[k].pts[0][0] : null,
+                last: state.curves[k].pts.length ? state.curves[k].pts[state.curves[k].pts.length - 1][0] : null
+            }))
+        };
+    }
+    const rec = state.curves[key];
+    if (!rec) return { ok: true, curve: null };
+    const cut = days > 0 ? Date.now() - days * 86400e3 : 0;
+    const pts = cut ? rec.pts.filter(pt => pt[0] >= cut) : rec.pts;
+    return { ok: true, curve: { key, name: rec.name, pts } };
 }
 
 const MIME = {
@@ -983,19 +119,21 @@ const MIME = {
     '.ico': 'image/x-icon'
 };
 
-function serveStatic(req, res) {
+function sendStatic(req, res) {
     let rel = decodeURIComponent((req.url || '/').split('?')[0]);
     if (rel === '/' || rel === '') rel = '/index.html';
-    const file = path.resolve(SITE_DIR, '.' + rel);
-    if (!file.startsWith(SITE_DIR)) { res.writeHead(403); res.end('forbidden'); return; }
+    const file = path.resolve(cfg.siteDir, '.' + rel);
+    const relPath = path.relative(cfg.siteDir, file);
+    if (!relPath || relPath.startsWith('..') || path.isAbsolute(relPath)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return res.end('forbidden');
+    }
     fs.readFile(file, (err, buf) => {
-        if (err) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('404'); return; }
+        if (err) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('404'); }
         res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-store' });
         res.end(buf);
     });
 }
-
-// ---------------------------------------------------------------- 路由
 
 const server = http.createServer(async (req, res) => {
     const rawUrl = req.url || '/';
@@ -1004,114 +142,101 @@ const server = http.createServer(async (req, res) => {
     const method = (req.method || 'GET').toUpperCase();
 
     try {
+        if (method === 'OPTIONS') {
+            if (!originAllowed(req)) {
+                res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+                return res.end('origin not allowed');
+            }
+            return sendJson(req, res, 204, {});
+        }
+        if (url.startsWith('/api/') && method !== 'GET' && method !== 'HEAD') return sendMethodNotAllowed(req, res);
+
         if (url === '/api/health') {
-            return sendJson(res, 200, { ok: true, pid: process.pid, uptime: Math.round(process.uptime()), count: state.entries.length });
+            return sendJson(req, res, 200, { ok: true, pid: process.pid, uptime: Math.round(process.uptime()), count: core.state.entries.length });
         }
 
-        if (url === '/api/meta' && method === 'GET') {
-            return sendJson(res, 200, metaPayload(req));
-        }
+        if (url === '/api/meta') return sendJson(req, res, 200, metaPayload(req));
 
         // 一次拿全：历史 + key→id 映射 + 当前榜单（首屏只发一个请求）
-        if (url === '/api/bootstrap' && method === 'GET') {
+        if (url === '/api/bootstrap') {
             let top = [];
             try {
-                const snap = buildSnapshot(await getUpstream(false));
-                top = snap.top.map(p => ({ key: p.key, name: p.name, profile: p.profile, pts: p.pts, week: p.week, recent: p.recent }));
+                const snap = core.buildSnapshot(await core.getUpstream(false));
+                top = snap.top.map(p => ({
+                    key: p.key,
+                    name: p.name,
+                    profile: p.profile,
+                    curve: p.curve,
+                    pts: p.pts,
+                    week: p.week,
+                    recent: p.recent
+                }));
             } catch (e) {
-                state.lastError = e.message;
+                core.state.lastError = e.message;
             }
-            const days = queryDays(query, BOOTSTRAP_DAYS);
-            const entries = entriesWithin(days);
-            return sendJson(res, 200, {
+            const days = core.queryDays(query, 30);
+            const entries = core.entriesWithin(days);
+            const state = core.state;
+            return sendJson(req, res, 200, {
                 ok: true,
                 meta: Object.assign(metaPayload(req), { windowDays: days, windowCount: entries.length }),
                 entries,
                 names: state.names,
                 leftmarks: state.leftmarks,
                 logline: state.logline,
-                keys: { day: utcDay(Date.now()), next: state.nextId, map: state.idMap },
+                keys: { day: core.utcDay(Date.now()), next: state.nextId, map: state.idMap },
                 profiles: state.profiles,
                 top
             });
         }
 
-        // 导出：与脚本 v2 导出同格式 {v,exported,history,names,keys?}
-        if (url === '/api/export' && method === 'GET') {
-            const today = utcDay(Date.now());
-            // 下载前先按采样间隔抽稀：同一个 SAMPLE_MS 桶里只留最后一条
-            const days = queryDays(query, 0);
-            const history = thinByInterval(entriesWithin(days), SAMPLE_MS);
+        // 导出：与脚本 v2 导出同格式（附带 curves）
+        if (url === '/api/export') {
+            const today = core.utcDay(Date.now());
+            const days = core.queryDays(query, 0);
+            const history = core.thinByInterval(core.entriesWithin(days), cfg.sampleMs);
             const payload = {
-                v: 2,
+                v: 3,
                 exported: new Date().toISOString(),
-                sampleMs: SAMPLE_MS,
+                sampleMs: cfg.sampleMs,
                 history,
-                names: state.names,
-                profiles: state.profiles
+                names: core.state.names,
+                profiles: core.state.profiles,
+                curves: core.state.curves
             };
-            if (Object.keys(state.idMap).length) payload.keys = { day: today, next: state.nextId, map: state.idMap };
-            return sendJson(res, 200, payload);
+            if (Object.keys(core.state.idMap).length) payload.keys = { day: today, next: core.state.nextId, map: core.state.idMap };
+            return sendJson(req, res, 200, payload);
         }
 
-        if (url === '/api/history' && method === 'GET') {
-            const days = queryDays(query, 0);
-            let entries = entriesWithin(days);
-            if (query.get('thin') === '1') entries = thinByInterval(entries, SAMPLE_MS);
-            return sendJson(res, 200, { ok: true, meta: metaPayload(req), entries });
+        if (url === '/api/history') {
+            const days = core.queryDays(query, 0);
+            let entries = core.entriesWithin(days);
+            if (query.get('thin') === '1') entries = core.thinByInterval(entries, cfg.sampleMs);
+            return sendJson(req, res, 200, { ok: true, meta: metaPayload(req), entries });
         }
 
-        // 记录点（左界）：GET 公开读；POST 只有本机能写（规则不变）。
-        // 本机用户调好的记录点会成为其他访客的默认值（脚本本地已存过的那份仍然优先）。
-        // 空表不覆盖已有记录点，免得没设过的访客把服务端那份冲掉。
-        if (url === '/api/leftmarks' && method === 'GET') {
-            return sendJson(res, 200, { ok: true, marks: state.leftmarks, updatedAt: state.leftmarksAt || null });
+        // 记录点（左界）：只读；写入用 tools/dc.js marks
+        if (url === '/api/leftmarks') {
+            const state = core.state;
+            return sendJson(req, res, 200, { ok: true, marks: state.leftmarks, updatedAt: state.leftmarksAt || null });
         }
 
-        if (url === '/api/leftmarks' && method === 'POST') {
-            if (!isLocal(req)) return sendJson(res, 403, { ok: false, error: '记录点只允许在本机（127.0.0.1）设置' });
-            let payload;
-            try { payload = JSON.parse((await readBody(req)).replace(/^\uFEFF/, '')); }
-            catch (e) { return sendJson(res, 400, { ok: false, error: '不是合法 JSON：' + e.message }); }
-            const marks = {};
-            const src = (payload && payload.marks && typeof payload.marks === 'object') ? payload.marks : payload;
-            for (const k of Object.keys(src || {})) {
-                const v = Number(src[k]);
-                if (/^[a-z]+\|[a-z]+$/.test(k) && isFinite(v) && v > 0) marks[k] = Math.round(v);
-            }
-            state.leftmarks = marks;
-            state.leftmarksAt = Date.now();
-            save(true);
-            log('[leftmarks] 本机更新记录点 ' + Object.keys(marks).length + ' 条');
-            return sendJson(res, 200, { ok: true, marks: state.leftmarks, updatedAt: state.leftmarksAt });
+        // 纵轴分界：只读；写入用 tools/dc.js logline
+        if (url === '/api/logline') {
+            const state = core.state;
+            return sendJson(req, res, 200, { ok: true, value: state.logline, updatedAt: state.loglineAt || null });
         }
 
-        // 纵轴分界：GET 公开读；POST 只有本机能写（和记录点同一套规则）
-        if (url === '/api/logline' && method === 'GET') {
-            return sendJson(res, 200, { ok: true, value: state.logline, updatedAt: state.loglineAt || null });
-        }
+        // 个人曲线：只有公开期间（curve:true）被采样到的账号才有数据
+        if (url === '/api/curves') return sendJson(req, res, 200, curvePayload(query));
 
-        if (url === '/api/logline' && method === 'POST') {
-            if (!isLocal(req)) return sendJson(res, 403, { ok: false, error: '纵轴分界只允许在本机（127.0.0.1）设置' });
-            let payload;
-            try { payload = JSON.parse((await readBody(req)).replace(/^\uFEFF/, '')); }
-            catch (e) { return sendJson(res, 400, { ok: false, error: '不是合法 JSON：' + e.message }); }
-            const v = Number(payload && payload.value);
-            if (!isFinite(v) || v < 0) return sendJson(res, 400, { ok: false, error: 'value 必须是非负数（0 = 不用对数段）' });
-            state.logline = Math.round(v);
-            state.loglineAt = Date.now();
-            save(true);
-            log('[logline] 本机更新纵轴分界 = ' + state.logline);
-            return sendJson(res, 200, { ok: true, value: state.logline, updatedAt: state.loglineAt });
-        }
-
-        if (url === '/api/engine-events' && method === 'GET') {
+        if (url === '/api/engine-events') {
             // 机器睡眠/定时器停摆后，页面一打开就把引擎检查踢活；client 会在几秒后重取
-            var engineAge = Date.now() - Number((state.engineInfo && state.engineInfo.checkedAt) || 0);
-            if (engineAge > 10 * 60e3) {
-                try { pollEngine(); } catch (e) { /* 让下面的响应先返回旧状态 */ }
+            if (core.engineOlderThan(10 * 60e3)) {
+                try { core.pollEngine(); } catch (e) { /* 让下面的响应先返回旧状态 */ }
             }
-            return sendJson(res, 200, {
+            const state = core.state;
+            return sendJson(req, res, 200, {
                 ok: true,
                 events: state.engineEvents,
                 info: state.engineInfo,
@@ -1119,63 +244,20 @@ const server = http.createServer(async (req, res) => {
             });
         }
 
-        if (url === '/api/contributors' && method === 'GET') {
+        if (url === '/api/contributors') {
             try {
-                const json = await getUpstream(false);
-                return sendJson(res, 200, json);
+                return sendJson(req, res, 200, await core.getUpstream(false));
             } catch (e) {
-                return sendJson(res, 502, { ok: false, error: e.message });
+                return sendJson(req, res, 502, { ok: false, error: e.message });
             }
         }
 
-        if (url === '/api/import' && method === 'POST') {
-            if (!isLocal(req)) return sendJson(res, 403, { ok: false, error: '导入只允许在本机（127.0.0.1）操作' });
-            const text = (await readBody(req)).replace(/^\uFEFF/, ''); // 去掉 Windows 记事本/PowerShell 可能带的 BOM
-            let payload;
-            try { payload = JSON.parse(text); } catch (e) { return sendJson(res, 400, { ok: false, error: '不是合法 JSON：' + e.message }); }
-            // 裸数组 = v1 导出；{history|h|entries} = v2 外壳（服务端自己的 /api/export 也认）
-            const list = Array.isArray(payload) ? payload
-                : (payload && (payload.history || payload.h || payload.entries));
-            if (!Array.isArray(list)) return sendJson(res, 400, { ok: false, error: 'JSON 里没有快照数组（history / h / entries）' });
-            const replace = !!(payload && (payload.replace || payload.mode === 'replace'));
-            const extras = importExtras(payload);
-            const out = importEntries(list, { replace, extras });
-            // 名字已在 importEntries 里按重映射后的 id 并过，这里只并 profile 与当日 key 表
-            const ex = applyImportExtras({ names: {}, profiles: extras.profiles, keys: extras.keys });
-            save(true);
-            return sendJson(res, 200, Object.assign({ ok: true }, out, {
-                namesMerged: ex.names,
-                profilesMerged: ex.profiles,
-                keysMerged: ex.keys,
-                keysSkipped: ex.keysSkipped,
-                keysDay: extras.keys ? extras.keys.day : null,
-                nextId: state.nextId
-            }));
-        }
+        if (url.startsWith('/api/')) return sendJson(req, res, 404, { ok: false, error: '未知接口 ' + url });
 
-        if (url === '/api/sample' && method === 'POST') {
-            if (!isLocal(req)) return sendJson(res, 403, { ok: false, error: '强制采样只允许在本机操作' });
-            try {
-                const out = await sampleOnce({ forceNew: true });
-                return sendJson(res, 200, Object.assign({ ok: true }, out, { count: state.entries.length }));
-            } catch (e) {
-                state.lastError = e.message;
-                save();
-                return sendJson(res, 502, { ok: false, error: e.message });
-            }
-        }
-
-        if (url === '/api/reset' && method === 'POST') {
-            if (!isLocal(req)) return sendJson(res, 403, { ok: false, error: '清空历史只允许在本机操作' });
-            return sendJson(res, 200, Object.assign({ ok: true }, resetHistory()));
-        }
-
-        if (url.startsWith('/api/')) return sendJson(res, 404, { ok: false, error: '未知接口 ' + url });
-
-        return serveStatic(req, res);
+        return sendStatic(req, res);
     } catch (e) {
-        log('[http] ' + method + ' ' + url + ' 出错：' + (e && e.message));
-        if (!res.headersSent) sendJson(res, e.status || 500, { ok: false, error: e.message || String(e) });
+        core.log('[http] ' + method + ' ' + url + ' 出错：' + (e && e.message));
+        if (!res.headersSent) sendJson(req, res, e.status || 500, { ok: false, error: e.message || String(e) });
         else res.end();
     }
 });
@@ -1183,23 +265,33 @@ const server = http.createServer(async (req, res) => {
 server.requestTimeout = 120e3;
 server.headersTimeout = 60e3;
 
-loadState();
+function writeLock() {
+    if (cfg.demo) return;
+    try {
+        fs.mkdirSync(path.dirname(LOCK_FILE), { recursive: true });
+        fs.writeFileSync(LOCK_FILE, String(process.pid), 'utf8');
+    } catch (e) { core.log('[lock] 写锁失败：' + e.message); }
+}
 
-server.listen(PORT, HOST, () => {
-    log('[start] dc-wfsim-stats 监听 http://' + HOST + ':' + PORT + '，历史 ' + state.entries.length + ' 条，采样间隔 ' + Math.round(SAMPLE_MS / 1000) + ' 秒');
-    // Demo mode serves the bundled sample and never contacts the upstream feed.
-    if (process.env.DC_DEMO !== '1') {
-        tickSample();
-        pollEngine();
-    }
+function removeLock() {
+    try { fs.unlinkSync(LOCK_FILE); } catch (e) { /* 已经没了 */ }
+}
+
+server.listen(cfg.port, cfg.host, () => {
+    writeLock();
+    core.log('[start] dc-wfsim-stats 监听 http://' + cfg.host + ':' + cfg.port +
+        '，历史 ' + core.state.entries.length + ' 条，曲线 ' + Object.keys(core.state.curves).length + ' 条，采样间隔 ' +
+        Math.round(cfg.sampleMs / 1000) + ' 秒' + (cfg.demo ? '（demo：只读样本，不碰上游）' : ''));
+    core.start();
 });
 
-process.on('uncaughtException', e => log('[uncaught] ' + (e && e.stack || e)));
-process.on('unhandledRejection', e => log('[unhandled] ' + (e && e.stack || e)));
+process.on('uncaughtException', e => core.log('[uncaught] ' + (e && e.stack || e)));
+process.on('unhandledRejection', e => core.log('[unhandled] ' + (e && e.stack || e)));
 
 function shutdown(sig) {
-    log('[exit] 收到 ' + sig + '，保存数据后退出');
-    save(true);
+    core.log('[exit] 收到 ' + sig + '，保存数据后退出');
+    core.save(true);
+    removeLock();
     setTimeout(() => process.exit(0), 200);
 }
 process.on('SIGINT', () => shutdown('SIGINT'));
