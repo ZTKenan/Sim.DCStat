@@ -1,2 +1,0 @@
-            '<div class="' + PANEL_ID + '-mi" data-mi="logline" style="padding:4px 8px;border-radius:4px;' +
-            'cursor:pointer;color:#a6adbb;white-space:nowrap;user-select:none;">纵轴分界 ' + dcLogLineLabel() + '…</div>' +

@@ -6,10 +6,9 @@
  *    2. 面板几何必须在脚本解析前写进 localStorage（脚本初始化时按 560×380 建面板）
  *    3. 首屏从 /api/bootstrap 一次取回：服务端历史 + key→id 映射 + id→用户名 + 当前榜单，
  *       写进 localStorage 之后才动态加载脚本本体
- *    4. 导入 / 清空只在服务端判定为「本机访问」时显示，写操作直接打到服务端
- *    5. 导出取 /api/export、导入 POST /api/import，都是脚本 1.74 的 v2 格式
- *       （{v,exported,history,names,keys}；旧的裸数组也认），面板「数据 ▾」里的
- *       导入/导出菜单项也被 vendor 补丁转到这里（window.__dcPanelImport / __dcPanelExport）
+ *    4. 服务端只读：网页没有写接口，记录点、纵轴分界只改本机 localStorage
+ *    5. 导出取 /api/export，是脚本 1.74 的 v2 格式（{v,exported,history,names,keys}；
+ *       旧的裸数组也认）；导入、清空、立即采样一律在本机用 server/tools/dc.js
  * =========================================================================== */
 (function () {
     'use strict';
@@ -36,6 +35,7 @@
     var BOOTSTRAP_DAYS = 30;
 
     var isLocal = false;
+    var readOnly = false;
     var lastMeta = null;
     var scriptLoaded = false;
 
@@ -329,6 +329,7 @@
         return fetchJson(url, { timeout: 15000 }).then(function (r) {
             if (!r.ok || !r.data || !r.data.ok) throw new Error('bootstrap 返回 ' + r.status);
             var d = r.data;
+            readOnly = !!(d.meta && d.meta.readOnly);
             var server = (Array.isArray(d.entries) ? d.entries : []).filter(function (e) { return !isZeroEntry(e); });
             var local = readHistory().filter(function (e) { return !isZeroEntry(e); });   // 顺手清掉本地残存的全 0 快照
 
@@ -413,7 +414,7 @@
     /** 本机在「数据 ▾」里改分界时调用：先写服务端再刷新页面 */
     window.__dcPushLogLine = function (v) {
         var done = function () { location.reload(); };
-        if (!isLocal) { done(); return; }
+        if (readOnly || !isLocal) { done(); return; }
         fetchJson('/api/logline', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -424,7 +425,7 @@
 
     var lastPushedMarks = '';
     function pushLeftMarks(force) {
-        if (!isLocal) return;
+        if (readOnly || !isLocal) return;
         var local = readLocalMarks();
         if (!Object.keys(local).length) return;   // 空的别推，免得把服务端那份冲掉
         var sig = JSON.stringify(local);
@@ -645,8 +646,8 @@
                 try { localStorage.removeItem(UI_KEY); } catch (e) {}
                 location.reload();
             }),
-            menuItem('script', '下载油猴脚本', function () {
-                window.open('/download/wfsim-contrib-stats.user.js', '_blank');
+            menuItem('server', '服务器只读：写操作走本机 CLI', function () {
+                toast('本机改数据：node server/tools/dc.js（sample / import / reset / marks / logline）', 5200);
             })
         ];
         if (isLocal) {
@@ -1167,7 +1168,7 @@
     }
 
     function doImport(file) {
-        if (!isLocal) { toast('导入只允许在本机（127.0.0.1）操作'); return; }
+        if (!isLocal || readOnly) { toast('服务端是只读副本：导入请在本机用 node server/tools/dc.js import <file>'); return; }
         var reader = new FileReader();
         reader.onload = function () {
             var text = String(reader.result || '').replace(/^\uFEFF/, '');
@@ -1185,7 +1186,7 @@
     }
 
     function doClear() {
-        if (!isLocal) { toast('清空历史只能在本机（127.0.0.1）操作'); return; }
+        if (!isLocal || readOnly) { toast('服务端是只读副本：清空请在本机用 node server/tools/dc.js reset'); return; }
         if (!confirm('确定清空服务器上保存的 ' + (lastMeta && lastMeta.count != null ? lastMeta.count : '') + ' 条历史快照？\n备注、加速豁免等本地设置会保留。')) return;
         fetchJson('/api/reset', { method: 'POST', timeout: 30000 }).then(function (r) {
             if (r.ok && r.data && r.data.ok) {
@@ -1198,7 +1199,7 @@
     }
 
     function doRefresh() {
-        var p = isLocal
+        var p = (isLocal && !readOnly)
             ? fetchJson('/api/sample', { method: 'POST', timeout: 30000 })
             : Promise.resolve(null);
         toast('正在取最新数据…', 1200);
@@ -1300,7 +1301,7 @@
     // 脚本面板「数据 ▾」里的导入/导出菜单项会被 vendor 补丁转到这里：
     // 历史在服务端，脚本自带的那套只改 localStorage，刷新后会被服务端数据盖掉。
     window.__dcPanelImport = function () {
-        if (!isLocal) { toast('导入只允许在本机（127.0.0.1）操作'); return; }
+        if (!isLocal || readOnly) { toast('服务端是只读副本：导入请在本机用 node server/tools/dc.js import <file>'); return; }
         var fileInput = $('file-input');
         if (!fileInput) return;
         fileInput.value = '';
@@ -1313,6 +1314,7 @@
     window.__dc = {
         readHistory: readHistory,
         isLocal: function () { return isLocal; },
+        readOnly: function () { return readOnly; },
         meta: function () { return lastMeta; },
         refreshMeta: refreshMeta,
         refreshBoard: refreshBoard,

@@ -146,11 +146,10 @@
     <span class="spacer"></span>
     <button id="btn-hint" class="ghost-btn" title="显示这份说明（Esc 或再点一次关闭）">说明</button>
     <button id="btn-refresh" class="ghost-btn primary" title="立刻从服务器取一次最新数据">刷新</button>
-    <button id="btn-export" class="ghost-btn" title="导出服务端全部历史（脚本 1.74 的 v2 格式，含名字映射与当日 key 映射）">导出 JSON</button>
+    <button id="btn-export" class="ghost-btn" title="导出服务端全部历史（v2 格式，含名字映射与当日 key 映射）">导出 JSON</button>
     <button id="btn-import" class="ghost-btn local-only" title="导入脚本导出的 JSON（v2 外壳或旧的裸数组都认），写进服务端">导入 JSON</button>
     <button id="btn-reset-ui" class="ghost-btn" title="把图表窗口的位置和大小恢复成默认">重置面板</button>
     <button id="btn-clear" class="ghost-btn danger local-only" title="清空服务端保存的历史快照">清空历史</button>
-    <a id="btn-script" class="ghost-btn" href="/download/wfsim-contrib-stats.user.js" download="WFSim 贡献者积分统计.user.js" title="下载原始油猴脚本（装到 Tampermonkey / Violentmonkey 后用）">油猴脚本</a>
     <input type="file" id="file-input" accept=".json,application/json" hidden>
   </div>
 </header>
@@ -163,14 +162,14 @@
       <span><code>https://cdn.wfsim.app/stats/contributors.json</code></span>数据的获取与处理已获得开发者授权。
     </div>
     <ul>
-      <li>本站是WFSim（<a href="https://wfsim.app" target="_blank">wfsim.app</a>）的社区项目，下文所述的“服务器”均指本网站开发者（季·术宅）个人的服务器，而非上游的WFSim。</li>
+      <li>本站是WFSim（<a href="https://wfsim.app" target="_blank">wfsim.app</a>）的社区项目，不是 WFSim 官方站点。页面展示的是服务端采集的<b>只读历史副本</b>：之前踩过的坑是网页按浏览器本地“本机访问”放行写操作，站点与采集器同内网时其他访客也能点到，账号改名后按钮跟着点亮——现在所有写操作只在服务端 `tools/dc.js` 里，网页没有写接口。</li>
       <li>历史快照由<b>服务器</b>每 <span class="k">10 分钟</span>采集一次并存在服务端。匿名用户的跨天匹配根据积分与积分增速推测。</li>
       <li>网页默认只载入最近 <span class="k">30 天</span>的数据；服务端存得比这久（7 天内全留、7~90 天按小时、更早按 6 小时）。想在图上看到更早的，点图表「<b>菜单 ▾</b>」里的「<b>载入全部历史数据</b>」，之后一直生效；再点一次改回 30 天。</li>
     </ul>
 
     <h3>面板左下角「菜单」</h3>
     <ul>
-      <li><b>下载油猴脚本</b>：菜单里这一项，下载 <code>.user.js</code>，装进 Tampermonkey / Violentmonkey 就能在 wfsim.app 的贡献者页面直接看同一份图表。下载的是<b>已内置同样的修正</b>的版本（按 profile 认人、配色对齐主站、面板居中、记住视图/榜单页签、对数轴按需启用等），不是上游原版。</li>
+      <li><b>服务器只读</b>：写入（采样、导入、清空、记录点、纵轴分界）一律在本机用 <code>node server/tools/dc.js</code>，网页上对应的按钮只在本地开发时生效；其余访客只能查看。</li>
       <li><b>说明</b>：就是这张卡片。再点一次或按 <code>Esc</code> 关闭。</li>
       <li><b>刷新数据</b>：立刻尝试更新数据，上游数据源未更新时则图像不会变化。</li>
       <li><b>导出数据</b>：把服务端历史导出成脚本认识的 v2 格式，可供脚本版导入。下载前会先按<b>采样间隔</b>（10 分钟）抽稀——同一个采样间隔内只留最后一条，文件更小。</li>
