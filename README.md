@@ -64,7 +64,8 @@ environment variables override it:
 | `dataFile` / `DC_DATA` | `data/dc-data.json` (relative to `server/`) | history file |
 | `logFile` / `DC_LOG` | `data/server.log` | sampling log |
 | `upstream` / `DC_UPSTREAM` | `https://cdn.wfsim.app/stats/contributors.json` | sampling source |
-| `sampleMs` / `DC_SAMPLE_MS` | `600000` | sampling interval, minimum 60s |
+| `sampleMs` / `DC_SAMPLE_MS` | `3600000` | sampling interval, minimum 60s (hourly by default) |
+| `curveKeepDays` / `DC_CURVE_KEEP_DAYS` | `30` | how long a personal curve is kept, independent of the 400-day snapshot archive |
 | `engineUrl` / `DC_ENGINE_URL` | `https://wfsim.app/release.json` | engine release check |
 | `allowOrigins` / `DC_ALLOW_ORIGINS` | `https://wfsim.app`, `https://www.wfsim.app` | CORS allowlist, comma separated |
 | `demo` / `DC_DEMO` | `false` / unset | `1`/`true` disables sampling, polling and the lock |
@@ -77,10 +78,12 @@ environment variables override it:
 
 ## Curves
 
-`/api/bootstrap` rows carry `curve: true` when a person is recorded publicly and
-their name is shown; `/api/curves` returns the accumulated series
-(`{"curves":[{"key":"p:12","name":"…","t":[…],"pts":[…]}]}`). Recording stops as
-soon as the row disappears, so private accounts and hidden names leave no trace.
+Recording is opt-in per row: `/api/bootstrap` rows carry `curve: true` only when
+the feed says so, and `/api/curves` returns the accumulated series
+(`{"curves":[{"key":"p:12","name":"…","t":[…],"pts":[…]}]}`). A row that turns
+`curve` off or goes anonymous has its series deleted on the next sample; a row
+that merely drops out of the rankings stops growing but is not treated as a
+withdrawal, and expires after `curveKeepDays`.
 
 ## Maintenance tools
 
