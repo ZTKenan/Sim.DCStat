@@ -76,6 +76,7 @@ environment variables override it:
 | `host` / `DC_HOST` | `127.0.0.1` | bind address |
 | `port` / `DC_PORT` | `40111` | listen port |
 | `basePath` / `DC_BASE_PATH` | *(empty)* | mount prefix when the service is reverse-proxied, e.g. `/stats` |
+| `topN` / `DC_TOP_N` | `20` | leaderboard depth recorded per snapshot; lower it for a lightweight review copy |
 | `dataFile` / `DC_DATA` | `data/dc-data.json` (relative to `server/`) | history file |
 | `logFile` / `DC_LOG` | `data/server.log` | sampling log |
 | `upstream` / `DC_UPSTREAM` | `https://cdn.wfsim.app/stats/contributors.json` | sampling source |

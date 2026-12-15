@@ -12,7 +12,7 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 
-const TOP_N = 20;               // 总榜/周榜/月榜各取前 N 名记为快照成员
+let TOP_N = 20;                 // 总榜/周榜/月榜各取前 N 名记为快照成员（configure 可改）
 const KEEP_RAW_DAYS = 7;        // 最近 7 天保留全部采样
 const KEEP_FINE_DAYS = 90;      // 90 天以内按小时抽稀，更早按 6 小时
 const KEEP_DAYS = 400;          // 最多留 400 天
@@ -35,6 +35,8 @@ let cfg = Object.assign({}, cfgDefaults);
 
 function configure(next) {
     cfg = Object.assign({}, cfg, next || {});
+    const topN = Math.floor(Number(cfg.topN));
+    if (Number.isFinite(topN)) TOP_N = Math.max(1, Math.min(200, topN));
     return cfg;
 }
 
@@ -1070,6 +1072,6 @@ module.exports = {
     setLogline,
     utcDay,
     isZeroSnapshot,
-    TOP_N,
+    getTopN: () => TOP_N,
     KEEP_DAYS
 };
