@@ -701,6 +701,7 @@ async function fetchNativeReleases(engine) {
 }
 
 async function pollEngine() {
+    if (isDemo) return;
     if (engineBusy) return;
     engineBusy = true;
     try {

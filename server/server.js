@@ -232,7 +232,7 @@ const server = http.createServer(async (req, res) => {
 
         if (url === '/api/engine-events') {
             // 机器睡眠/定时器停摆后，页面一打开就把引擎检查踢活；client 会在几秒后重取
-            if (core.engineOlderThan(10 * 60e3)) {
+            if (!core.config.demo && core.engineOlderThan(10 * 60e3)) {
                 try { core.pollEngine(); } catch (e) { /* 让下面的响应先返回旧状态 */ }
             }
             const state = core.state;
