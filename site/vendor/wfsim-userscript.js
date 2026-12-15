@@ -237,7 +237,7 @@ function dcApplyAliases(history) {
 
     var bustCache = false;
     var bustSeq = 0;
-    var SHOW_PANEL_HERE = /^\/(contributors)?$/.test(location.pathname);   // dc: 根路径也画图
+    var SHOW_PANEL_HERE = true;   // dc: 同源挂载路径由反代决定，不再按根路径判断
 
     // ★ 调色板用代码生成：黄金角均匀取色 + 明度/饱和度交替，保证相邻色区分度
     function hslToHex(h, s, l) {
@@ -1464,7 +1464,7 @@ function dcApplyAliases(history) {
     // dc: 拉服务端汇总的引擎事件；失败就静默，不影响主图
     function loadEngineEvents() {
         try {
-            fetch('/api/engine-events', { cache: 'no-store' }).then(function (r) {
+            fetch('api/engine-events', { cache: 'no-store' }).then(function (r) {
                 if (!r.ok) throw new Error('HTTP ' + r.status);
                 return r.json();
             }).then(function (j) {

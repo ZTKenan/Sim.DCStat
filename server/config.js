@@ -10,6 +10,9 @@
  * 采样默认按小时（作者答复：先只采总积分、先按小时）。个人曲线最多保留
  * curveKeepDays 天（默认 30），与快照的 400 天留档分开计算。
  *
+ * 同源上线时 basePath 设成挂载前缀（例如 "/stats"），反向代理把 /stats/ 整段
+ * 转给本服务；页面用相对路径请求，挂在根上时留空即可。
+ *
  * 字段与默认值见 DEFAULTS；server/config.example.json 是可直接复制的一份示例。
  */
 
@@ -21,6 +24,7 @@ const ROOT = __dirname;
 const DEFAULTS = {
     host: '127.0.0.1',
     port: 40111,
+    basePath: '',
     siteDir: path.resolve(ROOT, '..', 'site'),
     dataFile: path.join(ROOT, 'data', 'dc-data.json'),
     logFile: path.join(ROOT, 'data', 'server.log'),
@@ -71,6 +75,7 @@ function loadConfig(env = process.env, argv = []) {
     const cfg = {
         host: pick('DC_HOST') || fromFile.host || DEFAULTS.host,
         port: num(pick('DC_PORT') || fromFile.port, DEFAULTS.port),
+        basePath: String(pick('DC_BASE_PATH') || fromFile.basePath || DEFAULTS.basePath || '').trim(),
         siteDir,
         dataFile,
         logFile: path.resolve(fromFile.logFile || path.join(root, 'server', 'data', 'server.log')),

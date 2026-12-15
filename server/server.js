@@ -120,8 +120,8 @@ const MIME = {
     '.ico': 'image/x-icon'
 };
 
-function sendStatic(req, res) {
-    let rel = decodeURIComponent((req.url || '/').split('?')[0]);
+function sendStatic(req, res, url) {
+    let rel = decodeURIComponent(url || '/');
     if (rel === '/' || rel === '') rel = '/index.html';
     const file = path.resolve(cfg.siteDir, '.' + rel);
     const relPath = path.relative(cfg.siteDir, file);
@@ -138,11 +138,23 @@ function sendStatic(req, res) {
 
 const server = http.createServer(async (req, res) => {
     const rawUrl = req.url || '/';
-    const url = rawUrl.split('?')[0];
+    let url = rawUrl.split('?')[0];
     const query = new URLSearchParams(rawUrl.split('?')[1] || '');
     const method = (req.method || 'GET').toUpperCase();
 
     try {
+        const basePath = (cfg.basePath || '').replace(/\/+$/, '');
+        if (basePath) {
+            if (url === basePath) {
+                res.writeHead(302, { Location: basePath + '/' + (rawUrl.includes('?') ? '?' + rawUrl.split('?')[1] : '') });
+                return res.end();
+            }
+            if (!url.startsWith(basePath + '/')) {
+                res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+                return res.end('not found');
+            }
+            url = url.slice(basePath.length) || '/';
+        }
         if (method === 'OPTIONS') {
             if (!originAllowed(req)) {
                 res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -255,7 +267,7 @@ const server = http.createServer(async (req, res) => {
 
         if (url.startsWith('/api/')) return sendJson(req, res, 404, { ok: false, error: '未知接口 ' + url });
 
-        return sendStatic(req, res);
+        return sendStatic(req, res, url);
     } catch (e) {
         core.log('[http] ' + method + ' ' + url + ' 出错：' + (e && e.message));
         if (!res.headersSent) sendJson(req, res, e.status || 500, { ok: false, error: e.message || String(e) });

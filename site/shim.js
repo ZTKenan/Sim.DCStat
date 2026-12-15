@@ -23,7 +23,7 @@
     var PANEL_ID = 'wfsim-hist-panel';
     // 脚本本体换过一次（apply-patch 重新生成）时改这个号，让浏览器别用缓存里的旧 vendor 脚本
     var SCRIPT_VER = '20261212h';   // 纵轴斜排 + 增速只过滤孤立尖峰 + 自动换 key 历史合并 + 回焦立即刷新 + 引擎更新展示模式
-    var VENDOR_SRC = '/vendor/wfsim-userscript.js?v=' + SCRIPT_VER;
+    var VENDOR_SRC = 'vendor/wfsim-userscript.js?v=' + SCRIPT_VER;
     var TOP_BAR_H = 0;   // dc: 网页顶栏已隐藏，面板从窗口顶部开始
     // ?noclamp=1：截图用。放开「面板必须压在顶栏下面」的限制，允许顶到最上面
     //（QQ 截图插件会在最上面画一条 dc 域名横幅，需要这块地方）
@@ -135,7 +135,7 @@
             // 上游榜单走同源代理（/api/contributors 由服务端转发，带 20 秒缓存）
             if (/cdn\.wfsim\.app\/stats\/contributors\.json/.test(url)) {
                 var qi = url.indexOf('?');
-                url = '/api/contributors' + (qi >= 0 ? url.slice(qi) : '');
+                url = 'api/contributors' + (qi >= 0 ? url.slice(qi) : '');
             }
 
             var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
@@ -325,7 +325,7 @@
 
     /** 首屏：取服务端历史，合并本地还没上报的旧条目，写进 localStorage，再加载脚本 */
     function loadBootstrap() {
-        var url = '/api/bootstrap' + ((readAllHistory() || FORCE_ALL) ? '?days=0' : '');
+        var url = 'api/bootstrap' + ((readAllHistory() || FORCE_ALL) ? '?days=0' : '');
         return fetchJson(url, { timeout: 15000 }).then(function (r) {
             if (!r.ok || !r.data || !r.data.ok) throw new Error('bootstrap 返回 ' + r.status);
             var d = r.data;
@@ -415,7 +415,7 @@
     window.__dcPushLogLine = function (v) {
         var done = function () { location.reload(); };
         if (readOnly || !isLocal) { done(); return; }
-        fetchJson('/api/logline', {
+        fetchJson('api/logline', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ value: Number(v) }),
@@ -431,7 +431,7 @@
         var sig = JSON.stringify(local);
         if (!force && sig === lastPushedMarks) return;
         lastPushedMarks = sig;
-        fetchJson('/api/leftmarks', {
+        fetchJson('api/leftmarks', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ marks: local }),
@@ -897,7 +897,7 @@
     }
 
     function refreshMeta() {
-        return fetchJson('/api/meta', { timeout: 8000 }).then(function (r) {
+        return fetchJson('api/meta', { timeout: 8000 }).then(function (r) {
             if (!r.ok || !r.data || !r.data.ok) return;
             var prev = lastMeta;
             lastMeta = r.data;
@@ -923,7 +923,7 @@
         if (awayMetaStamp == null) return;
         var before = awayMetaStamp;
         awayMetaStamp = null;
-        fetchJson('/api/meta', { timeout: 8000 }).then(function (r) {
+        fetchJson('api/meta', { timeout: 8000 }).then(function (r) {
             if (!r.ok || !r.data || !r.data.ok) return;
             var prev = metaStamp(lastMeta);
             lastMeta = r.data;
@@ -941,7 +941,7 @@
     /** 服务端采样模式：拉到最新历史写入本地，再让面板重绘 */
     function syncHistoryFromServer() {
         // 窗口要和首屏 /api/bootstrap 一致，否则「新增 N 条」会把窗口差算进去
-        var histUrl = '/api/history' + ((readAllHistory() || FORCE_ALL) ? '?days=0' : '?days=' + BOOTSTRAP_DAYS);
+        var histUrl = 'api/history' + ((readAllHistory() || FORCE_ALL) ? '?days=0' : '?days=' + BOOTSTRAP_DAYS);
         return fetchJson(histUrl, { timeout: 30000 }).then(function (r) {
             if (!r.ok || !r.data || !r.data.ok || !r.data.entries) return;
             var before = readHistory().length;
@@ -958,7 +958,7 @@
     }
 
     function refreshBoard() {
-        return fetchJson('/api/contributors', { timeout: 15000 }).then(function (r) {
+        return fetchJson('api/contributors', { timeout: 15000 }).then(function (r) {
             if (!r.ok || !r.data || !r.data.rankings) return;
             var all = r.data.rankings.all || [];
             var top = [];
@@ -1013,7 +1013,7 @@
     // 导出：服务端历史 → 与脚本 1.74 同款的 v2 外壳 {v,exported,history,names,keys?}
     function doExport() {
         toast('正在从服务器取历史…', 1200);
-        fetchJson('/api/export', { timeout: 60000 }).then(function (r) {
+        fetchJson('api/export', { timeout: 60000 }).then(function (r) {
             var d = r.data;
             if (!d || !Array.isArray(d.history) || !d.history.length) { toast('服务端还没有历史数据'); return; }
             var ok = download('web-export-' + rangeName(d.history) + '.json', JSON.stringify(d));
@@ -1071,7 +1071,7 @@
 
     function postImport(payload) {
         toast('正在写入服务端…', 1600);
-        fetchJson('/api/import', {
+        fetchJson('api/import', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
@@ -1188,7 +1188,7 @@
     function doClear() {
         if (!isLocal || readOnly) { toast('服务端是只读副本：清空请在本机用 node server/tools/dc.js reset'); return; }
         if (!confirm('确定清空服务器上保存的 ' + (lastMeta && lastMeta.count != null ? lastMeta.count : '') + ' 条历史快照？\n备注、加速豁免等本地设置会保留。')) return;
-        fetchJson('/api/reset', { method: 'POST', timeout: 30000 }).then(function (r) {
+        fetchJson('api/reset', { method: 'POST', timeout: 30000 }).then(function (r) {
             if (r.ok && r.data && r.data.ok) {
                 toast('已清空 ' + r.data.cleared + ' 条', 2000);
                 setTimeout(function () { location.reload(); }, 800);
@@ -1200,7 +1200,7 @@
 
     function doRefresh() {
         var p = (isLocal && !readOnly)
-            ? fetchJson('/api/sample', { method: 'POST', timeout: 30000 })
+            ? fetchJson('api/sample', { method: 'POST', timeout: 30000 })
             : Promise.resolve(null);
         toast('正在取最新数据…', 1200);
         Promise.resolve(p).catch(function () {}).then(function () {

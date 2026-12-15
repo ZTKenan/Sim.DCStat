@@ -33,6 +33,20 @@ DC_DEMO=1 DC_DATA=data/sample.json node server.js
 `DC_DEMO=1` skips sampling and the lock file, so a review environment never
 writes and never talks to the live feed.
 
+## Same-origin mount
+
+```
+cd server
+DC_DEMO=1 DC_BASE_PATH=/stats node server.js
+# nginx: location /stats/ { proxy_pass http://127.0.0.1:40111/stats/; }
+```
+
+The page loads its script, chart renderer and `/api` calls by relative path, so
+the same build works at the root and under a prefix; `basePath` makes the
+service answer only inside its prefix (`/stats` redirects to `/stats/`, anything
+else is 404). `site/vendor/wfsim-userscript.js` is the chart renderer copied
+from WFSim, adapted to relative paths and to mount prefixes.
+
 ## Server is read-only
 
 The HTTP service only answers `GET`/`HEAD`/`OPTIONS`; every `/api/*` write goes
@@ -61,6 +75,7 @@ environment variables override it:
 | --- | --- | --- |
 | `host` / `DC_HOST` | `127.0.0.1` | bind address |
 | `port` / `DC_PORT` | `40111` | listen port |
+| `basePath` / `DC_BASE_PATH` | *(empty)* | mount prefix when the service is reverse-proxied, e.g. `/stats` |
 | `dataFile` / `DC_DATA` | `data/dc-data.json` (relative to `server/`) | history file |
 | `logFile` / `DC_LOG` | `data/server.log` | sampling log |
 | `upstream` / `DC_UPSTREAM` | `https://cdn.wfsim.app/stats/contributors.json` | sampling source |
