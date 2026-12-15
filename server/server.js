@@ -68,6 +68,7 @@ function metaPayload(req) {
         first: es.length ? es[0].t : null,
         last: es.length ? es[es.length - 1].t : null,
         sampleMs: cfg.sampleMs,
+        curveKeepDays: cfg.curveKeepDays,
         lastSampleAt: state.lastSampleAt || null,
         lastAttemptAt: core.lastAttempt(),
         upstreamAt: state.upstreamAt,

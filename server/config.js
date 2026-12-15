@@ -7,6 +7,9 @@
  *   · 上游只读 demo：{ "demo": true, "dataFile": "server/data/sample.json" }，
  *     或者用 DC_DEMO=1 临时起一个只读实例
  *
+ * 采样默认按小时（作者答复：先只采总积分、先按小时）。个人曲线最多保留
+ * curveKeepDays 天（默认 30），与快照的 400 天留档分开计算。
+ *
  * 字段与默认值见 DEFAULTS；server/config.example.json 是可直接复制的一份示例。
  */
 
@@ -24,7 +27,8 @@ const DEFAULTS = {
     upstream: 'https://cdn.wfsim.app/stats/contributors.json',
     engineUrl: 'https://wfsim.app/release.json',
     engineReleasesUrl: 'https://api.github.com/repos/superexboom/simfleet/releases?per_page=40',
-    sampleMs: 10 * 60 * 1000,
+    sampleMs: 60 * 60 * 1000,
+    curveKeepDays: 30,
     enginePollMs: 5 * 60 * 1000,
     allowOrigins: ['https://wfsim.app', 'https://www.wfsim.app'],
     demo: false
@@ -74,6 +78,7 @@ function loadConfig(env = process.env, argv = []) {
         engineUrl: pick('DC_ENGINE_URL') || fromFile.engineUrl || DEFAULTS.engineUrl,
         engineReleasesUrl: fromFile.engineReleasesUrl || DEFAULTS.engineReleasesUrl,
         sampleMs: Math.max(60e3, num(pick('DC_SAMPLE_MS') || fromFile.sampleMs, DEFAULTS.sampleMs)),
+        curveKeepDays: Math.max(1, num(pick('DC_CURVE_KEEP_DAYS') || fromFile.curveKeepDays, DEFAULTS.curveKeepDays)),
         enginePollMs: Math.max(60e3, num(pick('DC_ENGINE_POLL_MS') || fromFile.enginePollMs, DEFAULTS.enginePollMs)),
         allowOrigins: allowOrigins.filter(o => o && o !== '*'),
         demo

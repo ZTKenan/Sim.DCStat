@@ -25,7 +25,8 @@ const cfgDefaults = {
     upstream: 'https://cdn.wfsim.app/stats/contributors.json',
     engineUrl: 'https://wfsim.app/release.json',
     engineReleasesUrl: 'https://api.github.com/repos/superexboom/simfleet/releases?per_page=40',
-    sampleMs: 10 * 60 * 1000,
+    sampleMs: 60 * 60 * 1000,
+    curveKeepDays: 30,
     enginePollMs: 5 * 60 * 1000,
     demo: false
 };
@@ -436,12 +437,20 @@ function allocateIds(top, lastEntry) {
     return out;
 }
 
-/** 个人曲线：只在本轮上游里出现、且自己开了开关（curve:true）的人追加一个点；消失即停，不补记 */
+/**
+ * 个人曲线：只记本人明确打开开关（curve:true）且仍在公开署名的人，追加一个点；
+ * 关闭或转匿名的人立即停采并清掉对应历史（撤回），榜单行消失只当掉榜，
+ * 交给 curveKeepDays 自然过期，不补记。
+ */
 function recordCurves(people, now) {
     let added = 0;
+    let withdrawn = 0;
+    const present = Object.create(null);
     for (const p of people) {
-        if (!p.curve || !p.publicName) continue;
-        const key = p.profile ? 'p:' + p.profile : 'n:' + p.name.trim();
+        const key = p.profile ? 'p:' + p.profile : (p.publicName ? 'n:' + p.name.trim() : null);
+        if (!key) continue;
+        if (p.curve !== true || !p.publicName) { present[key] = 2; continue; }
+        present[key] = 1;
         let rec = state.curves[key];
         if (!rec || !Array.isArray(rec.pts)) rec = state.curves[key] = { name: p.name, pts: [] };
         rec.name = p.name;
@@ -450,6 +459,10 @@ function recordCurves(people, now) {
         rec.pts.push([now, p.pts]);
         added++;
     }
+    for (const key of Object.keys(state.curves)) {
+        if (present[key] === 2) { delete state.curves[key]; withdrawn++; }
+    }
+    if (withdrawn) log('[curves] 撤回 ' + withdrawn + ' 条曲线（上游 curve 已关闭），对应历史已清除');
     return added;
 }
 
@@ -531,12 +544,12 @@ function compact() {
         state.entries = out;
         log('[compact] 抽稀后剩余 ' + out.length + ' 条');
     }
-    compactCurves(hardCut);
+    compactCurves(now - Math.max(1, cfg.curveKeepDays) * 86400e3);
     pruneNames();
 }
 
-/** 个人曲线同样按 7 天 / 1 小时 / 6 小时抽稀，并丢掉超出保留期的点 */
-function compactCurves(hardCut) {
+/** 个人曲线只留 curveKeepDays（默认 30）天；7 天外按小时抽稀，到期即删 */
+function compactCurves(cut) {
     let removed = 0;
     for (const key of Object.keys(state.curves)) {
         const rec = state.curves[key];
@@ -544,10 +557,9 @@ function compactCurves(hardCut) {
         const kept = [];
         let bucket = null;
         for (const pt of rec.pts) {
-            if (!pt || pt[0] < hardCut) continue;
+            if (!pt || pt[0] < cut) continue;
             const age = Date.now() - pt[0];
-            const stepMs = age < KEEP_RAW_DAYS * 86400e3 ? 0
-                : age < KEEP_FINE_DAYS * 86400e3 ? 3600e3 : 6 * 3600e3;
+            const stepMs = age < KEEP_RAW_DAYS * 86400e3 ? 0 : 3600e3;
             if (!stepMs) { kept.push(pt); bucket = null; continue; }
             const b = Math.floor(pt[0] / stepMs);
             if (b === bucket) { kept[kept.length - 1] = pt; continue; }
