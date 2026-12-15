@@ -47,6 +47,9 @@ service answer only inside its prefix (`/stats` redirects to `/stats/`, anything
 else is 404). `site/vendor/wfsim-userscript.js` is the chart renderer copied
 from WFSim, adapted to relative paths and to mount prefixes.
 
+TLS terminates at the reverse proxy: keep `host` on `127.0.0.1`, let nginx own
+the certificate, and proxy `location /stats/` to this port.
+
 ## Server is read-only
 
 The HTTP service only answers `GET`/`HEAD`/`OPTIONS`; every `/api/*` write goes
@@ -91,6 +94,10 @@ environment variables override it:
 `GET /api/health`, `/api/meta`, `/api/bootstrap[?days=N]`, `/api/history?days=N`,
 `/api/export`, `/api/leftmarks`, `/api/logline`, `/api/curves[?name=|?profile=]`,
 `/api/engine-events`, `/api/contributors[?days=&limit=]`.
+
+`/api/curves` answers points only for the requested `name`/`profile`; without
+either it returns just names and point counts. `/api/export` carries the public
+snapshot history and names, never the per-account curves or profiles.
 
 ## Curves
 

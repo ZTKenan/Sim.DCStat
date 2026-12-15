@@ -197,15 +197,12 @@ const server = http.createServer(async (req, res) => {
                 names: state.names,
                 leftmarks: state.leftmarks,
                 logline: state.logline,
-                keys: { day: core.utcDay(Date.now()), next: state.nextId, map: state.idMap },
-                profiles: state.profiles,
                 top
             });
         }
 
-        // 导出：与脚本 v2 导出同格式（附带 curves）
+        // 导出：只带公开的采样历史与名字，内部 id 映射、备注与个人曲线不出站
         if (url === '/api/export') {
-            const today = core.utcDay(Date.now());
             const days = core.queryDays(query, 0);
             const history = core.thinByInterval(core.entriesWithin(days), cfg.sampleMs);
             const payload = {
@@ -213,11 +210,8 @@ const server = http.createServer(async (req, res) => {
                 exported: new Date().toISOString(),
                 sampleMs: cfg.sampleMs,
                 history,
-                names: core.state.names,
-                profiles: core.state.profiles,
-                curves: core.state.curves
+                names: core.state.names
             };
-            if (Object.keys(core.state.idMap).length) payload.keys = { day: today, next: core.state.nextId, map: core.state.idMap };
             return sendJson(req, res, 200, payload);
         }
 
