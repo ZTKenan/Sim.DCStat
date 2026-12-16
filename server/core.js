@@ -12,7 +12,6 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 
-let TOP_N = 20;                 // 总榜/周榜/月榜各取前 N 名记为快照成员（configure 可改）
 const KEEP_RAW_DAYS = 7;        // 最近 7 天保留全部采样
 const KEEP_FINE_DAYS = 90;      // 90 天以内按小时抽稀，更早按 6 小时
 const KEEP_DAYS = 400;          // 最多留 400 天
@@ -35,8 +34,6 @@ let cfg = Object.assign({}, cfgDefaults);
 
 function configure(next) {
     cfg = Object.assign({}, cfg, next || {});
-    const topN = Math.floor(Number(cfg.topN));
-    if (Number.isFinite(topN)) TOP_N = Math.max(1, Math.min(200, topN));
     return cfg;
 }
 
@@ -232,10 +229,10 @@ async function getUpstream(force) {
     return json;
 }
 
-/** 把上游 rankings 拆成「快照成员（总榜前 N + 周榜前 N + 月榜前 N 去重）」、全站合计、全员 */
+/** 把上游 rankings 拆成「全员（上游 rankings.all 全量）」、全站合计 */
 function buildSnapshot(json) {
     const all = (json && json.rankings && json.rankings.all) || [];
-    if (!Array.isArray(all) || all.length < TOP_N) throw new Error('上游数据不完整（rankings.all 只有 ' + (all ? all.length : 0) + ' 条）');
+    if (!Array.isArray(all) || !all.length) throw new Error('上游数据不完整（rankings.all 为空）');
 
     const seen = Object.create(null);
     const people = [];
@@ -257,28 +254,13 @@ function buildSnapshot(json) {
         });
     }
 
+    // 任何有记录的贡献者都进快照：不设名次上限，榜位高低不影响是否记录
     const byPts = people.slice().sort((a, b) => b.pts - a.pts);
-    const top = byPts.slice(0, TOP_N);
-    const used = Object.create(null);
-    top.forEach(p => { used[p.key] = 1; });
-    const addBy = field => {
-        const arr = people.filter(p => typeof p[field] === 'number').sort((a, b) => b[field] - a[field]);
-        let added = 0;
-        for (let i = 0; i < arr.length && added < TOP_N; i++) {
-            const p = arr[i];
-            if (used[p.key]) continue;
-            used[p.key] = 1;
-            top.push(p);
-            added++;
-        }
-    };
-    addBy('week');
-    addBy('recent');
 
     const g = { t: 0, w: 0, r: 0 };
     for (const p of people) { g.t += p.pts; g.w += p.week; g.r += p.recent; }
 
-    return { top, g, people: byPts, at: json.at || null, day: json.day || null };
+    return { members: byPts, g, people: byPts, at: json.at || null, day: json.day || null };
 }
 
 // ---------------------------------------------------------------- 快照记录
@@ -322,25 +304,37 @@ function resetTimes(nowMs) {
     return { weekT, monthT };
 }
 
-function detectResets(last, top, now) {
+function detectResets(last, members, now) {
     const { weekT, monthT } = resetTimes(now);
     let dropped = 0;
     let isWeekCrossed = false, isMonthCrossed = false;
     let weekVerified = false, monthVerified = false;
     let weekHadData = false, monthHadData = false;
 
-    if (last && last.p && last.p.length >= TOP_N && top.length >= TOP_N) {
+    if (last && Array.isArray(last.p) && Array.isArray(last.i) && last.i.length) {
         isWeekCrossed = last.t < weekT && now >= weekT;
         isMonthCrossed = last.t < monthT && now >= monthT;
-        for (let d = 0; d < TOP_N && d < top.length; d++) {
-            if (top[d].pts < last.p[d]) dropped++;
-            if (last.w && last.w[d] != null) {
+        // 按 id 对齐上一条快照：成员按分数排序后名次会互换，位置下标不再代表同一个人
+        const prev = new Map();
+        for (let k = 0; k < last.i.length; k++) {
+            prev.set(last.i[k], {
+                p: last.p[k],
+                w: last.w ? last.w[k] : null,
+                r: last.r ? last.r[k] : null
+            });
+        }
+        for (const m of members) {
+            const id = state.idMap[m.key];
+            if (typeof id !== 'number' || !prev.has(id)) continue;
+            const old = prev.get(id);
+            if (m.pts < old.p) dropped++;
+            if (old.w != null) {
                 weekHadData = true;
-                if (isWeekCrossed && last.w[d] > 1000 && top[d].week < last.w[d] * 0.5) weekVerified = true;
+                if (isWeekCrossed && old.w > 1000 && m.week < old.w * 0.5) weekVerified = true;
             }
-            if (last.r && last.r[d] != null) {
+            if (old.r != null) {
                 monthHadData = true;
-                if (isMonthCrossed && last.r[d] > 1000 && top[d].recent < last.r[d] * 0.5) monthVerified = true;
+                if (isMonthCrossed && old.r > 1000 && m.recent < old.r * 0.5) monthVerified = true;
             }
         }
     }
@@ -471,10 +465,10 @@ function recordCurves(people, now) {
 /** 用一次上游快照更新历史；返回 {added, updated} */
 function recordSnapshot(snap, opts = {}) {
     const now = opts.t || Date.now();
-    const top = snap.top;
-    const p = top.map(r => r.pts);
-    const w = top.map(r => r.week);
-    const r = top.map(r => r.recent);
+    const members = snap.members || snap.top || [];
+    const p = members.map(r => r.pts);
+    const w = members.map(r => r.week);
+    const r = members.map(r => r.recent);
     const last = state.entries[state.entries.length - 1];
 
     const curvePoints = snap.people ? recordCurves(snap.people, now) : 0;
@@ -486,8 +480,7 @@ function recordSnapshot(snap, opts = {}) {
         return { added: false, updated: false, skipped: 'zero', curvePoints };
     }
 
-    const sameTop = last && Array.isArray(last.p) && last.p.length >= TOP_N && top.length >= TOP_N &&
-        pointsEqual(last.p.slice(0, TOP_N), p.slice(0, TOP_N));
+    const sameTop = last && Array.isArray(last.p) && last.p.length === p.length && pointsEqual(last.p, p);
 
     if (sameTop && !opts.forceNew && now - last.t < DUP_HEARTBEAT_MS) {
         // 上游还没刷新：不新增快照，只把周榜/月榜/全站字段就地更新
@@ -502,8 +495,8 @@ function recordSnapshot(snap, opts = {}) {
         return { added: false, updated: dirty, curvePoints };
     }
 
-    const resets = detectResets(last, top, now);
-    const ids = allocateIds(top, last);
+    const resets = detectResets(last, members, now);
+    const ids = allocateIds(members, last);
 
     const entry = { t: now, p, w, r, i: ids };
     if (snap.g) entry.g = { t: snap.g.t, w: snap.g.w, r: snap.g.r };
@@ -654,6 +647,11 @@ async function tickSample() {
 }
 
 function lastAttempt() { return lastAttemptAt || null; }
+
+/** 最近一次成功从上游取到数据的时间；0 表示从未成功 */
+function lastFeedAt() {
+    return state.lastSampleAt || 0;
+}
 
 // ---------------------------------------------------------------- 计算引擎事件
 
@@ -808,207 +806,7 @@ function start() {
     pollEngine();
 }
 
-// ---------------------------------------------------------------- 导入 / 清空
-
-function normalizeIncoming(raw) {
-    if (!raw || typeof raw !== 'object' || typeof raw.t !== 'number' || !isFinite(raw.t)) return null;
-    const e = { t: Math.round(raw.t) };
-    if (Array.isArray(raw.p)) e.p = raw.p.map(v => Number(v) || 0);
-    else if (Array.isArray(raw.snap)) e.p = raw.snap.map(s => Number(s && s.pts) || 0);   // 旧格式
-    else return null;
-    if (!e.p.length) return null;
-    if (isZeroSnapshot(e.p)) return null;   // 整张榜全 0 的坏快照（站点故障产物）不导入
-    if (Array.isArray(raw.w)) e.w = raw.w.map(v => Number(v) || 0);
-    if (Array.isArray(raw.r)) e.r = raw.r.map(v => Number(v) || 0);
-    if (Array.isArray(raw.i)) e.i = raw.i.map(v => Number(v)).filter(v => isFinite(v));
-    if (raw.g && typeof raw.g === 'object') {
-        e.g = { t: Number(raw.g.t) || 0, w: Number(raw.g.w) || 0, r: Number(raw.g.r) || 0 };
-    }
-    for (const f of ['x', 'xw', 'xr', 'nf']) if (raw[f]) e[f] = 1;   // xs / nr 已废弃（脚本 1.74 起不再读写）
-    return e;
-}
-
-/**
- * 导出 v2 附带的两张表（与脚本 importExtras 同口径）：
- *   names = id → 用户名；keys = 当日「站点 key → 内部 id」映射（隔天自动作废，不能合并）
- */
-function importExtras(payload) {
-    const out = { names: {}, keys: null, profiles: {}, curves: {} };
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return out;
-    const nm = payload.names || payload.idNames || payload.nameMap;
-    if (nm && typeof nm === 'object') {
-        for (const k of Object.keys(nm)) {
-            if (typeof nm[k] === 'string' && nm[k]) out.names[k] = nm[k];
-        }
-    }
-    const pm = payload.profiles || payload.profileMap;
-    if (pm && typeof pm === 'object') {
-        for (const k of Object.keys(pm)) {
-            const v = Number(pm[k]);
-            if (isFinite(v)) out.profiles[k] = v;
-        }
-    }
-    if (payload.curves && typeof payload.curves === 'object') {
-        for (const k of Object.keys(payload.curves)) {
-            const rec = payload.curves[k];
-            if (rec && Array.isArray(rec.pts)) out.curves[k] = rec;
-        }
-    }
-    const ks = payload.keys || payload.keyState;
-    if (ks && typeof ks === 'object' && ks.map && typeof ks.map === 'object') {
-        out.keys = { day: String(ks.day || ''), next: Number(ks.next) || 0, map: {} };
-        for (const k of Object.keys(ks.map)) {
-            const v = Number(ks.map[k]);
-            if (isFinite(v)) out.keys.map[k] = v;
-        }
-    }
-    return out;
-}
-
-/** 把导入里的 names / 当日 keys 并进服务端状态；返回合并计数 */
-function applyImportExtras(extras) {
-    const res = { names: 0, keys: 0, profiles: 0, curves: 0, keysSkipped: false, nextRaised: false };
-    if (!extras) return res;
-    let dirty = false;
-
-    if (extras.profiles) {
-        for (const k of Object.keys(extras.profiles)) {
-            const id = extras.profiles[k];
-            if (state.profiles[k] === id) continue;
-            // 同一个 profile 已经有 id 就保留目标那份（不能把已认领的人改到别的号上）
-            if (typeof state.profiles[k] === 'number') continue;
-            state.profiles[k] = id;
-            res.profiles++;
-            dirty = true;
-            if (id + 1 > state.nextId) { state.nextId = id + 1; res.nextRaised = true; }
-        }
-    }
-
-    for (const id of Object.keys(extras.names)) {
-        const name = extras.names[id];
-        if (state.names[id] !== name) { state.names[id] = name; res.names++; dirty = true; }
-    }
-
-    if (extras.curves) {
-        for (const key of Object.keys(extras.curves)) {
-            const src = extras.curves[key];
-            if (!src || !Array.isArray(src.pts) || !src.pts.length) continue;
-            const rec = state.curves[key] || { name: src.name || '', pts: [] };
-            const byT = new Map(rec.pts.map(pt => [pt[0], pt]));
-            for (const pt of src.pts) {
-                if (Array.isArray(pt) && isFinite(pt[0]) && isFinite(pt[1])) byT.set(pt[0], [pt[0], Number(pt[1])]);
-            }
-            rec.pts = Array.from(byT.values()).sort((a, b) => a[0] - b[0]);
-            if (src.name) rec.name = src.name;
-            state.curves[key] = rec;
-            res.curves++;
-            dirty = true;
-        }
-    }
-
-    if (extras.keys && Object.keys(extras.keys.map).length) {
-        const today = utcDay(Date.now());
-        if (extras.keys.day && extras.keys.day === today) {
-            let maxId = -1;
-            for (const key of Object.keys(extras.keys.map)) {
-                const id = extras.keys.map[key];
-                if (state.idMap[key] !== id) { state.idMap[key] = id; res.keys++; dirty = true; }
-                if (id > maxId) maxId = id;
-            }
-            // ★ next 是「下一个新 key 用的 id」，必须越过导入里出现过的最大 id，
-            //   否则下一个新成员会拿到已被占用的 id，那条线立刻和旧人重合。
-            if (maxId + 1 > state.nextId) { state.nextId = maxId + 1; res.nextRaised = true; dirty = true; }
-        } else {
-            res.keysSkipped = true;
-        }
-    }
-    if (dirty) save();
-    return res;
-}
-
-/**
- * 导入时的 id 重映射：两边的 id 各自独立分配，直接混用会把人接错。
- *   - 目标是空库（第一次导入）：原样接受文件里的 id（种子）。
- *   - 实名用户：文件里同名的人在目标里唯一存在 → 就用目标那个 id。
- *   - 匿名用户：目标里这个号没被占用就保留；被别的名字占了就发新号。
- * 返回 Map<导入 id, 目标 id>（只包含需要改的）。
- */
-function planImportIdRemap(incoming, extras) {
-    const remap = new Map();
-    if (!state.entries.length) return remap;
-    const srcNames = (extras && extras.names) || {};
-    const used = new Set();
-    for (const e of state.entries) for (const id of e.i) used.add(id);
-    const byName = new Map();
-    for (const id of Object.keys(state.names)) {
-        const n = state.names[id];
-        if (!n || /^匿名/.test(n)) continue;
-        const k = n.trim();
-        if (!k) continue;
-        if (!byName.has(k)) byName.set(k, []);
-        byName.get(k).push(Number(id));
-    }
-    const ids = new Set();
-    for (const e of incoming) if (e.i) for (const id of e.i) ids.add(id);
-    let next = state.nextId;
-    for (const id of ids) {
-        const nm = srcNames[id];
-        const cand = (nm && !/^匿名/.test(nm)) ? (byName.get(String(nm).trim()) || []) : [];
-        if (cand.length === 1 && cand[0] !== id) { remap.set(id, cand[0]); continue; }
-        if (!used.has(id)) continue;                 // 目标里没这个号，原样保留
-        const cur = state.names[id];
-        if (cur && nm && cur === nm) continue;       // 同号同名，就是同一个人
-        remap.set(id, next++);                       // 撞号且不是同一个人 → 换新号
-    }
-    state.nextId = next;
-    return remap;
-}
-
-function importEntries(list, opts = {}) {
-    if (!Array.isArray(list)) throw new Error('导入内容必须是数组（脚本导出的 JSON）');
-    const incoming = [];
-    let maxId = -1;
-    for (const raw of list) {
-        const e = normalizeIncoming(raw);
-        if (!e) continue;
-        if (e.i) for (const id of e.i) if (id > maxId) maxId = id;
-        incoming.push(e);
-    }
-    if (!incoming.length) throw new Error('没有可用的快照（需要 {t,p,...} 结构）');
-    if (maxId >= state.nextId) state.nextId = maxId + 1;
-
-    // 两边的 id 各自独立分配，合并前先对齐（见 planImportIdRemap）
-    const extras = opts.extras || null;
-    const remap = planImportIdRemap(incoming, extras);
-    for (const e of incoming) {
-        if (!e.i) continue;
-        for (let k = 0; k < e.i.length; k++) {
-            const to = remap.get(e.i[k]);
-            if (to != null) e.i[k] = to;
-        }
-    }
-    const srcNames = (extras && extras.names) || {};
-    for (const [from, to] of remap) {
-        const nm = srcNames[from];
-        if (nm && !state.names[to]) state.names[to] = nm;
-    }
-
-    const byT = new Map(state.entries.map(e => [e.t, e]));
-    if (opts.replace) byT.clear();
-    let added = 0, replaced = 0;
-    for (const e of incoming) {
-        const old = byT.get(e.t);
-        if (!old) { byT.set(e.t, e); added++; continue; }
-        // 同一时刻：以导入的为准
-        byT.set(e.t, e);
-        replaced++;
-    }
-    state.entries = Array.from(byT.values()).sort((a, b) => a.t - b.t);
-    compact();
-    save(true);
-    log('[import] 导入 ' + incoming.length + ' 条：新增 ' + added + '，覆盖 ' + replaced + '，现有 ' + state.entries.length + ' 条');
-    return { added, replaced, total: state.entries.length, skipped: list.length - incoming.length, idsRemapped: remap.size };
-}
+// ---------------------------------------------------------------- 清空
 
 function resetHistory() {
     const n = state.entries.length;
@@ -1064,14 +862,11 @@ module.exports = {
     lastAttempt,
     pollEngine,
     engineOlderThan,
-    importEntries,
-    importExtras,
-    applyImportExtras,
     resetHistory,
     setLeftmarks,
     setLogline,
     utcDay,
     isZeroSnapshot,
-    getTopN: () => TOP_N,
+    lastFeedAt,
     KEEP_DAYS
 };

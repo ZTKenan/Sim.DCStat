@@ -57,6 +57,14 @@ function sendMethodNotAllowed(req, res) {
     }, { 'Allow': 'GET, HEAD, OPTIONS' });
 }
 
+/** 上游多久没成功刷新就按「数据源失联」处理：至少 2 小时，或两个采样间隔 */
+function feedStale() {
+    if (cfg.demo) return false;
+    const at = core.lastFeedAt();
+    if (!at) return true;
+    return Date.now() - at > Math.max(2 * cfg.sampleMs, 2 * 3600e3);
+}
+
 function metaPayload(req) {
     const state = core.state;
     const es = state.entries;
@@ -74,6 +82,7 @@ function metaPayload(req) {
         upstreamAt: state.upstreamAt,
         upstreamDay: state.upstreamDay,
         lastError: state.lastError,
+        stale: feedStale(),
         curves: Object.keys(state.curves).length,
         nextSampleAt: state.lastSampleAt ? state.lastSampleAt + cfg.sampleMs : null,
         serverTime: Date.now()
@@ -170,16 +179,15 @@ const server = http.createServer(async (req, res) => {
 
         if (url === '/api/meta') return sendJson(req, res, 200, metaPayload(req));
 
-        // 一次拿全：历史 + key→id 映射 + 当前榜单（首屏只发一个请求）
+        // 一次拿全：历史 + 当前全员榜单（首屏只发一个请求）
         if (url === '/api/bootstrap') {
-            let top = [];
+            let members = [];
             try {
                 const snap = core.buildSnapshot(await core.getUpstream(false));
-                top = snap.top.map(p => ({
+                members = snap.members.map(p => ({
                     key: p.key,
                     name: p.name,
                     profile: p.profile,
-                    curve: p.curve,
                     pts: p.pts,
                     week: p.week,
                     recent: p.recent
@@ -197,22 +205,8 @@ const server = http.createServer(async (req, res) => {
                 names: state.names,
                 leftmarks: state.leftmarks,
                 logline: state.logline,
-                top
+                members
             });
-        }
-
-        // 导出：只带公开的采样历史与名字，内部 id 映射、备注与个人曲线不出站
-        if (url === '/api/export') {
-            const days = core.queryDays(query, 0);
-            const history = core.thinByInterval(core.entriesWithin(days), cfg.sampleMs);
-            const payload = {
-                v: 3,
-                exported: new Date().toISOString(),
-                sampleMs: cfg.sampleMs,
-                history,
-                names: core.state.names
-            };
-            return sendJson(req, res, 200, payload);
         }
 
         if (url === '/api/history') {
@@ -235,7 +229,11 @@ const server = http.createServer(async (req, res) => {
         }
 
         // 个人曲线：只有公开期间（curve:true）被采样到的账号才有数据
-        if (url === '/api/curves') return sendJson(req, res, 200, curvePayload(query));
+        // 数据源失联时不再展示旧的授权曲线：停采即视为撤回
+        if (url === '/api/curves') {
+            if (feedStale()) return sendJson(req, res, 200, { ok: true, stale: true, curves: [] });
+            return sendJson(req, res, 200, curvePayload(query));
+        }
 
         if (url === '/api/engine-events') {
             // 机器睡眠/定时器停摆后，页面一打开就把引擎检查踢活；client 会在几秒后重取

@@ -2,13 +2,13 @@
  *  WFSim 贡献者积分统计 · 网页版适配层（服务端共享数据版）
  * ---------------------------------------------------------------------------
  *  这一层只做「补环境 + 搬数据」，图表的绘制逻辑全在 vendor/wfsim-userscript.js 里：
- *    1. 补 GM_xmlhttpRequest（把 cdn.wfsim.app 的请求改写成同源 /api/contributors）
+ *    1. 补 GM_xmlhttpRequest（把 cdn.wfsim.app 的请求改写成同源 api/contributors）
  *    2. 面板几何必须在脚本解析前写进 localStorage（脚本初始化时按 560×380 建面板）
- *    3. 首屏从 /api/bootstrap 一次取回：服务端历史 + key→id 映射 + id→用户名 + 当前榜单，
+ *    3. 首屏从 api/bootstrap 一次取回：服务端历史 + 当前榜单（只含公开字段），
  *       写进 localStorage 之后才动态加载脚本本体
  *    4. 服务端只读：网页没有写接口，记录点、纵轴分界只改本机 localStorage
- *    5. 导出取 /api/export，是脚本 1.74 的 v2 格式（{v,exported,history,names,keys}；
- *       旧的裸数组也认）；导入、清空、立即采样一律在本机用 server/tools/dc.js
+ *    5. 导入、导出、清空、立即采样一律在本机用 server/tools/dc.js；
+ *       页面上的导入/导出是下游移植遗留，已删除
  * =========================================================================== */
 (function () {
     'use strict';
@@ -255,10 +255,8 @@
     function applyLocalUi(local) {
         isLocal = !!local;
         window.__dcLocal = isLocal;
-        var importBtn = $('btn-import');
         var clearBtn = $('btn-clear');
         // 注意：样式表里 .local-only 是 display:none，这里必须给具体值，置空会落回样式表
-        if (importBtn) importBtn.style.display = local ? 'inline-block' : 'none';
         if (clearBtn) clearBtn.style.display = local ? 'inline-block' : 'none';
         // 加速豁免 / 采样间隔：只在本机访问时才出现在「数据 ▾」里
         document.documentElement.classList.toggle('is-local', local);
@@ -349,7 +347,7 @@
                 try { localStorage.setItem(KEYS_KEY, JSON.stringify(d.keys)); } catch (e) {}
             }
 
-            // id→用户名：脚本靠它跨天认人（脚本 1.74 起导出 v2 里也带这张表）
+            // id→用户名：脚本靠它跨天认人（服务端 bootstrap 提供）
             if (d.names && typeof d.names === 'object') {
                 try { localStorage.setItem(NAMES_KEY, JSON.stringify(d.names)); } catch (e) {}
             }
@@ -366,7 +364,7 @@
                 try { localStorage.setItem(PROFILES_KEY, JSON.stringify(pmMerge)); } catch (e) {}
             }
 
-            paintBoard(d.top);
+        paintBoard(d.members || []);
             applyLocalUi(d.meta && d.meta.local);
             applyServerLeftMarks(d.leftmarks);
             applyServerLogLine(d.logline);
@@ -500,7 +498,7 @@
         '.wfsim-hist-panel-mi{color:var(--text-2,#a6adbb)!important;border-radius:7px!important;',
         'white-space:nowrap!important;padding:6px 10px!important}',
         '.wfsim-hist-panel-mi:hover{background:var(--panel2,#1e222b)!important;color:var(--text,#f2f4f8)!important}',
-        '[data-mi="bust"],[data-mi="import"],[data-mi="export"]{display:none!important}',
+        '[data-mi="bust"]{display:none!important}',
         // dc: 加速豁免功能已隐藏（脚本里默认所有人豁免），菜单项对所有人都不出
         '[data-mi="exempt"],[data-mi="tiers"],[id$="-exemptpanel"]{display:none!important}',
         'html.is-local [data-mi="tiers"]{display:block!important}',
@@ -601,8 +599,6 @@
         '#wfsim-hist-panel-datamenu{max-height:min(72vh,540px);overflow-y:auto;scrollbar-width:thin}',
         '#wfsim-hist-panel-datamenu::-webkit-scrollbar{width:8px}',
         '#wfsim-hist-panel-datamenu::-webkit-scrollbar-thumb{background:#2c323d;border-radius:4px}',
-        '[data-mi="import"],[data-mi="export"]{display:block!important}',
-        'html:not(.is-local) [data-mi="import"]{display:none!important}',
         'html:not(.is-local) [data-mi="clear"]{display:none!important}',
         '#hint.show{top:8px!important;max-height:calc(100vh - 16px)!important}',
         '#wfsim-hist-panel-head{display:none!important}',
@@ -634,7 +630,7 @@
                     break;
                 }
             }
-            head.title = '面板菜单：说明 / 刷新 / 重置 / 下载脚本 / 导入导出 / 清空历史';
+            head.title = '面板菜单：说明 / 刷新 / 重置 / 清空历史';
         }
         var items = [
             menuItem('hint', '说明…', function () {
@@ -696,7 +692,7 @@
         var tabs = p.querySelectorAll('.wfsim-tab');
         for (var j = 0; j < tabs.length; j++) tabs[j].classList.add('seg');
 
-        // 菜单里那几条分隔线：导入/导出藏起来之后它们会留下一条空线
+        // 菜单里的分隔线没有对应菜单项，直接藏掉，免得留下空行
         var dm = $(PANEL_ID + '-datamenu');
         if (dm) {
             for (var k = 0; k < dm.children.length; k++) {
@@ -991,201 +987,7 @@
         } catch (e) { return false; }
     }
 
-    function tsName() {
-        var d = new Date();
-        function p(n) { return (n < 10 ? '0' : '') + n; }
-        return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes());
-    }
-
-    // 导出文件名用「数据起止日期」：web-export-20261028-20261127.json（同一天的只写一个日期）
-    function rangeName(entries) {
-        function ymd(t) {
-            var d = new Date(t);
-            function p(n) { return (n < 10 ? '0' : '') + n; }
-            return '' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate());
-        }
-        var first = entries[0] && entries[0].t, last = entries[entries.length - 1] && entries[entries.length - 1].t;
-        if (!first || !last) return tsName();
-        var a = ymd(first), b = ymd(last);
-        return a === b ? a : (a + '-' + b);
-    }
-
-    // 导出：服务端历史 → 与脚本 1.74 同款的 v2 外壳 {v,exported,history,names,keys?}
-    function doExport() {
-        toast('正在从服务器取历史…', 1200);
-        fetchJson('api/export', { timeout: 60000 }).then(function (r) {
-            var d = r.data;
-            if (!d || !Array.isArray(d.history) || !d.history.length) { toast('服务端还没有历史数据'); return; }
-            var ok = download('web-export-' + rangeName(d.history) + '.json', JSON.stringify(d));
-            var nName = d.names ? Object.keys(d.names).length : 0;
-            var nKey = (d.keys && d.keys.map) ? Object.keys(d.keys.map).length : 0;
-            toast(ok
-                ? ('已导出 ' + d.history.length + ' 条，名字映射 ' + nName + ' 条，当日映射 ' + nKey + ' 条')
-                : '导出失败', 3600);
-        }).catch(function (e) { toast('导出失败：' + e.message, 4000); });
-    }
-
-    var IMPORT_DLG_ID = 'dc-import-dlg';
-
-    function closeImportDialog() {
-        var el = $(IMPORT_DLG_ID);
-        if (!el) return;
-        if (el._mask && el._mask.parentNode) el._mask.parentNode.removeChild(el._mask);
-        if (el.parentNode) el.parentNode.removeChild(el);
-    }
-
-    function utcDay(t) { return new Date(t).toISOString().slice(0, 10); }
-
-    /** 从导入文件里抽出两张附带表（与脚本 importExtras 同口径） */
-    function importExtras(raw) {
-        var out = { names: {}, keys: null };
-        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
-        var nm = raw.names || raw.idNames || raw.nameMap;
-        if (nm && typeof nm === 'object') {
-            for (var k in nm) if (Object.prototype.hasOwnProperty.call(nm, k) && typeof nm[k] === 'string' && nm[k]) out.names[k] = nm[k];
-        }
-        var ks = raw.keys || raw.keyState;
-        if (ks && typeof ks === 'object' && ks.map && typeof ks.map === 'object') {
-            out.keys = { day: String(ks.day || ''), next: Number(ks.next) || 0, map: {} };
-            for (var k2 in ks.map) if (Object.prototype.hasOwnProperty.call(ks.map, k2) && isFinite(Number(ks.map[k2]))) out.keys.map[k2] = Number(ks.map[k2]);
-        }
-        return out;
-    }
-
-    /** 统一成服务端认的信封：裸数组 / {history} / {h} / {entries} 都接 */
-    function buildImportPayload(parsed, mode) {
-        var base = null;
-        if (Array.isArray(parsed)) base = { history: parsed };
-        else if (parsed && typeof parsed === 'object') {
-            base = {};
-            for (var k in parsed) if (Object.prototype.hasOwnProperty.call(parsed, k)) base[k] = parsed[k];
-            if (!Array.isArray(base.history)) {
-                if (Array.isArray(base.h)) base.history = base.h;
-                else if (Array.isArray(base.entries)) base.history = base.entries;
-            }
-        }
-        if (!base || !Array.isArray(base.history)) return null;
-        base.mode = mode;
-        return base;
-    }
-
-    function postImport(payload) {
-        toast('正在写入服务端…', 1600);
-        fetchJson('api/import', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-            timeout: 180000
-        }).then(function (r) {
-            if (!r.ok || !r.data || !r.data.ok) {
-                toast('导入失败：' + ((r.data && r.data.error) || ('HTTP ' + r.status)), 5000);
-                return;
-            }
-            var d = r.data;
-            var msg = (d.added != null ? (payload.mode === 'replace' ? '已覆盖为 ' + d.total + ' 条' : '已合并：新增 ' + d.added + ' 条，共 ' + d.total + ' 条') : '导入完成');
-            if (d.namesMerged) msg += '，名字映射 +' + d.namesMerged;
-            if (d.keysMerged) msg += '，当日映射 +' + d.keysMerged;
-            if (d.keysSkipped) msg += '，当日映射已过期跳过';
-            closeImportDialog();
-            toast(msg, 4200);
-            setTimeout(function () { location.reload(); }, 1600);
-        }).catch(function (e) { toast('导入失败：' + e.message, 5000); });
-    }
-
-    function showImportDialog(parsed, list, fileName, fileSize) {
-        closeImportDialog();
-        var extras = importExtras(parsed);
-        var cur = readHistory();
-        var t0 = list[0].t, t1 = list[list.length - 1].t;
-        var maxP = 0;
-        for (var i = 0; i < list.length; i++) if (list[i] && list[i].p && list[i].p.length > maxP) maxP = list[i].p.length;
-        var spanDays = (t1 - t0) / 86400000;
-        var nName = Object.keys(extras.names).length;
-        var nKey = extras.keys ? Object.keys(extras.keys.map).length : 0;
-        var keyTxt;
-        if (!nKey) keyTxt = '无';
-        else if (extras.keys.day === utcDay(Date.now())) keyTxt = nKey + ' 条（今天，可合并）';
-        else keyTxt = nKey + ' 条（' + (extras.keys.day || '未知日期') + '，已过期，跳过）';
-        var rows = [
-            ['文件', fileName + '（' + (fileSize / 1024).toFixed(0) + ' KB）'],
-            ['快照', list.length + ' 条'],
-            ['时间', fmtTime(t0) + ' → ' + fmtTime(t1)],
-            ['跨度', spanDays >= 1 ? spanDays.toFixed(1) + ' 天' : ((t1 - t0) / 3600000).toFixed(1) + ' 小时'],
-            ['人数', '单条最多 ' + maxP + ' 人'],
-            ['名字映射', nName ? nName + ' 条（id → 用户名）' : '无'],
-            ['当日映射', keyTxt],
-            ['服务端现有', cur.length + ' 条快照']
-        ];
-
-        var dlg = document.createElement('div');
-        dlg.id = IMPORT_DLG_ID;
-        dlg.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:360px;' +
-            'padding:12px 14px 10px;background:#1b1710;border:1px solid #6b5a2b;border-radius:8px;' +
-            'box-shadow:0 10px 30px rgba(0,0,0,.6);z-index:100003;font:11px/1.6 system-ui,sans-serif;' +
-            'color:#c9c1b0;user-select:none;';
-        var html = '<div style="font-size:12px;color:#f1cf84;margin-bottom:8px;">导入历史数据到服务端</div>';
-        for (var r = 0; r < rows.length; r++) {
-            html += '<div style="display:flex;gap:8px;white-space:nowrap;">' +
-                '<span style="color:#9c927f;flex:0 0 62px;">' + esc(rows[r][0]) + '</span>' +
-                '<span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:right;">' +
-                esc(rows[r][1]) + '</span></div>';
-        }
-        html += '<div style="margin-top:8px;color:#9c927f;font-size:10px;line-height:1.5;">' +
-            '合并 = 历史按时间合并（同一时刻以导入的为准）；覆盖 = 丢弃服务端现有历史，只留这份文件。' +
-            '两种方式都会把「id → 用户名」映射并进来；当日映射只有文件日期是今天时才合并' +
-            '（站点 key 每天重新分配，隔天的表合并会错配）。</div>' +
-            '<div class="dc-import-btns" style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;"></div>';
-        dlg.innerHTML = html;
-
-        function mkBtn(text, primary) {
-            var b = document.createElement('button');
-            b.textContent = text;
-            b.style.cssText = 'padding:3px 10px;font:11px system-ui,sans-serif;border-radius:4px;cursor:pointer;' +
-                'background:' + (primary ? '#2a2318' : '#221c12') + ';border:1px solid ' + (primary ? '#c9a24a' : '#6b5a2b') + ';' +
-                'color:' + (primary ? '#f1cf84' : '#c9c1b0') + ';';
-            return b;
-        }
-        var btnRow = dlg.querySelector('.dc-import-btns');
-        var btnMerge = mkBtn('合并导入', true);
-        var btnReplace = mkBtn('覆盖导入', false);
-        var btnCancel = mkBtn('取消', false);
-        btnMerge.addEventListener('click', function () { postImport(buildImportPayload(parsed, 'merge')); });
-        btnReplace.addEventListener('click', function () {
-            if (!confirm('覆盖导入会丢弃服务端现有的 ' + cur.length + ' 条快照（名字映射会保留并合并），确定继续？')) return;
-            postImport(buildImportPayload(parsed, 'replace'));
-        });
-        btnCancel.addEventListener('click', closeImportDialog);
-        btnRow.appendChild(btnMerge);
-        btnRow.appendChild(btnReplace);
-        btnRow.appendChild(btnCancel);
-
-        var mask = document.createElement('div');
-        mask.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:100002;';
-        mask.addEventListener('click', closeImportDialog);
-        document.body.appendChild(mask);
-        dlg._mask = mask;
-        document.body.appendChild(dlg);
-    }
-
-    function doImport(file) {
-        if (!isLocal || readOnly) { toast('服务端是只读副本：导入请在本机用 node server/tools/dc.js import <file>'); return; }
-        var reader = new FileReader();
-        reader.onload = function () {
-            var text = String(reader.result || '').replace(/^\uFEFF/, '');
-            var parsed = null;
-            try { parsed = JSON.parse(text); } catch (e) { toast('导入失败：不是合法 JSON（' + e.message + '）', 5000); return; }
-            var payload = buildImportPayload(parsed, 'merge');
-            if (!payload) { toast('导入失败：文件里没有可用的快照数组', 5000); return; }
-            var list = payload.history.filter(function (e) { return e && typeof e.t === 'number' && (Array.isArray(e.p) || Array.isArray(e.snap)); });
-            if (!list.length) { toast('导入失败：文件里没有可用的快照', 5000); return; }
-            list.sort(function (a, b) { return a.t - b.t; });
-            showImportDialog(parsed, list, file.name, file.size);
-        };
-        reader.onerror = function () { toast('读取文件失败'); };
-        reader.readAsText(file, 'utf-8');
-    }
-
-    function doClear() {
+        function doClear() {
         if (!isLocal || readOnly) { toast('服务端是只读副本：清空请在本机用 node server/tools/dc.js reset'); return; }
         if (!confirm('确定清空服务器上保存的 ' + (lastMeta && lastMeta.count != null ? lastMeta.count : '') + ' 条历史快照？\n备注、加速豁免等本地设置会保留。')) return;
         fetchJson('api/reset', { method: 'POST', timeout: 30000 }).then(function (r) {
@@ -1217,18 +1019,6 @@
 
         var refreshBtn = $('btn-refresh');
         if (refreshBtn) refreshBtn.addEventListener('click', doRefresh);
-
-        var exportBtn = $('btn-export');
-        if (exportBtn) exportBtn.addEventListener('click', doExport);
-
-        var importBtn = $('btn-import');
-        var fileInput = $('file-input');
-        if (importBtn && fileInput) {
-            importBtn.addEventListener('click', function () { fileInput.value = ''; fileInput.click(); });
-            fileInput.addEventListener('change', function () {
-                if (fileInput.files && fileInput.files[0]) doImport(fileInput.files[0]);
-            });
-        }
 
         var clearBtn = $('btn-clear');
         if (clearBtn) clearBtn.addEventListener('click', doClear);
@@ -1298,16 +1088,6 @@
         if (e.persisted) refreshAfterAway();   // 从 BFCache 回来
     });
 
-    // 脚本面板「数据 ▾」里的导入/导出菜单项会被 vendor 补丁转到这里：
-    // 历史在服务端，脚本自带的那套只改 localStorage，刷新后会被服务端数据盖掉。
-    window.__dcPanelImport = function () {
-        if (!isLocal || readOnly) { toast('服务端是只读副本：导入请在本机用 node server/tools/dc.js import <file>'); return; }
-        var fileInput = $('file-input');
-        if (!fileInput) return;
-        fileInput.value = '';
-        fileInput.click();
-    };
-    window.__dcPanelExport = function () { doExport(); };
     window.__dcSyncHistory = syncHistoryFromServer;
 
     // 调试用
@@ -1318,8 +1098,6 @@
         meta: function () { return lastMeta; },
         refreshMeta: refreshMeta,
         refreshBoard: refreshBoard,
-        loadUserscript: loadUserscript,
-        exportData: doExport,
-        importData: doImport
+        loadUserscript: loadUserscript
     };
 })();

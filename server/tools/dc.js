@@ -2,14 +2,12 @@
 /**
  * 本机命令行：所有会改数据文件的操作都在这里。
  *
- * 服务端只读，所以导入 / 清空 / 记录点 / 纵轴分界 / 强制采样必须先把服务停掉
+ * 服务端只读，所以清空 / 记录点 / 纵轴分界 / 强制采样必须先把服务停掉
  * （服务运行时会在数据文件旁写一个 .lock，CLI 见到活锁会拒绝执行；--force 仅用于
  * 确认数据文件没有别的写入者时）。用法：
  *
  *   node server/tools/dc.js status
  *   node server/tools/dc.js sample [--force-new]
- *   node server/tools/dc.js import export.json [--replace]
- *   node server/tools/dc.js export backup.json
  *   node server/tools/dc.js marks get | marks set rate|total=2026-12-01T00:00:00Z … | marks clear
  *   node server/tools/dc.js logline get | logline set 5000 | logline clear
  *   node server/tools/dc.js reset
@@ -23,12 +21,11 @@ const { loadConfig } = require('../config');
 const core = require('../core');
 
 function parseArgs(argv) {
-    const opts = { positional: [], config: null, data: null, replace: false, forceNew: false, force: false };
+    const opts = { positional: [], config: null, data: null, forceNew: false, force: false };
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === '--config') opts.config = path.resolve(argv[++i] || '');
         else if (a === '--data') opts.data = path.resolve(argv[++i] || '');
-        else if (a === '--replace') opts.replace = true;
         else if (a === '--force-new') opts.forceNew = true;
         else if (a === '--force') opts.force = true;
         else opts.positional.push(a);
@@ -108,50 +105,6 @@ async function main() {
     assertServerStopped(cfg.dataFile, opts.force);
     core.loadState();
 
-    if (cmd === 'import') {
-        const file = opts.positional[1];
-        if (!file) fail('用法：dc.js import <导出.json> [--replace]');
-        const text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
-        let payload;
-        try { payload = JSON.parse(text); } catch (e) { fail('不是合法 JSON：' + e.message); }
-        const list = Array.isArray(payload) ? payload : (payload && (payload.history || payload.h || payload.entries));
-        if (!Array.isArray(list)) fail('JSON 里没有快照数组（history / h / entries）');
-        const replace = opts.replace || !!(payload && (payload.replace || payload.mode === 'replace'));
-        const extras = core.importExtras(payload);
-        const out = core.importEntries(list, { replace, extras });
-        const ex = core.applyImportExtras({ names: {}, profiles: extras.profiles, keys: extras.keys, curves: extras.curves });
-        console.log(JSON.stringify(Object.assign({ ok: true }, out, {
-            profilesMerged: ex.profiles,
-            keysMerged: ex.keys,
-            keysSkipped: ex.keysSkipped,
-            curvesMerged: ex.curves,
-            total: core.state.entries.length
-        }), null, 2));
-        return;
-    }
-
-    if (cmd === 'export') {
-        const file = opts.positional[1];
-        const payload = {
-            v: 3,
-            exported: new Date().toISOString(),
-            sampleMs: cfg.sampleMs,
-            history: core.state.entries,
-            names: core.state.names,
-            profiles: core.state.profiles,
-            curves: core.state.curves,
-            keys: { day: core.utcDay(Date.now()), next: core.state.nextId, map: core.state.idMap }
-        };
-        const text = JSON.stringify(payload);
-        if (file) {
-            fs.writeFileSync(file, text, 'utf8');
-            console.log('已导出 ' + core.state.entries.length + ' 条到 ' + file);
-        } else {
-            process.stdout.write(text + '\n');
-        }
-        return;
-    }
-
     if (cmd === 'reset') {
         console.log(JSON.stringify(Object.assign({ ok: true }, core.resetHistory())));
         return;
@@ -202,7 +155,7 @@ async function main() {
         fail('logline 子命令：get | set <n> | clear');
     }
 
-    fail('未知命令：' + cmd + '（可用的：status / sample / import / export / reset / marks / logline）');
+    fail('未知命令：' + cmd + '（可用的：status / sample / reset / marks / logline）');
 }
 
 main().catch(e => fail('执行失败：' + (e && e.message || e)));

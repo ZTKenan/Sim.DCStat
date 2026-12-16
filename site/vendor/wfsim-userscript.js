@@ -5387,7 +5387,7 @@ function dcApplyAliases(history) {
         remarkRow.id = PANEL_ID + '-remarkrow';
         remarkRow.style.cssText = 'position:relative;display:inline-flex;align-items:center;flex:0 0 auto;font-size:10px;color:#8b93a3;';
         remarkRow.innerHTML =
-            '<div id="' + PANEL_ID + '-remarkhead" title="数据菜单：用户备注 / 绕缓存 / 加速豁免 / 导出" ' +
+            '<div id="' + PANEL_ID + '-remarkhead" title="数据菜单：用户备注 / 绕缓存 / 加速豁免" ' +
             'style="cursor:pointer;user-select:none;color:#a6adbb;white-space:nowrap;">' +
             '数据 ▾</div>' +
             // 二级菜单（默认隐藏，点按钮展开，点外面/按 Esc 收起）
@@ -5409,12 +5409,6 @@ function dcApplyAliases(history) {
             'cursor:pointer;color:#a6adbb;white-space:nowrap;user-select:none;">采样间隔…</div>' +
             '<div class="' + PANEL_ID + '-mi" data-mi="logline" style="padding:4px 8px;border-radius:4px;' +
             'cursor:pointer;color:#a6adbb;white-space:nowrap;user-select:none;">纵轴分界 ' + dcLogLineLabel() + '…</div>' +
-            // 导入 / 导出
-            '<div style="height:1px;background:#2c323d;margin:4px 6px;opacity:.6"></div>' +
-            '<div class="' + PANEL_ID + '-mi" data-mi="import" style="padding:4px 8px;border-radius:4px;' +
-            'cursor:pointer;color:#a6adbb;white-space:nowrap;user-select:none;">导入数据…</div>' +
-            '<div class="' + PANEL_ID + '-mi" data-mi="export" style="padding:4px 8px;border-radius:4px;' +
-            'cursor:pointer;color:#a6adbb;white-space:nowrap;user-select:none;">导出数据…</div>' +
             '</div>';
         sliderWrap.appendChild(remarkRow);
 
@@ -5527,30 +5521,6 @@ function dcApplyAliases(history) {
                 location.reload();
             });
         }
-
-        // ---- 菜单项：导入（读取导出的 JSON，合并或覆盖本地历史）----
-        var importMi = dataMenuEl.querySelector('[data-mi="import"]');
-        if (importMi) {
-            importMi.title = '读入本脚本「导出数据」生成的 JSON，和现有历史合并或整体覆盖';
-            importMi.addEventListener('click', function (ev) {
-                ev.stopPropagation();
-                openDataMenu(false);
-                // dc: 历史在服务端，导入必须走 /api/import，写 localStorage 会被 bootstrap 盖掉
-                if (typeof window.__dcPanelImport === 'function') { window.__dcPanelImport(); return; }
-                pickHistoryFile();
-            });
-        }
-
-        // ---- 菜单项：导出（按当前模式分流）----
-        dataMenuEl.querySelector('[data-mi="export"]').addEventListener('click', function (ev) {
-            ev.stopPropagation();
-            // dc: 导出取服务端的 v2 文件（含名字映射与当日 key 映射）
-            if (typeof window.__dcPanelExport === 'function') { window.__dcPanelExport(); return; }
-            openDataMenu(false);
-            presetToast(viewMode === 'ratio' ? '正在导出相对增速 CSV…' : '正在导出历史 JSON…');
-            if (viewMode === 'ratio') exportRatioCSV();
-            else exportHistoryJSON();
-        });
 
         sliderWrap.appendChild(rateGroup);
         sliderWrap.appendChild(ratioGroup);

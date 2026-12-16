@@ -2,8 +2,9 @@
 
 The contributor-points statistics service behind the WFSim contributor chart: a
 static front end plus a dependency-free Node HTTP service that samples the
-public contributor feed (`https://cdn.wfsim.app/stats/contributors.json`) every
-ten minutes and serves growth, gap, distribution and fleet-share views.
+public contributor feed (`https://cdn.wfsim.app/stats/contributors.json`) once
+per sampling interval (hourly by default) and serves growth, gap, distribution
+and fleet-share views.
 
 This repository is a read-only audit copy. It contains no real user records, no
 secrets and no deployment configuration: `server/data/sample.json` is synthetic
@@ -58,12 +59,14 @@ through the CLI, which refuses to run while the server is up:
 ```
 node server/tools/dc.js status
 node server/tools/dc.js sample            # one upstream fetch (needs --force-new to re-poll)
-node server/tools/dc.js import file.json  # --replace to drop existing history
-node server/tools/dc.js export dump.json
 node server/tools/dc.js reset
 node server/tools/dc.js marks get|set slot=2026-12-01T00:00:00Z|clear
 node server/tools/dc.js logline get|set 5000|clear
 ```
+
+Import/export were a leftover from moving the userscript onto the web page; the
+read-only service does not need them and they are gone. Back up a copy of the
+data file instead.
 
 `--config` and `--data` override the file used by a command; `--force` skips the
 lock check. Curves are pruned with their snapshots (7 days raw, hourly to 90
@@ -79,7 +82,6 @@ environment variables override it:
 | `host` / `DC_HOST` | `127.0.0.1` | bind address |
 | `port` / `DC_PORT` | `40111` | listen port |
 | `basePath` / `DC_BASE_PATH` | *(empty)* | mount prefix when the service is reverse-proxied, e.g. `/stats` |
-| `topN` / `DC_TOP_N` | `20` | leaderboard depth recorded per snapshot; lower it for a lightweight review copy |
 | `dataFile` / `DC_DATA` | `data/dc-data.json` (relative to `server/`) | history file |
 | `logFile` / `DC_LOG` | `data/server.log` | sampling log |
 | `upstream` / `DC_UPSTREAM` | `https://cdn.wfsim.app/stats/contributors.json` | sampling source |
@@ -92,17 +94,19 @@ environment variables override it:
 ## APIs
 
 `GET /api/health`, `/api/meta`, `/api/bootstrap[?days=N]`, `/api/history?days=N`,
-`/api/export`, `/api/leftmarks`, `/api/logline`, `/api/curves[?name=|?profile=]`,
+`/api/leftmarks`, `/api/logline`, `/api/curves[?name=|?profile=]`,
 `/api/engine-events`, `/api/contributors[?days=&limit=]`.
 
 `/api/curves` answers points only for the requested `name`/`profile`; without
-either it returns just names and point counts. `/api/export` carries the public
-snapshot history and names, never the per-account curves or profiles.
+either it returns just names and point counts. It hides all curves while the feed
+has not refreshed for `max(2 × sampleMs, 2 h)` (`meta.stale`): a copy that lost
+its data source stops showing old in-public series rather than serving them
+forever.
 
 ## Curves
 
-Recording is opt-in per row: `/api/bootstrap` rows carry `curve: true` only when
-the feed says so, and `/api/curves` returns the accumulated series
+Recording is opt-in per row: only rows the feed marks with `curve: true` are
+sampled, and `/api/curves` returns the accumulated series
 (`{"curves":[{"key":"p:12","name":"…","t":[…],"pts":[…]}]}`). A row that turns
 `curve` off or goes anonymous has its series deleted on the next sample; a row
 that merely drops out of the rankings stops growing but is not treated as a
