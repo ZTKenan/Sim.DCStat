@@ -76,6 +76,7 @@ function metaPayload(req) {
         first: es.length ? es[0].t : null,
         last: es.length ? es[es.length - 1].t : null,
         sampleMs: cfg.sampleMs,
+        retentionDays: core.KEEP_DAYS,
         curveKeepDays: cfg.curveKeepDays,
         lastSampleAt: state.lastSampleAt || null,
         lastAttemptAt: core.lastAttempt(),
@@ -183,15 +184,30 @@ const server = http.createServer(async (req, res) => {
         if (url === '/api/bootstrap') {
             let members = [];
             try {
-                const snap = core.buildSnapshot(await core.getUpstream(false));
-                members = snap.members.map(p => ({
-                    key: p.key,
-                    name: p.name,
-                    profile: p.profile,
-                    pts: p.pts,
-                    week: p.week,
-                    recent: p.recent
-                }));
+                if (cfg.demo) {
+                    // demo 只用样本文件里的最后一条快照，不碰上游，也就不会把真实榜单名字带进评审副本
+                    const last = core.state.entries[core.state.entries.length - 1];
+                    if (last && Array.isArray(last.i)) {
+                        members = last.i.map((id, k) => ({
+                            key: String(id),
+                            name: core.state.names[id] || '',
+                            profile: null,
+                            pts: last.p[k],
+                            week: last.w ? last.w[k] : 0,
+                            recent: last.r ? last.r[k] : 0
+                        }));
+                    }
+                } else {
+                    const snap = core.buildSnapshot(await core.getUpstream(false));
+                    members = snap.members.map(p => ({
+                        key: p.key,
+                        name: p.name,
+                        profile: p.profile,
+                        pts: p.pts,
+                        week: p.week,
+                        recent: p.recent
+                    }));
+                }
             } catch (e) {
                 core.state.lastError = e.message;
             }

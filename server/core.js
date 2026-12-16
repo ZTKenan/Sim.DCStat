@@ -1,20 +1,21 @@
 'use strict';
 /**
- * 数据层：上游抓取、快照存储、历史抽稀、导入导出、引擎事件。
+ * 数据层：上游抓取、快照存储、30 天滚动保留、匿名用户去标识、引擎事件。
  *
- * 只依赖 Node 内置模块，不做任何 HTTP / 路径假设；server.js 与 tools/dc.js
- * 都通过 configure() 拿到同一份配置后复用这里的逻辑。读接口（server.js）
- * 只读不写；所有会改数据的操作（导入 / 清空 / 记录点 / 纵轴分界 / 强制采样）
- * 只在 CLI 里调用。
+ * 只依赖 Node 内置模块；server.js 与 tools/dc.js 都通过 configure() 拿到同一
+ * 份配置后复用这里的逻辑。读接口（server.js）只读不写；所有会改数据的操作
+ * （清空 / 记录点 / 纵轴分界 / 强制采样）只在 CLI 里调用。
+ *
+ * 隐私口径：公开署名的贡献者按 30 天滚动保留；匿名贡献者只进全站合计 g，
+ * 不写任何个人记录——匿名身份不跨天，服务端也不做跨天拼接。
  */
 
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
 
-const KEEP_RAW_DAYS = 7;        // 最近 7 天保留全部采样
-const KEEP_FINE_DAYS = 90;      // 90 天以内按小时抽稀，更早按 6 小时
-const KEEP_DAYS = 400;          // 最多留 400 天
+const KEEP_DAYS = 30;           // 快照与个人曲线只保留 30 天，过期滚动删除
+const FINE_RAW_DAYS = 7;        // 曲线在 7 天内保持采样密度，更早按 6 小时抽稀
 const DUP_HEARTBEAT_MS = 6 * 3600e3;
 const CACHE_MS = 20e3;
 
@@ -58,7 +59,7 @@ function log(...args) {
 
 function emptyState() {
     return {
-        v: 3,
+        v: 4,
         nextId: 0,
         idMap: {},          // 上游 key -> 稳定整数 id
         profiles: {},       // 上游 profile -> 稳定整数 id（改名 / key 每日轮换都不会断）
@@ -109,6 +110,12 @@ function loadState() {
         if (!fs.existsSync(cfg.dataFile)) return state;
         const raw = JSON.parse(fs.readFileSync(cfg.dataFile, 'utf8'));
         if (!raw || !Array.isArray(raw.entries)) return state;
+        // v3 把每个匿名用户当独立成员存进快照（跨天可拼接），v4 起匿名不再进个人
+        // 记录。旧存档按隐私口径不可继续使用，服务从空历史重新开始积累。
+        if (Number(raw.v) !== 4) {
+            log('[load] 旧版存档（v' + (raw.v || '?') + '）含跨天匿名记录，已忽略；历史从 0 开始');
+            return state;
+        }
         const before = raw.entries.length;
         state.entries = raw.entries.filter(e => e && typeof e.t === 'number' && Array.isArray(e.p) && !isZeroSnapshot(e.p));
         if (before !== state.entries.length) log('[load] 丢弃全 0 坏快照 ' + (before - state.entries.length) + ' 条');
@@ -229,7 +236,12 @@ async function getUpstream(force) {
     return json;
 }
 
-/** 把上游 rankings 拆成「全员（上游 rankings.all 全量）」、全站合计 */
+/**
+ * 上游一次抓取拆成两部分：
+ *   - 公开署名的贡献者：全量进快照（不设名次上限），用于公开页面的曲线 / 温差 /
+ *     分布；个人只按 profile 或 key 认领，做 30 天滚动保留；
+ *   - 匿名贡献者：只累进全站合计 g（总 / 周 / 月），不保留任何个人轨迹。
+ */
 function buildSnapshot(json) {
     const all = (json && json.rankings && json.rankings.all) || [];
     if (!Array.isArray(all) || !all.length) throw new Error('上游数据不完整（rankings.all 为空）');
@@ -241,11 +253,11 @@ function buildSnapshot(json) {
         const key = String(c.key);
         if (seen[key]) continue;
         seen[key] = 1;
-        const name = (typeof c.name === 'string' && c.name.trim()) ? c.name : ('匿名_' + key.slice(0, 4));
+        const publicName = typeof c.name === 'string' && !!c.name.trim();
         people.push({
             key,
-            name,
-            publicName: typeof c.name === 'string' && !!c.name.trim(),
+            name: publicName ? c.name.trim() : '',
+            publicName,
             profile: c.profile ? String(c.profile) : null,
             curve: c.curve === true,
             pts: Number(c.points) || 0,
@@ -254,13 +266,11 @@ function buildSnapshot(json) {
         });
     }
 
-    // 任何有记录的贡献者都进快照：不设名次上限，榜位高低不影响是否记录
-    const byPts = people.slice().sort((a, b) => b.pts - a.pts);
-
     const g = { t: 0, w: 0, r: 0 };
     for (const p of people) { g.t += p.pts; g.w += p.week; g.r += p.recent; }
 
-    return { members: byPts, g, people: byPts, at: json.at || null, day: json.day || null };
+    const named = people.filter(p => p.publicName).sort((a, b) => b.pts - a.pts);
+    return { members: named, people: named, g, at: json.at || null, day: json.day || null };
 }
 
 // ---------------------------------------------------------------- 快照记录
@@ -473,7 +483,7 @@ function recordSnapshot(snap, opts = {}) {
 
     const curvePoints = snap.people ? recordCurves(snap.people, now) : 0;
 
-    if (isZeroSnapshot(p)) {
+    if (snap.g ? snap.g.t === 0 : isZeroSnapshot(p)) {
         log('[sample] 上游返回全 0 榜单（疑似站点故障），本次快照丢弃');
         state.lastError = '上游返回全 0 榜单，已丢弃';
         save();
@@ -515,35 +525,21 @@ function recordSnapshot(snap, opts = {}) {
     return { added: true, updated: false, curvePoints };
 }
 
-/** 最近 7 天全留；7~90 天按小时；更早按 6 小时；超过 400 天丢弃 */
+/** 30 天滚动删除：窗口内的快照全部保留，不做抽稀分层 */
 function compact() {
     const now = Date.now();
-    const rawCut = now - KEEP_RAW_DAYS * 86400e3;
-    const fineCut = now - KEEP_FINE_DAYS * 86400e3;
-    const hardCut = now - KEEP_DAYS * 86400e3;
     const es = state.entries;
-    const out = [];
-    for (let i = 0; i < es.length; i++) {
-        const e = es[i];
-        if (e.t < hardCut) continue;
-        if (e.t >= rawCut) { out.push(e); continue; }
-        const next = es[i + 1];
-        if (e.t < fineCut) {
-            // 更老的按 6 小时一段，历史越长也不会无限膨胀
-            if (!next || Math.floor(next.t / (6 * 3600e3)) !== Math.floor(e.t / (6 * 3600e3))) out.push(e);
-            continue;
-        }
-        if (!next || Math.floor(next.t / 3600e3) !== Math.floor(e.t / 3600e3)) out.push(e);
-    }
+    const cut = now - KEEP_DAYS * 86400e3;
+    const out = es.filter(e => e.t >= cut);
     if (out.length !== es.length) {
         state.entries = out;
-        log('[compact] 抽稀后剩余 ' + out.length + ' 条');
+        log('[compact] 30 天滚动：删除 ' + (es.length - out.length) + ' 条，剩 ' + out.length);
     }
     compactCurves(now - Math.max(1, cfg.curveKeepDays) * 86400e3);
     pruneNames();
 }
 
-/** 个人曲线只留 curveKeepDays（默认 30）天；7 天外按小时抽稀，到期即删 */
+/** 个人曲线只留 curveKeepDays（默认 30）天；7 天外按 6 小时抽稀，到期即删 */
 function compactCurves(cut) {
     let removed = 0;
     for (const key of Object.keys(state.curves)) {
@@ -554,7 +550,7 @@ function compactCurves(cut) {
         for (const pt of rec.pts) {
             if (!pt || pt[0] < cut) continue;
             const age = Date.now() - pt[0];
-            const stepMs = age < KEEP_RAW_DAYS * 86400e3 ? 0 : 3600e3;
+            const stepMs = age < FINE_RAW_DAYS * 86400e3 ? 0 : 6 * 3600e3;
             if (!stepMs) { kept.push(pt); bucket = null; continue; }
             const b = Math.floor(pt[0] / stepMs);
             if (b === bucket) { kept[kept.length - 1] = pt; continue; }

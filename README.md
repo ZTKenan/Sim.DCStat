@@ -69,8 +69,8 @@ read-only service does not need them and they are gone. Back up a copy of the
 data file instead.
 
 `--config` and `--data` override the file used by a command; `--force` skips the
-lock check. Curves are pruned with their snapshots (7 days raw, hourly to 90
-days, 6-hourly to 400 days).
+lock check. Snapshots and curves are both kept for 30 days and then rolled off;
+there is no deeper archive, no export and no thinning tier behind it.
 
 ## Configuration
 
@@ -86,7 +86,7 @@ environment variables override it:
 | `logFile` / `DC_LOG` | `data/server.log` | sampling log |
 | `upstream` / `DC_UPSTREAM` | `https://cdn.wfsim.app/stats/contributors.json` | sampling source |
 | `sampleMs` / `DC_SAMPLE_MS` | `3600000` | sampling interval, minimum 60s (hourly by default) |
-| `curveKeepDays` / `DC_CURVE_KEEP_DAYS` | `30` | how long a personal curve is kept, independent of the 400-day snapshot archive |
+| `curveKeepDays` / `DC_CURVE_KEEP_DAYS` | `30` | how long a personal curve is kept; 7 days at sampling density, 6-hourly after that |
 | `engineUrl` / `DC_ENGINE_URL` | `https://wfsim.app/release.json` | engine release check |
 | `allowOrigins` / `DC_ALLOW_ORIGINS` | `https://wfsim.app`, `https://www.wfsim.app` | CORS allowlist, comma separated |
 | `demo` / `DC_DEMO` | `false` / unset | `1`/`true` disables sampling, polling and the lock |
@@ -112,11 +112,27 @@ sampled, and `/api/curves` returns the accumulated series
 that merely drops out of the rankings stops growing but is not treated as a
 withdrawal, and expires after `curveKeepDays`.
 
+## Retention and privacy
+
+- **30 days, rolling.** Snapshots and personal curves older than 30 days are
+  deleted. Long-term records are not kept here: the public leaderboard and its
+  weekly/monthly archive are owned by WFSim, and the contributor-side long-term
+  view is served by the community project.
+- **Anonymous means anonymous.** A row without a public name is aggregated into
+  the site totals (`g`) only. The service never writes an id, a name or a series
+  for an anonymous row, so there is nothing to join across days and nothing to
+  delete at the UTC day boundary.
+- **No anonymous curves on the page.** `/api/curves` can only return series for
+  rows that published a name while opting in; anonymous rows never appear there.
+- **Old archives are not read.** The file format is `v4`; a `v3` file (which
+  tracked anonymous contributors per person across days) is ignored and history
+  starts from zero.
+
 ## Maintenance tools
 
-`server/tools/` holds import/export repair helpers plus `merge-anon-ids.js`,
-`merge-split-ids.js` and `make-sample.mjs`; all read the history file from
-`DC_DATA` (or `--data`) instead of a hard-coded deployment path.
+`server/tools/` holds the maintenance CLI (`dc.js`), history repair helpers,
+`merge-anon-ids.js`, `merge-split-ids.js` and `make-sample.mjs`; all read the
+history file from `DC_DATA` (or `--data`) instead of a hard-coded deployment path.
 
 ## Author and license
 
