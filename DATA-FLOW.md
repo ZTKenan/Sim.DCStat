@@ -22,21 +22,25 @@ One JSON file (`dataFile`), rewritten atomically after each sample.
 | --- | --- | --- |
 | snapshot `entries[]` | `{t, p, w, r, i, g?}` — named contributors only, `points`/week/month arrays in the same order plus stable integer ids; `g` is the site totals over everyone | 30 days, rolling |
 | personal curve `curves{}` | `"p:<profile>"` or `"n:<name>"` -> `{name, pts:[[t, points]]}` | `curveKeepDays` (default 30); 7 days at sampling density, 6-hourly after that |
-| local view state `leftmarks`, `logline` | display helpers (left boundary, log split) | until reset |
+| local view state `leftmarks`, `logline` | `leftmarks` are the timeline record points (the chart's left edge) keyed by slot; `logline` is the linear/log split of the growth axis | until reset |
 
 There is no 400-day or otherwise deeper archive and no export: long-term records
 belong to WFSim's own leaderboard and badge archive, while this copy keeps only
 what the page needs to draw its 30-day window. The file format is `v4`; an older
-`v3` file is ignored because it stored anonymous contributors per person.
+`v3` file is ignored because it stored anonymous contributors per person. `v3`
+is this service's own earlier format, migrated from the author's standalone
+project — WFSim has never published such a file.
 
 ## 3. Anonymous contributors
 
-- Anonymous rows never get an id, a name or a series: only their points are
-  added into the site totals `g` of each snapshot. There is therefore nothing
-  that could be joined across UTC days, and nothing to delete at the day
-  boundary.
-- Anonymous rows are never drawn on the public page: `/api/curves` can only
-  return series for contributors that published a name while opting in.
+- Anonymous rows never get an id, a name or a series. Their points are kept as
+  bare numbers: they count into the site totals `g` and into the current
+  distribution chart, where the row is labelled `匿名` with no suffix. There is
+  therefore nothing that could be joined across UTC days, and nothing to delete
+  at the day boundary beyond the current day's bare numbers.
+- Anonymous rows are never named and never receive a personal curve:
+  `/api/curves` can only return series for contributors that published a name
+  while opting in.
 - An anonymous contributor who later publishes still starts from that moment;
   the service does not back-fill earlier anonymous points.
 
@@ -44,8 +48,10 @@ what the page needs to draw its 30-day window. The file format is `v4`; an older
 
 - `curve: false` (or a row that turns anonymous) -> the service stops sampling
   and deletes that person's series on the next successful fetch.
-- A row that leaves the rankings is **not** treated as a withdrawal: its series
-  stops growing and expires after `curveKeepDays`.
+- There is no "leaves the rankings" case to treat as a withdrawal: the feed
+  carries every contributing row, with no rank cut-off. A row whose points stop
+  growing (no new work, a retired device) simply stops sampling and its series
+  expires after `curveKeepDays`.
 - If the feed stops refreshing, the page must not keep presenting an old
   authorisation as current. When the last successful fetch is older than
   `max(2 x sampleMs, 2 h)`, `/api/meta` reports `stale: true` and `/api/curves`
