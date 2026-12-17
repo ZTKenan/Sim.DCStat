@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>WFSim 贡献者积分统计</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2312151b'/%3E%3Cpath d='M6 23 L12 14 L17 19 L26 8' fill='none' stroke='%234a9eff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
-<meta name="description" content="WFSim 社区项目：贡献者积分统计网页版。功能有：增速、相对增速、分差、积分、区间柱、积分分布、活跃画像、全站算力。">
+<meta name="description" content="WFSim 社区项目：贡献者积分统计网页版。功能有：增速、相对增速、分差、积分、积分分布、全站算力。">
 <style>
   /* 配色与类名都照 wfsim.app 主站来：变量同名、组件同名（.topbar / .brand / .ghost-btn /
      .tag / .jump* / .seg），以后要并回主站时这套样式能直接搬过去。 */
@@ -160,7 +160,7 @@
     </div>
     <ul>
       <li>本站是WFSim（<a href="https://wfsim.app" target="_blank">wfsim.app</a>）的社区项目，不是 WFSim 官方站点。页面展示的是服务端采集的<b>只读历史副本</b>：之前踩过的坑是网页按浏览器本地“本机访问”放行写操作，站点与采集器同内网时其他访客也能点到，账号改名后按钮跟着点亮——现在所有写操作只在服务端 `tools/dc.js` 里，网页没有写接口。</li>
-      <li>历史快照由<b>服务器</b>按<b>采样间隔</b>（默认 <span class="k">60 分钟</span>）采集并存在服务端。匿名用户的跨天匹配根据积分与积分增速推测。</li>
+      <li>历史快照由<b>服务器</b>按<b>采样间隔</b>（默认 <span class="k">60 分钟</span>）采集并存在服务端。匿名用户的 key 每天轮换，<b>WFSim 无法跨天追踪匿名用户</b>，服务端也不做任何匹配或推测。</li>
       <li>网页默认只载入最近 <span class="k">30 天</span>的数据；服务端存得比这久（7 天内全留、7~90 天按小时、更早按 6 小时）。想在图上看到更早的，点图表「<b>菜单 ▾</b>」里的「<b>载入全部历史数据</b>」，之后一直生效；再点一次改回 30 天。</li>
     </ul>
 
@@ -174,7 +174,7 @@
 
     <h3>图表窗口</h3>
     <ul>
-      <li>「菜单 ▾」里有<b>「匿名备注」</b>（给某个名次起备注名，只存在你自己浏览器里）和<b>「载入全部历史数据」</b>（把窗口从默认 30 天切到全部，再点一次切回）。另有「加速豁免」和「采样间隔」两项功能可自行配置。</li>
+      <li>「数据 ▾」里有<b>采样间隔</b>、<b>纵轴分界</b>、<b>绕缓存</b>和<b>加速豁免</b>；页脚的「载入全部历史数据」把窗口从默认 30 天切到全部，再点一次切回。</li>
       <li>右下角「<b>记录点</b>」按钮：左键单击记录当前时间选区的起点，作为本设备的默认值，右键清除。分差、积分模式共用一个记录点，其余支持的模式共用另一个。</li>
       <li>用户筛选滑块、按钮：用面板顶部的「展示第 A 到 B 名」滑块筛选当前榜单的用户，记录每个榜单的前20名；拖动模式栏可移动面板；拖动右下角可以更改面板尺寸。想恢复「居中铺满」就在菜单里点<b>重置面板位置</b>。</p>
   </div>

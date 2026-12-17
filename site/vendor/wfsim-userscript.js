@@ -620,7 +620,8 @@ function dcApplyAliases(history) {
     }
 
     function loadRemarks() {
-        try { return JSON.parse(localStorage.getItem(REMARKS_KEY)) || {}; } catch (e) { return {}; }
+        // 匿名备注与跨天匹配不随公开服务发布：备注存储停用，界面入口也已移除。
+        return {};
     }
     function saveRemarks(r) {
         try { localStorage.setItem(REMARKS_KEY, JSON.stringify(r)); } catch (e) {}
@@ -5036,9 +5037,7 @@ function dcApplyAliases(history) {
             '<button class="wfsim-tab" data-view="ratio">相对增速</button>' +
             '<button class="wfsim-tab" data-view="diff">分差</button>' +
             '<button class="wfsim-tab" data-view="pts">积分</button>' +
-            '<button class="wfsim-tab" data-view="bars">区间柱</button>' +
             '<button class="wfsim-tab" data-view="pie">积分分布</button>' +
-            '<button class="wfsim-tab" data-view="activity">活跃画像</button>' +
             '<button class="wfsim-tab" data-view="global">全站算力</button>' +
             '</span>' +
             '<span style="flex:1"></span>' +
@@ -5394,9 +5393,6 @@ function dcApplyAliases(history) {
             '<div id="' + PANEL_ID + '-datamenu" style="display:none;position:absolute;left:0;bottom:20px;' +
             'min-width:168px;background:#221b0d;border:1px solid #2c323d;border-radius:6px;' +
             'padding:4px;z-index:9999;box-shadow:0 6px 18px rgba(0,0,0,.45);">' +
-            // 匿名备注
-            '<div class="' + PANEL_ID + '-mi" data-mi="remark" style="padding:4px 8px;border-radius:4px;' +
-            'cursor:pointer;color:#a6adbb;white-space:nowrap;user-select:none;">用户备注…</div>' +
             // 绕缓存
             '<div class="' + PANEL_ID + '-mi" data-mi="bust" style="padding:4px 8px;border-radius:4px;' +
             'cursor:pointer;white-space:nowrap;user-select:none;">绕缓存:关</div>' +
@@ -5440,13 +5436,6 @@ function dcApplyAliases(history) {
         Array.prototype.forEach.call(dataMenuEl.querySelectorAll('.' + PANEL_ID + '-mi'), function (mi) {
             mi.addEventListener('mouseenter', function () { mi.style.background = '#262b35'; });
             mi.addEventListener('mouseleave', function () { mi.style.background = 'transparent'; });
-        });
-
-        // ---- 菜单项：匿名备注 ----
-        dataMenuEl.querySelector('[data-mi="remark"]').addEventListener('click', function (ev) {
-            ev.stopPropagation();
-            openDataMenu(false);
-            toggleRemarkPanel();
         });
 
         // ---- 菜单项：绕缓存 ----
