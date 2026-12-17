@@ -53,7 +53,8 @@ node --test "server/tests/*.test.mjs"
 ```
 
 The offline samples cover withdrawal (a closed switch, a transfer to anonymous),
-a rank drop, an upstream outage, and restored consent. They use a scratch file in
+a rank drop, an upstream outage, restored consent, and the consent-only rule (a
+published name alone does not enter the history). They use a scratch file in
 `.tmp/`, need no network and no database, and run in a few seconds.
 
 ## Same-origin mount
