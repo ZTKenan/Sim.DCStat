@@ -46,6 +46,16 @@ DC_DEMO=1 DC_DATA=data/sample.json node server.js
 `DC_DEMO=1` skips sampling and the lock file, so a review environment never
 writes and never talks to the live feed.
 
+## Run the tests
+
+```
+node --test "server/tests/*.test.mjs"
+```
+
+The offline samples cover withdrawal (a closed switch, a transfer to anonymous),
+a rank drop, an upstream outage, and restored consent. They use a scratch file in
+`.tmp/`, need no network and no database, and run in a few seconds.
+
 ## Same-origin mount
 
 ```
