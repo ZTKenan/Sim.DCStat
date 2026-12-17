@@ -8,7 +8,7 @@ third-party input is WFSim's public contributor feed.
 
 | source | what is read | how often | notes |
 | --- | --- | --- | --- |
-| `https://cdn.wfsim.app/stats/contributors.json` | the public leaderboard: rotating `key`, optional `name`, optional `profile`, `points`, `week`, `recent`, `curve` | once per sampling interval (default 1 hour) | every publicly named contributor is recorded, with no rank cut-off; the service never asks WFSim for private data |
+| `https://cdn.wfsim.app/stats/contributors.json` | the public leaderboard: rotating `key`, optional `name`, optional `profile`, `points`, `week`, `recent`, `curve` | once per sampling interval (default 1 hour) | only rows the feed marks `curve: true` are recorded; every other row contributes to site totals only. The service never asks WFSim for private data |
 | engine release endpoints (`wfsim.app/release.json`, simfleet releases) | release markers only | every 5 minutes when enabled | kept for the standalone build; the official `/stats/` page will not show engine markers |
 
 A row is **public** when the feed publishes a name for it. A row with only a
@@ -20,7 +20,7 @@ One JSON file (`dataFile`), rewritten atomically after each sample.
 
 | record | shape | retention |
 | --- | --- | --- |
-| snapshot `entries[]` | `{t, p, w, r, i, g?}` — named contributors only, `points`/week/month arrays in the same order plus stable integer ids; `g` is the site totals over everyone | 30 days, rolling |
+| snapshot `entries[]` | `{t, p, w, r, i, g?}` — opted-in named contributors only, `points`/week/month arrays in the same order plus stable integer ids; `g` is the site totals over everyone | 30 days, rolling |
 | personal curve `curves{}` | `"p:<profile>"` or `"n:<name>"` -> `{name, pts:[[t, points]]}` | `curveKeepDays` (default 30); 7 days at sampling density, 6-hourly after that |
 | local view state `leftmarks`, `logline` | `leftmarks` are the timeline record points (the chart's left edge) keyed by slot; `logline` is the linear/log split of the growth axis | until reset |
 

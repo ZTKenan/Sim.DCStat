@@ -6,7 +6,7 @@
 
 | 来源 | 读取内容 | 频率 | 说明 |
 | --- | --- | --- | --- |
-| `https://cdn.wfsim.app/stats/contributors.json` | 公开榜单：按天轮换的 `key`、可选 `name`、可选 `profile`、`points`、`week`、`recent`、`curve` | 每个采样周期一次（默认 1 小时） | 所有公开署名的贡献者都会被记录，不设名次门槛；服务从不向 WFSim 索取任何非公开数据 |
+| `https://cdn.wfsim.app/stats/contributors.json` | 公开榜单：按天轮换的 `key`、可选 `name`、可选 `profile`、`points`、`week`、`recent`、`curve` | 每个采样周期一次（默认 1 小时） | 只记录 feed 标记 `curve: true` 的公开署名行；其余行只计入合计，不落个人轨迹。服务从不向 WFSim 索取任何非公开数据 |
 | 引擎版本接口（`wfsim.app/release.json`、simfleet releases） | 仅版本标记 | 启用时每 5 分钟 | 仅为独立版保留；官方 `/stats/` 页面不展示引擎标记 |
 
 feed 为某行发布 `name` 时，该行才算**公开**。只有 `profile` 没有名字的行按匿名处理。

@@ -238,9 +238,9 @@ async function getUpstream(force) {
 
 /**
  * 上游一次抓取拆成两部分：
- *   - 公开署名的贡献者：全量进快照（不设名次上限），用于公开页面的曲线 / 温差 /
- *     分布；个人只按 profile 或 key 认领，做 30 天滚动保留；
- *   - 匿名贡献者：只累进全站合计 g（总 / 周 / 月），不保留任何个人轨迹。
+ *   - 公开署名且明确允许记录的贡献者（curve 为真）：进快照，用于公开页面的曲线；
+ *     按 profile 或 key 认领，做 30 天滚动保留；
+ *   - 其余贡献者（包括匿名）：只累进全站合计 g（总 / 周 / 月），不保留任何个人轨迹。
  */
 function buildSnapshot(json) {
     const all = (json && json.rankings && json.rankings.all) || [];
@@ -477,9 +477,13 @@ function recordCurves(people, now) {
 function recordSnapshot(snap, opts = {}) {
     const now = opts.t || Date.now();
     const members = snap.members || snap.top || [];
-    const p = members.map(r => r.pts);
-    const w = members.map(r => r.week);
-    const r = members.map(r => r.recent);
+    // 只记录明确允许（curve 为真）的公开署名用户；匿名用户天然无法跨天对应，
+    // 其余用户的数据只进入当次合计，不落个人轨迹。
+    const recorded = members.filter(m => m && m.publicName && m.curve === true);
+    const p = recorded.map(r => r.pts);
+    const w = recorded.map(r => r.week);
+    const r = recorded.map(r => r.recent);
+    if (!recorded.length) log('[sample] 没有允许记录的公开用户，本次快照只保留合计');
     const last = state.entries[state.entries.length - 1];
 
     const curvePoints = snap.people ? recordCurves(snap.people, now) : 0;
@@ -506,8 +510,8 @@ function recordSnapshot(snap, opts = {}) {
         return { added: false, updated: dirty, curvePoints };
     }
 
-    const resets = detectResets(last, members, now);
-    const ids = allocateIds(members, last);
+    const resets = detectResets(last, recorded, now);
+    const ids = allocateIds(recorded, last);
 
     const entry = { t: now, p, w, r, i: ids };
     if (snap.g) entry.g = { t: snap.g.t, w: snap.g.w, r: snap.g.r };
