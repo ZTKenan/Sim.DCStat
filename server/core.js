@@ -270,7 +270,8 @@ function buildSnapshot(json) {
     for (const p of people) { g.t += p.pts; g.w += p.week; g.r += p.recent; }
 
     const named = people.filter(p => p.publicName).sort((a, b) => b.pts - a.pts);
-    return { members: named, people: named, g, at: json.at || null, day: json.day || null };
+    // people 含匿名行：recordCurves 靠它发现「已记录的人转为匿名」，否则转匿名不会撤回。
+    return { members: named, people, g, at: json.at || null, day: json.day || null };
 }
 
 // ---------------------------------------------------------------- 快照记录
@@ -649,6 +650,13 @@ function lastFeedAt() {
     return state.lastSampleAt || 0;
 }
 
+/** 上游多久没成功刷新就按「数据源失联」处理：至少 2 小时，或两个采样间隔 */
+function feedStale(now = Date.now()) {
+    const at = lastFeedAt();
+    if (!at) return true;
+    return now - at > Math.max(2 * cfg.sampleMs, 2 * 3600e3);
+}
+
 // ---------------------------------------------------------------- 计算引擎事件
 
 /**
@@ -864,5 +872,6 @@ module.exports = {
     utcDay,
     isZeroSnapshot,
     lastFeedAt,
+    feedStale,
     KEEP_DAYS
 };

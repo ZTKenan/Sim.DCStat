@@ -60,9 +60,7 @@ function sendMethodNotAllowed(req, res) {
 /** 上游多久没成功刷新就按「数据源失联」处理：至少 2 小时，或两个采样间隔 */
 function feedStale() {
     if (cfg.demo) return false;
-    const at = core.lastFeedAt();
-    if (!at) return true;
-    return Date.now() - at > Math.max(2 * cfg.sampleMs, 2 * 3600e3);
+    return core.feedStale();
 }
 
 function metaPayload(req) {

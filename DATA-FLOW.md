@@ -24,11 +24,13 @@ One JSON file (`dataFile`), rewritten atomically after each sample.
 | personal curve `curves{}` | `"p:<profile>"` or `"n:<name>"` -> `{name, pts:[[t, points]]}` | `curveKeepDays` (default 30); 7 days at sampling density, 6-hourly after that |
 | local view state `leftmarks`, `logline` | `leftmarks` are the timeline record points (the chart's left edge) keyed by slot; `logline` is the linear/log split of the growth axis | until reset |
 
-There is no 400-day or otherwise deeper archive and no export: long-term records
-belong to WFSim's own leaderboard and badge archive, while this copy keeps only
-what the page needs to draw its 30-day window. The file format is `v4`; an older
-`v3` file is ignored because it stored anonymous contributors per person. `v3`
-is this service's own earlier format, migrated from the author's standalone
+There is no 400-day or otherwise deeper archive and no export or backup: nothing
+that combines a stable id with per-rank point arrays survives the 30-day window.
+Long-term numbers are aggregates only (site totals, participant counts, grouped
+statistics, with small groups merged or omitted), and weekly/monthly final
+results come from WFSim's official settled archive. The file format is `v4`; an
+older `v3` file is ignored because it stored anonymous contributors per person.
+`v3` is this service's own earlier format, migrated from the author's standalone
 project — WFSim has never published such a file.
 
 ## 3. Anonymous contributors
@@ -44,20 +46,30 @@ project — WFSim has never published such a file.
 - An anonymous contributor who later publishes still starts from that moment;
   the service does not back-fill earlier anonymous points.
 
-## 4. Withdrawal and stale feeds
+## 4. Withdrawal, stale feeds and long-term aggregates
 
-- `curve: false` (or a row that turns anonymous) -> the service stops sampling
-  and deletes that person's series on the next successful fetch.
-- There is no "leaves the rankings" case to treat as a withdrawal: the feed
-  carries every contributing row, with no rank cut-off. A row whose points stop
-  growing (no new work, a retired device) simply stops sampling and its series
-  expires after `curveKeepDays`.
+- `curve: false` (or a row that turns anonymous) hides that person's series on
+  the official page and in `/api/curves` **immediately**, not at the next
+  hourly sample: the service either receives a withdrawal notice or re-checks
+  the current authorisation at read time. Once a withdrawal is confirmed it
+  clears the personal series and its cache.
+- When the current authorisation cannot be confirmed (feed unreachable, or not
+  refreshed), the series is hidden first and shown again only after the feed
+  confirms consent.
+- A rank drop is not a withdrawal: the feed carries every contributing row, with
+  no rank cut-off. A row whose points stop growing (no new work, a retired
+  device) simply stops sampling and its series expires after `curveKeepDays`.
+- Re-opening the switch starts a new series from zero and does not back-fill the
+  closed period.
+- The curve is off by default; hourly sampling starts only after explicit
+  consent and the series is kept for at most 30 days.
+- Offline samples in `server/tests/` cover a withdrawal, a transfer to
+  anonymous, a rank drop, an upstream outage, and restored consent.
 - If the feed stops refreshing, the page must not keep presenting an old
   authorisation as current. When the last successful fetch is older than
   `max(2 x sampleMs, 2 h)`, `/api/meta` reports `stale: true` and `/api/curves`
   answers with no series even though the file still holds them; a resumed feed
-  makes them visible again. This covers a broken upstream, an expired
-  certificate, a dead sampler or a copy that is simply not being refreshed.
+  makes them visible again.
 - There is no separate deletion API: the public service has no write endpoints.
 
 ## 5. Serving
