@@ -71,16 +71,10 @@ const env = Object.assign({}, process.env);
 if (opts.config) env.DC_CONFIG = opts.config;
 const cfg = loadConfig(env, process.argv.slice(2));
 if (opts.data) cfg.dataFile = opts.data;
-// CLI 永远写入，不受 demo 的只读保护影响；要演示就显式 --data 指向样本副本
-cfg.demo = false;
+if (cfg.demo && !['status', 'help', '--help'].includes(opts.positional[0])) fail('demo is read-only');
 core.configure(cfg);
 
 const cmd = opts.positional[0];
-
-function loadOr(fn) {
-    core.loadState();
-    return fn();
-}
 
 async function main() {
     if (!cmd || cmd === 'help' || cmd === '--help') {
@@ -88,11 +82,10 @@ async function main() {
         return;
     }
     if (cmd === 'status') {
-        core.loadState();
+        core.loadState({ readOnly: true });
         console.log(JSON.stringify({
             dataFile: cfg.dataFile,
             entries: core.state.entries.length,
-            curves: Object.keys(core.state.curves).length,
             first: core.state.entries.length ? core.state.entries[0].t : null,
             last: core.state.entries.length ? core.state.entries[core.state.entries.length - 1].t : null,
             lastSampleAt: core.state.lastSampleAt || null,
@@ -115,8 +108,6 @@ async function main() {
             const out = await core.sampleOnce({ forceNew: opts.forceNew });
             console.log(JSON.stringify(Object.assign({ ok: true }, out, { count: core.state.entries.length })));
         } catch (e) {
-            core.state.lastError = e.message;
-            core.save();
             fail('采样失败：' + e.message);
         }
         return;

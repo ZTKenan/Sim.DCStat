@@ -6,10 +6,9 @@
 // sparser demo history renders as an empty chart. The output is deterministic:
 // the same seed always writes the same bytes.
 //
-// Only publicly named contributors appear per person, matching the privacy rule:
-// anonymous contributors are aggregated into `g` and never stored individually.
-//
+// The demo fixture contains only aggregates. It uses the production projection.
 // Run: node server/tools/make-sample.mjs
+import privacy from "../privacy.js";
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,57 +26,34 @@ const ANON = 120;                              // anonymous contributors, totals
 let seed = 20261213;
 const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 0x100000000);
 
-const names = {};
-const idMap = {};
-for (let id = 0; id < NAMED; id += 1) {
-  names[String(id)] = `Volunteer ${String(id + 1).padStart(2, "0")}`;
-  idMap[`sample-${id}`] = id;
-}
-
-const score = Array.from({ length: NAMED }, () => 500_000 + rnd() * 110_000_000);
+const score = Array.from({ length: NAMED }, () => 70_000_000 + rnd() * 85_000_000);
 // Earlier accounts climb harder, so the ranking has a shape to look at.
 const rate = Array.from({ length: NAMED }, (_, id) => Math.round(200 + (1 - id / NAMED) * (3000 * rnd() + 2500)));
 const energy = new Array(NAMED).fill(1);
-const week = new Array(NAMED).fill(0);
-const recent = new Array(NAMED).fill(0);
-
-const anonScore = Array.from({ length: ANON }, () => 300_000 + rnd() * 60_000_000);
-const anonRate = Array.from({ length: ANON }, () => Math.round(150 + 1200 * rnd()));
+const anonScore = Array.from({ length: ANON }, (_, i) => {
+  if (i < 18) return 100_000 + rnd() * 250_000;
+  if (i < 54) return 1_000_000 + rnd() * 7_000_000;
+  return 10_000_000 + rnd() * 50_000_000;
+});
+const anonRate = Array.from({ length: ANON }, (_, i) => Math.round(100 + (i < 18 ? 150 : 1200) * rnd()));
 
 const entries = [];
 for (let n = 0; n < SNAPSHOTS; n += 1) {
   const t = END_T - (SNAPSHOTS - 1 - n) * SAMPLE_MS;
+  const activity = 1 + 0.25 * Math.sin(n * Math.PI / 12) + 0.12 * Math.cos(n * Math.PI / 80);
   for (let id = 0; id < NAMED; id += 1) {
     energy[id] = Math.min(2.6, Math.max(0.25, energy[id] + (rnd() - 0.5) * 0.18));
-    const gain = Math.round((rate[id] * energy[id] * (0.6 + rnd() * 0.8)) / 10) * 10;
+    const gain = Math.round((rate[id] * energy[id] * activity * (0.6 + rnd() * 0.8)) / 10) * 10;
     score[id] += gain;
-    week[id] += gain;
-    recent[id] += gain;
   }
-  for (let id = 0; id < ANON; id += 1) anonScore[id] += Math.round(anonRate[id] * (0.6 + rnd() * 0.8));
+  for (let id = 0; id < ANON; id += 1) anonScore[id] += Math.round(anonRate[id] * activity * (0.6 + rnd() * 0.8));
 
-  const order = [...score.keys()].sort((a, b) => score[b] - score[a] || a - b);
-  entries.push({
-    t,
-    p: order.map((id) => Math.round(score[id])),
-    w: order.map((id) => Math.round(week[id])),
-    r: order.map((id) => Math.round(recent[id])),
-    i: order,
-    g: {
-      t: Math.round(score.reduce((s, v) => s + v, 0) + anonScore.reduce((s, v) => s + v, 0)),
-      w: Math.round(week.reduce((s, v) => s + v, 0)),
-      r: Math.round(recent.reduce((s, v) => s + v, 0)),
-    },
-  });
+  const all = [...score, ...anonScore].map((v, key) => ({ key, points: Math.round(v) }));
+  entries.push(privacy.buildSnapshot({ at: new Date(t).toISOString(), rankings: { all } }).entry);
 }
 
 const payload = {
-  v: 4,
-  nextId: NAMED,
-  idMap,
-  profiles: {},
-  names,
-  curves: {},
+  v: 5,
   leftmarks: {},
   leftmarksAt: 0,
   logline: null,
@@ -93,4 +69,4 @@ const payload = {
 };
 
 writeFileSync(out, `${JSON.stringify(payload)}\n`, "utf8");
-console.log(`wrote ${out}: ${entries.length} hourly samples, ${NAMED} named + ${ANON} anonymous (totals only)`);
+console.log(`wrote ${out}: ${entries.length} hourly samples, ${NAMED + ANON} synthetic rows (totals only)`);

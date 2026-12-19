@@ -1,40 +1,20 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 'use strict';
-/**
- * 数据层：上游抓取、快照存储、30 天滚动保留、匿名用户去标识、引擎事件。
- *
- * 只依赖 Node 内置模块；server.js 与 tools/dc.js 都通过 configure() 拿到同一
- * 份配置后复用这里的逻辑。读接口（server.js）只读不写；所有会改数据的操作
- * （清空 / 记录点 / 纵轴分界 / 强制采样）只在 CLI 里调用。
- *
- * 隐私口径：公开署名的贡献者按 30 天滚动保留；匿名贡献者只进全站合计 g，
- * 不写任何个人记录——匿名身份不跨天，服务端也不做跨天拼接。
- */
-
+// Keep raw feed rows out of the public file, request handlers and logs.
+const { DEFAULTS } = require('./config');
+const { buildSnapshot, publicEntry, privateHistory, writeAtomic } = require('./privacy');
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
 
-const KEEP_DAYS = 30;           // 快照与个人曲线只保留 30 天，过期滚动删除
-const FINE_RAW_DAYS = 7;        // 曲线在 7 天内保持采样密度，更早按 6 小时抽稀
-const DUP_HEARTBEAT_MS = 6 * 3600e3;
-const CACHE_MS = 20e3;
+const KEEP_DAYS = 30;
+let cfg = DEFAULTS;
+let personal = privateHistory(cfg);
 
-const cfgDefaults = {
-    dataFile: path.join(__dirname, 'data', 'dc-data.json'),
-    logFile: path.join(__dirname, 'data', 'server.log'),
-    upstream: 'https://cdn.wfsim.app/stats/contributors.json',
-    engineUrl: 'https://wfsim.app/release.json',
-    engineReleasesUrl: 'https://api.github.com/repos/superexboom/simfleet/releases?per_page=40',
-    sampleMs: 60 * 60 * 1000,
-    curveKeepDays: 30,
-    enginePollMs: 5 * 60 * 1000,
-    demo: false
-};
-
-let cfg = Object.assign({}, cfgDefaults);
-
-function configure(next) {
-    cfg = Object.assign({}, cfg, next || {});
+function configure(next, authority) {
+    clearTimeout(expiry);
+    cfg = { ...DEFAULTS, ...next };
+    personal = privateHistory(cfg, authority);
     return cfg;
 }
 
@@ -45,6 +25,7 @@ function config() { return cfg; }
 function log(...args) {
     const line = new Date().toISOString() + ' ' + args.map(a => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ');
     console.log(line);
+    if (cfg.demo) return;
     try {
         const dir = path.dirname(cfg.logFile);
         fs.mkdirSync(dir, { recursive: true });
@@ -59,17 +40,12 @@ function log(...args) {
 
 function emptyState() {
     return {
-        v: 4,
-        nextId: 0,
-        idMap: {},          // 上游 key -> 稳定整数 id
-        profiles: {},       // 上游 profile -> 稳定整数 id（改名 / key 每日轮换都不会断）
-        names: {},          // id -> 用户名（导出 v2 的 names 表；导入时以文件为准）
+        v: 5,
         leftmarks: {},      // 记录点（左界）：slot('rate|total' 等) -> 时间戳
         leftmarksAt: 0,
         logline: null,      // 增速纵轴「线性/对数」分界（分/分钟）
         loglineAt: 0,
         entries: [],        // 快照数组，按 t 升序
-        curves: {},         // 公开期间的个人曲线：'p:<profile>' -> { name, pts:[[t,pts]] }
         engineEvents: [],
         engineInfo: null,
         engineUpdatedAt: 0,
@@ -83,16 +59,6 @@ function emptyState() {
 
 const state = emptyState();
 
-/**
- * 上游偶尔会返回「整张榜分数全是 0」的坏快照（站点故障产物），
- * 画出来是一条贴底的假线，而且会把增速 / 相对增速的窗口算歪，所以直接丢弃。
- */
-function isZeroSnapshot(p) {
-    if (!Array.isArray(p) || !p.length) return false;
-    for (const v of p) if (Number(v) > 0) return false;
-    return true;
-}
-
 function sanitizeEngineEvents(events) {
     const list = Array.isArray(events) ? events : [];
     const nativeFirst = Object.create(null);
@@ -105,83 +71,44 @@ function sanitizeEngineEvents(events) {
         nativeFirst[e.engine] != null && e.t > nativeFirst[e.engine]));
 }
 
-function loadState() {
-    try {
-        if (!fs.existsSync(cfg.dataFile)) return state;
-        const raw = JSON.parse(fs.readFileSync(cfg.dataFile, 'utf8'));
-        if (!raw || !Array.isArray(raw.entries)) return state;
-        // v3 把每个匿名用户当独立成员存进快照（跨天可拼接），v4 起匿名不再进个人
-        // 记录。旧存档按隐私口径不可继续使用，服务从空历史重新开始积累。
-        if (Number(raw.v) !== 4) {
-            log('[load] 旧版存档（v' + (raw.v || '?') + '）含跨天匿名记录，已忽略；历史从 0 开始');
-            return state;
-        }
-        const before = raw.entries.length;
-        state.entries = raw.entries.filter(e => e && typeof e.t === 'number' && Array.isArray(e.p) && !isZeroSnapshot(e.p));
-        if (before !== state.entries.length) log('[load] 丢弃全 0 坏快照 ' + (before - state.entries.length) + ' 条');
-        const loadedEngineEvents = Array.isArray(raw.engineEvents) ? raw.engineEvents.filter(e => e && e.id && typeof e.t === 'number') : [];
-        state.engineEvents = sanitizeEngineEvents(loadedEngineEvents);
-        if (loadedEngineEvents.length !== state.engineEvents.length) {
-            log('[engine] 清理 ' + (loadedEngineEvents.length - state.engineEvents.length) + ' 条 native 已发布后的 upstream 补记');
-        }
-        state.engineInfo = raw.engineInfo && typeof raw.engineInfo === 'object' ? raw.engineInfo : null;
-        state.engineUpdatedAt = Number(raw.engineUpdatedAt) || 0;
-        state.idMap = raw.idMap && typeof raw.idMap === 'object' ? raw.idMap : {};
-        state.profiles = raw.profiles && typeof raw.profiles === 'object' ? raw.profiles : {};
-        state.names = raw.names && typeof raw.names === 'object' ? raw.names : {};
-        state.leftmarks = raw.leftmarks && typeof raw.leftmarks === 'object' ? raw.leftmarks : {};
-        state.leftmarksAt = Number(raw.leftmarksAt) || 0;
-        state.logline = (raw.logline === 0 || (typeof raw.logline === 'number' && raw.logline > 0)) ? Number(raw.logline) : null;
-        state.loglineAt = Number(raw.loglineAt) || 0;
-        state.curves = raw.curves && typeof raw.curves === 'object' ? raw.curves : {};
-        state.nextId = Math.max(Number(raw.nextId) || 0, ...state.entries.flatMap(e => (e.i || [])).filter(n => typeof n === 'number').map(n => n + 1), 0);
-        state.lastSampleAt = Number(raw.lastSampleAt) || 0;
-        state.upstreamAt = raw.upstreamAt || null;
-        state.upstreamDay = raw.upstreamDay || null;
-        state.lastError = raw.lastError || null;
-        log('[load] 已载入历史 ' + state.entries.length + ' 条、曲线 ' + Object.keys(state.curves).length + ' 条，id 水位 ' + state.nextId);
-    } catch (e) {
-        log('[load] 读取数据失败：' + e.message);
+function loadState({ readOnly = false } = {}) {
+    Object.assign(state, emptyState());
+    if (!readOnly) {
+        personal.load(Date.now());
+        scheduleExpiry();
+    }
+    if (!fs.existsSync(cfg.dataFile)) return state;
+    const raw = JSON.parse(fs.readFileSync(cfg.dataFile, 'utf8'));
+    if (raw.v !== 5 || !Array.isArray(raw.entries)) {
+        throw new Error('Use a clean v5 aggregate file. Legacy data must be retired separately.');
+    }
+    state.entries = raw.entries.map(publicEntry).filter(Boolean);
+    state.engineEvents = sanitizeEngineEvents(raw.engineEvents);
+    state.engineInfo = raw.engineInfo || null;
+    state.engineUpdatedAt = Number(raw.engineUpdatedAt) || 0;
+    state.leftmarks = raw.leftmarks || {};
+    state.leftmarksAt = Number(raw.leftmarksAt) || 0;
+    state.logline = Number.isFinite(raw.logline) ? raw.logline : null;
+    state.loglineAt = Number(raw.loglineAt) || 0;
+    state.lastSampleAt = Number(raw.lastSampleAt) || 0;
+    state.upstreamAt = state.lastSampleAt ? new Date(state.lastSampleAt).toISOString() : null;
+    state.upstreamDay = state.upstreamAt?.slice(0, 10) ?? null;
+    state.lastError = raw.lastError ? 'sample unavailable' : null;
+    if (!cfg.demo && !readOnly) {
+        compact();
+        if (state.entries.length !== raw.entries.length) save();
+        scheduleExpiry();
     }
     return state;
 }
 
-let saveTimer = null;
-function save(now = false) {
-    if (cfg.demo) return; // demo 只读：不覆盖随仓库发布的样本
-    if (saveTimer && !now) return;
-    if (!now) {
-        saveTimer = setTimeout(() => { saveTimer = null; save(true); }, 800);
-        return;
-    }
-    try {
-        fs.mkdirSync(path.dirname(cfg.dataFile), { recursive: true });
-        const payload = JSON.stringify({
-            v: state.v,
-            nextId: state.nextId,
-            idMap: state.idMap,
-            profiles: state.profiles,
-            names: state.names,
-            leftmarks: state.leftmarks,
-            leftmarksAt: state.leftmarksAt || 0,
-            logline: state.logline,
-            loglineAt: state.loglineAt || 0,
-            entries: state.entries,
-            curves: state.curves,
-            engineEvents: state.engineEvents,
-            engineInfo: state.engineInfo,
-            engineUpdatedAt: state.engineUpdatedAt,
-            lastSampleAt: state.lastSampleAt,
-            upstreamAt: state.upstreamAt,
-            upstreamDay: state.upstreamDay,
-            lastError: state.lastError
-        });
-        const tmp = cfg.dataFile + '.tmp';
-        fs.writeFileSync(tmp, payload, 'utf8');
-        fs.renameSync(tmp, cfg.dataFile);
-    } catch (e) {
-        log('[save] 写盘失败：' + e.message);
-    }
+function save() {
+    if (cfg.demo) return;
+    writeAtomic(cfg.dataFile, {
+        ...state,
+        entries: state.entries.map(publicEntry).filter(Boolean),
+        lastError: state.lastError ? 'sample unavailable' : null
+    });
 }
 
 // ---------------------------------------------------------------- 上游
@@ -217,7 +144,7 @@ function fetchJson(url, timeoutMs = 20000) {
             res.on('data', c => chunks.push(c));
             res.on('end', () => {
                 try { finish(resolve, JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
-                catch (e) { finish(reject, new Error('上游响应不是合法 JSON：' + e.message)); }
+                catch (e) { finish(reject, new Error('上游响应不是合法 JSON')); }
             });
         });
         req.on('timeout', () => {
@@ -228,355 +155,64 @@ function fetchJson(url, timeoutMs = 20000) {
     });
 }
 
-let upCache = { at: 0, json: null };
-async function getUpstream(force) {
-    if (!force && upCache.json && Date.now() - upCache.at < CACHE_MS) return upCache.json;
-    const json = await fetchJson(cfg.upstream);
-    upCache = { at: Date.now(), json };
-    return json;
-}
-
-/**
- * 上游一次抓取拆成两部分：
- *   - 公开署名且明确允许记录的贡献者（curve 为真）：进快照，用于公开页面的曲线；
- *     按 profile 或 key 认领，做 30 天滚动保留；
- *   - 其余贡献者（包括匿名）：只累进全站合计 g（总 / 周 / 月），不保留任何个人轨迹。
- */
-function buildSnapshot(json) {
-    const all = (json && json.rankings && json.rankings.all) || [];
-    if (!Array.isArray(all) || !all.length) throw new Error('上游数据不完整（rankings.all 为空）');
-
-    const seen = Object.create(null);
-    const people = [];
-    for (const c of all) {
-        if (!c || c.key == null) continue;
-        const key = String(c.key);
-        if (seen[key]) continue;
-        seen[key] = 1;
-        const publicName = typeof c.name === 'string' && !!c.name.trim();
-        people.push({
-            key,
-            name: publicName ? c.name.trim() : '',
-            publicName,
-            profile: c.profile ? String(c.profile) : null,
-            curve: c.curve === true,
-            pts: Number(c.points) || 0,
-            week: Number(c.week) || 0,
-            recent: Number(c.recent) || 0
-        });
+async function recordSnapshot(snap, opts = {}) {
+    if (cfg.demo) throw new Error('demo is read-only');
+    const now = opts.t ?? Date.now();
+    const latest = state.lastSampleAt;
+    const t = snap.at;
+    if (t < latest || t > now || t <= now - Math.max(2 * cfg.sampleMs, 2 * 3600e3)) {
+        throw new Error('stale or future feed');
     }
-
-    const g = { t: 0, w: 0, r: 0 };
-    for (const p of people) { g.t += p.pts; g.w += p.week; g.r += p.recent; }
-
-    const named = people.filter(p => p.publicName).sort((a, b) => b.pts - a.pts);
-    // people 含匿名行：recordCurves 靠它发现「已记录的人转为匿名」，否则转匿名不会撤回。
-    return { members: named, people, g, at: json.at || null, day: json.day || null };
-}
-
-// ---------------------------------------------------------------- 快照记录
-
-const utcDay = t => new Date(t).toISOString().slice(0, 10);
-
-function arraysEqual(a, b) {
-    if (!a || !b || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-    return true;
-}
-
-function pointsEqual(a, b) {
-    if (!a || !b || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) {
-        const x = a[i], y = b[i];
-        if (x == null && y == null) continue;
-        if (x !== y) return false;
-    }
-    return true;
-}
-
-/** 清榜时刻（本地时间：周一 08:00 / 每月 1 日 08:00） */
-function resetTimes(nowMs) {
-    const d = new Date(nowMs);
-    const week = new Date(d);
-    week.setHours(8, 0, 0, 0);
-    const dow = week.getDay();
-    week.setDate(week.getDate() - (dow === 0 ? 6 : dow - 1));
-    let weekT = week.getTime();
-    if (nowMs < weekT) weekT -= 7 * 86400e3;
-
-    const month = new Date(d);
-    month.setHours(8, 0, 0, 0);
-    month.setDate(1);
-    let monthT = month.getTime();
-    if (nowMs < monthT) {
-        month.setMonth(month.getMonth() - 1);
-        monthT = month.getTime();
-    }
-    return { weekT, monthT };
-}
-
-function detectResets(last, members, now) {
-    const { weekT, monthT } = resetTimes(now);
-    let dropped = 0;
-    let isWeekCrossed = false, isMonthCrossed = false;
-    let weekVerified = false, monthVerified = false;
-    let weekHadData = false, monthHadData = false;
-
-    if (last && Array.isArray(last.p) && Array.isArray(last.i) && last.i.length) {
-        isWeekCrossed = last.t < weekT && now >= weekT;
-        isMonthCrossed = last.t < monthT && now >= monthT;
-        // 按 id 对齐上一条快照：成员按分数排序后名次会互换，位置下标不再代表同一个人
-        const prev = new Map();
-        for (let k = 0; k < last.i.length; k++) {
-            prev.set(last.i[k], {
-                p: last.p[k],
-                w: last.w ? last.w[k] : null,
-                r: last.r ? last.r[k] : null
-            });
-        }
-        for (const m of members) {
-            const id = state.idMap[m.key];
-            if (typeof id !== 'number' || !prev.has(id)) continue;
-            const old = prev.get(id);
-            if (m.pts < old.p) dropped++;
-            if (old.w != null) {
-                weekHadData = true;
-                if (isWeekCrossed && old.w > 1000 && m.week < old.w * 0.5) weekVerified = true;
-            }
-            if (old.r != null) {
-                monthHadData = true;
-                if (isMonthCrossed && old.r > 1000 && m.recent < old.r * 0.5) monthVerified = true;
-            }
-        }
-    }
-    return {
-        dropped,
-        clearWeek: weekVerified || (isWeekCrossed && !weekHadData),
-        clearMonth: monthVerified || (isMonthCrossed && !monthHadData)
-    };
-}
-
-/**
- * 给快照成员分配稳定 id。
- * 已知 key 直接用 map 里的 id；未知 key 先尝试按「分数最接近上一条快照里的成员」继承旧 id，
- * 这样导入历史之后，服务端继续采样时能跟历史里的 id 接上（曲线不串人）。
- */
-function allocateIds(top, lastEntry) {
-    const out = new Array(top.length).fill(null);
-    const used = Object.create(null);
-
-    // 第一轮：profile 已知的人先认领 id。上游 profile 是稳定的用户 id，
-    //   改名、key 每日轮换都不变，比「名字 / 分数接近」可靠得多。
-    for (let j = 0; j < top.length; j++) {
-        const pf = top[j].profile ? ('p:' + top[j].profile) : null;
-        if (!pf) continue;
-        const known = state.profiles[pf];
-        if (typeof known === 'number' && used[known] == null) {
-            out[j] = known;
-            used[known] = 1;
-        }
-    }
-
-    // 第一轮半：匿名用户（上游没有 profile）在日界会换 key，靠 key 认不出来。
-    //   保守接续：上一条快照里有 id「消失」了、而且总分几乎没变（|Δp| ≤ max(200, 0.05%)），
-    //   就把那个旧 id 给这个人。只接受一对一、且最佳候选明显领先的情况，避免张冠李戴。
-    if (lastEntry && Array.isArray(lastEntry.i) && lastEntry.i.length) {
-        const liveIds = new Set();
-        for (let j = 0; j < top.length; j++) {
-            const mapped = state.idMap[top[j].key];
-            if (typeof mapped === 'number') liveIds.add(mapped);
-        }
-        const vanished = [];
-        for (let k = 0; k < lastEntry.i.length; k++) {
-            const id = lastEntry.i[k];
-            if (used[id] != null || liveIds.has(id)) continue;
-            vanished.push({
-                id,
-                p: lastEntry.p[k],
-                w: lastEntry.w ? lastEntry.w[k] : 0,
-                r: lastEntry.r ? lastEntry.r[k] : 0
-            });
-        }
-        for (let j = 0; j < top.length; j++) {
-            if (out[j] != null) continue;
-            const person = top[j];
-            if (person.profile) continue;
-            if (state.idMap[person.key] != null) continue;
-            const tol = Math.max(200, person.pts * 0.0005);
-            let best = null, bestScore = Infinity, second = Infinity;
-            for (let k = 0; k < vanished.length; k++) {
-                const c = vanished[k];
-                if (used[c.id] != null) continue;
-                const dp = Math.abs(c.p - person.pts);
-                if (dp > tol) continue;
-                const score = dp + 0.2 * (Math.abs((c.w || 0) - (person.week || 0)) + Math.abs((c.r || 0) - (person.recent || 0)));
-                if (score < bestScore) { second = bestScore; bestScore = score; best = c; } else if (score < second) second = score;
-            }
-            if (best && second > bestScore * 1.5 + 1) {
-                out[j] = best.id;
-                used[best.id] = 1;
-            }
-        }
-    }
-
-    // 第二轮：key 映射 → 与上一条快照分数接近者继承 → 新 id
-    for (let j = 0; j < top.length; j++) {
-        if (out[j] != null) continue;
-        const person = top[j];
-        let id = state.idMap[person.key];
-        if (id != null && used[id] != null) id = null;   // 已被别的 profile 认领，改走分数继承
-        // dc: 不再用「分数最接近」去认人。分数相邻的两个人（比如都冻结在同一个分数上）
-        //     会被张冠李戴，2026-12-02 00:01 那次 16 ↔ 111 互换就是这么来的。
-        //     现在只认 profile（稳定用户 id）和 key，都没有就发新 id。
-        if (id == null || used[id] != null) id = state.nextId++;
-        used[id] = 1;
-        out[j] = id;
-    }
-
-    // 第三轮：写回 key / profile / 用户名映射
-    for (let j = 0; j < top.length; j++) {
-        const person = top[j];
-        const id = out[j];
-        state.idMap[person.key] = id;
-        if (person.profile) state.profiles['p:' + person.profile] = id;
-        if (person.name) state.names[id] = person.name;
-    }
-    return out;
-}
-
-/**
- * 个人曲线：只记本人明确打开开关（curve:true）且仍在公开署名的人，追加一个点；
- * 关闭或转匿名的人立即停采并清掉对应历史（撤回），榜单行消失只当掉榜，
- * 交给 curveKeepDays 自然过期，不补记。
- */
-function recordCurves(people, now) {
-    let added = 0;
-    let withdrawn = 0;
-    const present = Object.create(null);
-    for (const p of people) {
-        const key = p.profile ? 'p:' + p.profile : (p.publicName ? 'n:' + p.name.trim() : null);
-        if (!key) continue;
-        if (p.curve !== true || !p.publicName) { present[key] = 2; continue; }
-        present[key] = 1;
-        let rec = state.curves[key];
-        if (!rec || !Array.isArray(rec.pts)) rec = state.curves[key] = { name: p.name, pts: [] };
-        rec.name = p.name;
-        const last = rec.pts[rec.pts.length - 1];
-        if (last && last[0] === now) continue;
-        rec.pts.push([now, p.pts]);
-        added++;
-    }
-    for (const key of Object.keys(state.curves)) {
-        if (present[key] === 2) { delete state.curves[key]; withdrawn++; }
-    }
-    if (withdrawn) log('[curves] 撤回 ' + withdrawn + ' 条曲线（上游 curve 已关闭），对应历史已清除');
-    return added;
-}
-
-/** 用一次上游快照更新历史；返回 {added, updated} */
-function recordSnapshot(snap, opts = {}) {
-    const now = opts.t || Date.now();
-    const members = snap.members || snap.top || [];
-    // 只记录明确允许（curve 为真）的公开署名用户；匿名用户天然无法跨天对应，
-    // 其余用户的数据只进入当次合计，不落个人轨迹。
-    const recorded = members.filter(m => m && m.publicName && m.curve === true);
-    const p = recorded.map(r => r.pts);
-    const w = recorded.map(r => r.week);
-    const r = recorded.map(r => r.recent);
-    if (!recorded.length) log('[sample] 没有允许记录的公开用户，本次快照只保留合计');
-    const last = state.entries[state.entries.length - 1];
-
-    const curvePoints = snap.people ? recordCurves(snap.people, now) : 0;
-
-    if (snap.g ? snap.g.t === 0 : isZeroSnapshot(p)) {
-        log('[sample] 上游返回全 0 榜单（疑似站点故障），本次快照丢弃');
-        state.lastError = '上游返回全 0 榜单，已丢弃';
+    // Process revocations before duplicate / empty snapshot handling.
+    const curvePoints = await personal.record(snap, now, t > latest);
+    compact(now);
+    if (!snap.total) {
+        state.lastError = 'sample unavailable';
         save();
-        return { added: false, updated: false, skipped: 'zero', curvePoints };
+        return { added: false, skipped: 'zero', curvePoints };
     }
-
-    const sameTop = last && Array.isArray(last.p) && last.p.length === p.length && pointsEqual(last.p, p);
-
-    if (sameTop && !opts.forceNew && now - last.t < DUP_HEARTBEAT_MS) {
-        // 上游还没刷新：不新增快照，只把周榜/月榜/全站字段就地更新
-        let dirty = false;
-        if (!arraysEqual(last.w, w)) { last.w = w; dirty = true; }
-        if (!arraysEqual(last.r, r)) { last.r = r; dirty = true; }
-        if (snap.g) {
-            const ng = { t: snap.g.t, w: snap.g.w, r: snap.g.r };
-            if (!last.g || last.g.t !== ng.t || last.g.w !== ng.w || last.g.r !== ng.r) { last.g = ng; dirty = true; }
-        }
-        if (dirty || curvePoints) save();
-        return { added: false, updated: dirty, curvePoints };
-    }
-
-    const resets = detectResets(last, recorded, now);
-    const ids = allocateIds(recorded, last);
-
-    const entry = { t: now, p, w, r, i: ids };
-    if (snap.g) entry.g = { t: snap.g.t, w: snap.g.w, r: snap.g.r };
-    if (resets.dropped > 2) entry.x = 1;
-    if (resets.clearWeek) entry.xw = 1;
-    if (resets.clearMonth) entry.xr = 1;
-    if (last && last.t && utcDay(last.t) !== utcDay(now)) entry.nf = 1;
-
-    state.entries.push(entry);
-    state.lastSampleAt = now;
-    state.upstreamAt = snap.at;
-    state.upstreamDay = snap.day;
+    const added = !!snap.entry && t > state.lastSampleAt;
+    if (added) state.entries.push(snap.entry);
+    scheduleExpiry();
+    state.lastSampleAt = Math.max(state.lastSampleAt, t);
+    state.upstreamAt = new Date(state.lastSampleAt).toISOString();
+    state.upstreamDay = state.upstreamAt.slice(0, 10);
     state.lastError = null;
-    compact();
     save();
-    return { added: true, updated: false, curvePoints };
+    return { added, curvePoints };
 }
 
-/** 30 天滚动删除：窗口内的快照全部保留，不做抽稀分层 */
-function compact() {
-    const now = Date.now();
-    const es = state.entries;
-    const cut = now - KEEP_DAYS * 86400e3;
-    const out = es.filter(e => e.t >= cut);
-    if (out.length !== es.length) {
-        state.entries = out;
-        log('[compact] 30 天滚动：删除 ' + (es.length - out.length) + ' 条，剩 ' + out.length);
-    }
-    compactCurves(now - Math.max(1, cfg.curveKeepDays) * 86400e3);
-    pruneNames();
+function compact(now = Date.now()) {
+    state.entries = state.entries.filter(e => e.t > now - KEEP_DAYS * 86400e3 && e.t <= now);
+    personal.compact(now);
 }
 
-/** 个人曲线只留 curveKeepDays（默认 30）天；7 天外按 6 小时抽稀，到期即删 */
-function compactCurves(cut) {
-    let removed = 0;
-    for (const key of Object.keys(state.curves)) {
-        const rec = state.curves[key];
-        if (!rec || !Array.isArray(rec.pts)) { delete state.curves[key]; removed++; continue; }
-        const kept = [];
-        let bucket = null;
-        for (const pt of rec.pts) {
-            if (!pt || pt[0] < cut) continue;
-            const age = Date.now() - pt[0];
-            const stepMs = age < FINE_RAW_DAYS * 86400e3 ? 0 : 6 * 3600e3;
-            if (!stepMs) { kept.push(pt); bucket = null; continue; }
-            const b = Math.floor(pt[0] / stepMs);
-            if (b === bucket) { kept[kept.length - 1] = pt; continue; }
-            bucket = b;
-            kept.push(pt);
+// Retention continues during an outage, even with no reader or new snapshot.
+let expiry;
+function scheduleExpiry(retry = false) {
+    clearTimeout(expiry);
+    if (cfg.demo) return;
+    const first = state.entries[0]?.t ?? Infinity;
+    const next = Math.min(first + KEEP_DAYS * 86400e3, personal.nextExpiry());
+    if (!retry && !Number.isFinite(next)) return;
+    const delay = retry ? 60000 : Math.max(1, Math.min(next - Date.now(), 86400e3));
+    expiry = setTimeout(() => {
+        try {
+            compact();
+            save();
+            scheduleExpiry();
+        } catch {
+            log('[retention] storage unavailable');
+            scheduleExpiry(true);
         }
-        if (!kept.length) { delete state.curves[key]; removed++; continue; }
-        rec.pts = kept;
-        if (!rec.name) rec.name = key.replace(/^[pn]:/, '');
-    }
-    if (removed) log('[curves] 清理 ' + removed + ' 条空曲线');
+    }, delay);
+    expiry.unref();
 }
 
-/** 只取最近 days 天（0 / 非正数 = 全部） */
 function entriesWithin(days) {
-    const es = state.entries;
-    if (!(days > 0)) return es;
-    const cut = Date.now() - days * 86400e3;
-    let i = 0;
-    while (i < es.length && es[i].t < cut) i++;
-    return es.slice(i);
+    const now = cfg.demo ? state.lastSampleAt : Date.now();
+    const cut = now - (days || KEEP_DAYS) * 86400e3;
+    return state.entries.filter(e => e.t > cut && e.t <= now).map(publicEntry).filter(Boolean);
 }
 
 /** 按采样间隔抽稀：同一个 stepMs 桶里只留最后一条（导出用） */
@@ -600,22 +236,17 @@ function queryDays(query, defaultDays) {
     return Math.min(KEEP_DAYS, Math.round(n));
 }
 
-/** names 只留「历史里出现过 / 当前映射还在用」的 id，避免无限膨胀 */
-function pruneNames() {
-    const keys = Object.keys(state.names);
-    if (keys.length <= 1200) return;
-    const alive = Object.create(null);
-    for (const e of state.entries) for (const id of (e.i || [])) alive[id] = 1;
-    for (const k of Object.keys(state.idMap)) alive[state.idMap[k]] = 1;
-    let removed = 0;
-    for (const id of keys) if (!alive[id]) { delete state.names[id]; removed++; }
-    if (removed) log('[names] 剪枝 ' + removed + ' 条，剩 ' + Object.keys(state.names).length + ' 条');
-}
-
 async function sampleOnce(opts = {}) {
-    const json = await getUpstream(true);
-    const snap = buildSnapshot(json);
-    return recordSnapshot(snap, opts);
+    if (cfg.demo) throw new Error('demo is read-only');
+    try {
+        const json = await fetchJson(cfg.upstream);
+        return await recordSnapshot(buildSnapshot(json), opts);
+    } catch (error) {
+        state.lastError = 'sample unavailable';
+        compact();
+        save();
+        throw error;
+    }
 }
 
 // ---------------------------------------------------------------- 采样循环
@@ -632,13 +263,10 @@ async function tickSample() {
     let nextDelay = cfg.sampleMs;
     try {
         const res = await sampleOnce();
-        log('[sample] ' + (res.added ? '新增快照' : res.updated ? '上游未变，就地更新周/月/全站' : '上游未变，跳过') +
-            '，历史 ' + state.entries.length + ' 条');
-    } catch (e) {
-        state.lastError = e.message;
-        save();
-        nextDelay = 60e3;   // 失败后 1 分钟重试，别干等 10 分钟
-        log('[sample] 失败：' + e.message + '，60 秒后重试');
+        log('[sample]', res.added ? 'new aggregate' : 'unchanged', state.entries.length);
+    } catch {
+        nextDelay = 60e3;
+        log('[sample] unavailable, retry in 60s');
     } finally {
         sampling = false;
         clearTimeout(sampleTimer);
@@ -657,7 +285,7 @@ function lastFeedAt() {
 /** 上游多久没成功刷新就按「数据源失联」处理：至少 2 小时，或两个采样间隔 */
 function feedStale(now = Date.now()) {
     const at = lastFeedAt();
-    if (!at) return true;
+    if (!at || state.lastError) return true;
     return now - at > Math.max(2 * cfg.sampleMs, 2 * 3600e3);
 }
 
@@ -721,7 +349,7 @@ async function fetchNativeReleases(engine) {
 }
 
 async function pollEngine() {
-    if (isDemo) return;
+    if (cfg.demo) return;
     if (engineBusy) return;
     engineBusy = true;
     try {
@@ -819,11 +447,7 @@ function start() {
 function resetHistory() {
     const n = state.entries.length;
     state.entries = [];
-    state.idMap = {};
-    state.profiles = {};
-    state.names = {};
-    state.curves = {};
-    state.nextId = 0;
+    personal.reset();
     state.lastSampleAt = 0;
     state.upstreamAt = null;
     state.upstreamDay = null;
@@ -858,7 +482,9 @@ module.exports = {
     loadState,
     save,
     log,
-    getUpstream,
+    readCurve: (token, days) => personal.read(token, days, feedStale),
+    withdraw: id => personal.withdraw(id),
+    stopExpiry: () => clearTimeout(expiry),
     buildSnapshot,
     recordSnapshot,
     compact,
@@ -873,8 +499,6 @@ module.exports = {
     resetHistory,
     setLeftmarks,
     setLogline,
-    utcDay,
-    isZeroSnapshot,
     lastFeedAt,
     feedStale,
     KEEP_DAYS

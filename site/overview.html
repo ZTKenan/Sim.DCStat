@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>贡献者积分统计 · Sim.DCStat</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="overview.css">
+  <script defer src="overview.js"></script>
+</head>
+<body>
+  <header><div class="wrap row">
+    <strong class="brand"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.5" d="M2 21 10 12 15 16 26 4M18 4H26V12"/></svg>Sim.DCStat</strong>
+    <span id="source">WFSim 社区项目</span>
+  </div></header>
+  <main class="wrap">
+    <div class="row">
+      <h1>贡献者积分统计</h1>
+      <button id="refresh">刷新数据</button>
+    </div>
+    <p id="status" role="status">正在读取全站汇总…</p>
+    <div id="report" hidden>
+      <div class="row heading">
+        <h2>全站趋势</h2>
+        <div class="buttons" aria-label="查看时段" role="group">
+          <button data-days="1">24 小时</button>
+          <button data-days="7" aria-pressed="true">7 天</button>
+          <button data-days="30">30 天</button>
+        </div>
+      </div>
+      <section class="trend">
+        <dl class="metrics">
+          <div><dt>总积分</dt><dd id="total"></dd></div>
+          <div><dt>区间变化</dt><dd id="delta"></dd></div>
+          <div><dt>当前贡献人数</dt><dd id="count"></dd></div>
+        </dl>
+        <div class="row controls">
+          <div class="buttons" aria-label="图表指标" role="group">
+            <button data-mode="gain" aria-pressed="true">每小时增量</button>
+            <button data-mode="total">累计积分</button>
+          </div>
+          <output id="point" for="chart"></output>
+        </div>
+        <svg id="chart" role="slider" aria-label="按左右方向键查看采样点" aria-valuemin="1" tabindex="0"></svg>
+        <p id="detail"></p>
+      </section>
+      <section class="distribution">
+        <div class="row"><h2>积分分布</h2><span>最近一次公开快照</span></div>
+        <div id="bins"></div>
+        <p id="suppression"></p>
+      </section>
+    </div>
+    <aside>WFSim 无法跨天追踪匿名用户。此页仅展示全站汇总，个人曲线不在这里公开。</aside>
+  </main>
+  <footer class="wrap">原作者 kenan · <a href="https://github.com/ZTKenan/Sim.DCStat" target="_blank" rel="noopener noreferrer">项目源码</a> · AGPL-3.0</footer>
+</body>
+</html>

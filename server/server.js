@@ -1,33 +1,17 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 'use strict';
-/**
- * WFSim 贡献者积分统计 —— 只读 HTTP 服务
- *
- * 只提供 GET 接口和静态页面；任何会改数据的动作都在本机用 tools/dc.js 完成
- * （导入 / 清空 / 记录点 / 纵轴分界 / 强制采样），所以对外端口不需要写权限。
- *
- * 运行：node server.js [--config path/to/config.json]
- * 上游 demo：config.json 里 "demo": true 或 DC_DEMO=1 —— 只发随仓库附带的样本，不碰上游、不写盘。
- * 配置字段见 config.js 的 DEFAULTS 与 config.example.json。
- */
-
+// Public listener for the review copy. Only a trusted host can supply the
+// session and consent adapter. The standalone process serves aggregates.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { loadConfig } = require('./config');
 const core = require('./core');
 
-const argv = process.argv.slice(2);
-const configArg = (() => {
-    for (let i = 0; i < argv.length; i++) if (argv[i] === '--config' && argv[i + 1]) return path.resolve(argv[i + 1]);
-    return null;
-})();
-
-const cfg = loadConfig(Object.assign({}, process.env, configArg ? { DC_CONFIG: configArg } : {}), argv);
-core.configure(cfg);
-core.loadState();
+const { BOUNDS, MIN_GROUP } = require('./privacy');
+let cfg;
 
 const JSON_TYPE = 'application/json; charset=utf-8';
-const LOCK_FILE = cfg.dataFile + '.lock';
 
 function originAllowed(req) {
     const origin = req.headers.origin;
@@ -44,10 +28,10 @@ function sendJson(req, res, code, obj, headers = {}) {
         'Vary': 'Origin',
         'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS'
     }, headers);
-    const origin = originAllowed(req);
+    const origin = h['Cache-Control'].includes('private') ? null : originAllowed(req);
     if (origin) h['Access-Control-Allow-Origin'] = origin;
     res.writeHead(code, h);
-    res.end(body);
+    res.end(req.method === 'HEAD' ? undefined : body);
 }
 
 function sendMethodNotAllowed(req, res) {
@@ -80,42 +64,28 @@ function metaPayload(req) {
         lastAttemptAt: core.lastAttempt(),
         upstreamAt: state.upstreamAt,
         upstreamDay: state.upstreamDay,
-        lastError: state.lastError,
+        lastError: state.lastError ? 'sample unavailable' : null,
+        minGroup: MIN_GROUP,
+        bounds: BOUNDS,
         stale: feedStale(),
-        curves: Object.keys(state.curves).length,
         nextSampleAt: state.lastSampleAt ? state.lastSampleAt + cfg.sampleMs : null,
         serverTime: Date.now()
     };
 }
 
-/** 按名字或 profile 取一条个人曲线；只有公开期（curve:true）里采到的点 */
-function curvePayload(query) {
-    const state = core.state;
-    const days = core.queryDays(query, 0);
-    const name = query.get('name');
-    const profile = query.get('profile');
-    let key = null;
-    if (profile) key = 'p:' + profile;
-    else if (name) {
-        for (const k of Object.keys(state.curves)) {
-            if (state.curves[k].name === name) { key = k; break; }
-        }
-    } else {
-        return {
-            ok: true,
-            curves: Object.keys(state.curves).map(k => ({
-                name: state.curves[k].name,
-                points: state.curves[k].pts.length,
-                first: state.curves[k].pts.length ? state.curves[k].pts[0][0] : null,
-                last: state.curves[k].pts.length ? state.curves[k].pts[state.curves[k].pts.length - 1][0] : null
-            }))
-        };
+async function sendCurve(req, res, query) {
+    const headers = { 'Cache-Control': 'private, no-store', Vary: 'Cookie, Origin' };
+    const reply = (status, curve = null) => sendJson(req, res, status, { ok: status === 200, curve }, headers);
+    if ([...query.keys()].some(k => k !== 'days')) return reply(400);
+    const sessions = (req.headers.cookie || '').split(';').map(c => c.trim())
+        .filter(c => c.startsWith('wfsim_session='));
+    const token = sessions.length === 1 && sessions[0].slice('wfsim_session='.length);
+    try {
+        const result = await core.readCurve(token, core.queryDays(query, 0));
+        return reply(result.status, result.curve);
+    } catch {
+        return reply(503);
     }
-    const rec = state.curves[key];
-    if (!rec) return { ok: true, curve: null };
-    const cut = days > 0 ? Date.now() - days * 86400e3 : 0;
-    const pts = cut ? rec.pts.filter(pt => pt[0] >= cut) : rec.pts;
-    return { ok: true, curve: { key, name: rec.name, pts } };
 }
 
 const MIME = {
@@ -130,7 +100,12 @@ const MIME = {
 
 function sendStatic(req, res, url) {
     let rel = decodeURIComponent(url || '/');
-    if (rel === '/' || rel === '') rel = '/index.html';
+    if (rel === '/' || rel === '' || rel === '/index.html') rel = '/overview.html';
+    // Legacy standalone assets include an independent collector and local cache.
+    if (!['/overview.html', '/overview.js', '/overview.css'].includes(rel)) {
+        res.writeHead(404);
+        return res.end('not found');
+    }
     const file = path.resolve(cfg.siteDir, '.' + rel);
     const relPath = path.relative(cfg.siteDir, file);
     if (!relPath || relPath.startsWith('..') || path.isAbsolute(relPath)) {
@@ -139,12 +114,16 @@ function sendStatic(req, res, url) {
     }
     fs.readFile(file, (err, buf) => {
         if (err) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('404'); }
-        res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-store' });
-        res.end(buf);
+        res.writeHead(200, {
+            'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
+            'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+            'Cache-Control': 'no-store'
+        });
+        res.end(req.method === 'HEAD' ? undefined : buf);
     });
 }
 
-const server = http.createServer(async (req, res) => {
+async function handler(req, res) {
     const rawUrl = req.url || '/';
     let url = rawUrl.split('?')[0];
     const query = new URLSearchParams(rawUrl.split('?')[1] || '');
@@ -168,9 +147,11 @@ const server = http.createServer(async (req, res) => {
                 res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
                 return res.end('origin not allowed');
             }
-            return sendJson(req, res, 204, {});
+            res.writeHead(204, { 'Access-Control-Allow-Origin': req.headers.origin,
+                'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS', Vary: 'Origin' });
+            return res.end();
         }
-        if (url.startsWith('/api/') && method !== 'GET' && method !== 'HEAD') return sendMethodNotAllowed(req, res);
+        if (method !== 'GET' && method !== 'HEAD') return sendMethodNotAllowed(req, res);
 
         if (url === '/api/health') {
             return sendJson(req, res, 200, { ok: true, pid: process.pid, uptime: Math.round(process.uptime()), count: core.state.entries.length });
@@ -178,49 +159,11 @@ const server = http.createServer(async (req, res) => {
 
         if (url === '/api/meta') return sendJson(req, res, 200, metaPayload(req));
 
-        // 一次拿全：历史 + 当前全员榜单（首屏只发一个请求）
         if (url === '/api/bootstrap') {
-            let members = [];
-            try {
-                if (cfg.demo) {
-                    // demo 只用样本文件里的最后一条快照，不碰上游，也就不会把真实榜单名字带进评审副本
-                    const last = core.state.entries[core.state.entries.length - 1];
-                    if (last && Array.isArray(last.i)) {
-                        members = last.i.map((id, k) => ({
-                            key: String(id),
-                            name: core.state.names[id] || '',
-                            profile: null,
-                            pts: last.p[k],
-                            week: last.w ? last.w[k] : 0,
-                            recent: last.r ? last.r[k] : 0
-                        }));
-                    }
-                } else {
-                    const snap = core.buildSnapshot(await core.getUpstream(false));
-                    members = snap.members.map(p => ({
-                        key: p.key,
-                        name: p.name,
-                        profile: p.profile,
-                        pts: p.pts,
-                        week: p.week,
-                        recent: p.recent
-                    }));
-                }
-            } catch (e) {
-                core.state.lastError = e.message;
-            }
             const days = core.queryDays(query, 30);
             const entries = core.entriesWithin(days);
-            const state = core.state;
-            return sendJson(req, res, 200, {
-                ok: true,
-                meta: Object.assign(metaPayload(req), { windowDays: days, windowCount: entries.length }),
-                entries,
-                names: state.names,
-                leftmarks: state.leftmarks,
-                logline: state.logline,
-                members
-            });
+            return sendJson(req, res, 200, { ok: true, entries,
+                meta: { ...metaPayload(req), windowDays: days, windowCount: entries.length } });
         }
 
         if (url === '/api/history') {
@@ -242,16 +185,11 @@ const server = http.createServer(async (req, res) => {
             return sendJson(req, res, 200, { ok: true, value: state.logline, updatedAt: state.loglineAt || null });
         }
 
-        // 个人曲线：只有公开期间（curve:true）被采样到的账号才有数据
-        // 数据源失联时不再展示旧的授权曲线：停采即视为撤回
-        if (url === '/api/curves') {
-            if (feedStale()) return sendJson(req, res, 200, { ok: true, stale: true, curves: [] });
-            return sendJson(req, res, 200, curvePayload(query));
-        }
+        if (url === '/api/curves') return await sendCurve(req, res, query);
 
         if (url === '/api/engine-events') {
             // 机器睡眠/定时器停摆后，页面一打开就把引擎检查踢活；client 会在几秒后重取
-            if (!core.config.demo && core.engineOlderThan(10 * 60e3)) {
+            if (!cfg.demo && core.engineOlderThan(10 * 60e3)) {
                 try { core.pollEngine(); } catch (e) { /* 让下面的响应先返回旧状态 */ }
             }
             const state = core.state;
@@ -263,56 +201,50 @@ const server = http.createServer(async (req, res) => {
             });
         }
 
-        if (url === '/api/contributors') {
-            try {
-                return sendJson(req, res, 200, await core.getUpstream(false));
-            } catch (e) {
-                return sendJson(req, res, 502, { ok: false, error: e.message });
-            }
-        }
+        if (url === '/api/contributors') return sendJson(req, res, 410, { ok: false });
 
         if (url.startsWith('/api/')) return sendJson(req, res, 404, { ok: false, error: '未知接口 ' + url });
 
         return sendStatic(req, res, url);
     } catch (e) {
-        core.log('[http] ' + method + ' ' + url + ' 出错：' + (e && e.message));
-        if (!res.headersSent) sendJson(req, res, e.status || 500, { ok: false, error: e.message || String(e) });
+        if (!res.headersSent) sendJson(req, res, 500, { ok: false, error: 'request failed' });
         else res.end();
     }
-});
-
-server.requestTimeout = 120e3;
-server.headersTimeout = 60e3;
-
-function writeLock() {
-    if (cfg.demo) return;
-    try {
-        fs.mkdirSync(path.dirname(LOCK_FILE), { recursive: true });
-        fs.writeFileSync(LOCK_FILE, String(process.pid), 'utf8');
-    } catch (e) { core.log('[lock] 写锁失败：' + e.message); }
 }
 
-function removeLock() {
-    try { fs.unlinkSync(LOCK_FILE); } catch (e) { /* 已经没了 */ }
+// One storage instance per process. The host may call withdraw(profile) when
+// a consent change commits, including a transition to an unidentifiable row.
+function createServer(config, authority) {
+    cfg = core.configure(config, authority);
+    core.loadState();
+    const server = http.createServer(handler);
+    server.requestTimeout = 120e3;
+    server.headersTimeout = 60e3;
+    server.withdraw = core.withdraw;
+    server.once('close', core.stopExpiry);
+    return server;
 }
 
-server.listen(cfg.port, cfg.host, () => {
-    writeLock();
-    core.log('[start] dc-wfsim-stats 监听 http://' + cfg.host + ':' + cfg.port +
-        '，历史 ' + core.state.entries.length + ' 条，曲线 ' + Object.keys(core.state.curves).length + ' 条，采样间隔 ' +
-        Math.round(cfg.sampleMs / 1000) + ' 秒' + (cfg.demo ? '（demo：只读样本，不碰上游）' : ''));
-    core.start();
-});
-
-process.on('uncaughtException', e => core.log('[uncaught] ' + (e && e.stack || e)));
-process.on('unhandledRejection', e => core.log('[unhandled] ' + (e && e.stack || e)));
-
-function shutdown(sig) {
-    core.log('[exit] 收到 ' + sig + '，保存数据后退出');
-    core.save(true);
-    removeLock();
-    setTimeout(() => process.exit(0), 200);
+function run() {
+    const argv = process.argv.slice(2);
+    const index = argv.indexOf('--config');
+    const env = index === -1 ? process.env : { ...process.env, DC_CONFIG: path.resolve(argv[index + 1]) };
+    const config = loadConfig(env);
+    const lock = config.dataFile + '.lock';
+    if (!config.demo) {
+        fs.mkdirSync(path.dirname(lock), { recursive: true });
+        fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
+        process.once('exit', () => fs.rmSync(lock, { force: true }));
+    }
+    const server = createServer(config);
+    server.listen(cfg.port, cfg.host, () => {
+        core.log('[start] http://' + cfg.host + ':' + server.address().port + cfg.basePath + '/');
+        core.start();
+    });
+    for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK']) process.once(sig, () => {
+        server.close(() => process.exit(0));
+    });
 }
-process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('SIGTERM', () => shutdown('SIGTERM'));
-process.on('SIGBREAK', () => shutdown('SIGBREAK'));
+
+if (require.main === module) run();
+module.exports = { createServer };

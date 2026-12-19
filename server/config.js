@@ -4,11 +4,11 @@
  *
  * 站点部署成什么形态都只靠这份配置，代码里不再写死端口 / 路径 / 上游地址：
  *   · 本机采集：默认配置即可，数据落在 server/data/dc-data.json
- *   · 上游只读 demo：{ "demo": true, "dataFile": "server/data/sample.json" }，
+ *   · 评审 demo：{ "demo": true } 使用内置汇总样本，
  *     或者用 DC_DEMO=1 临时起一个只读实例
  *
  * 采样默认按小时（作者答复：先只采总积分、先按小时）。个人曲线最多保留
- * curveKeepDays 天（默认 30），与快照的 400 天留档分开计算。
+ * curveKeepDays 天（默认 30）。公开快照只含全站汇总。
  *
  * 同源上线时 basePath 设成挂载前缀（例如 "/stats"），反向代理把 /stats/ 整段
  * 转给本服务；页面用相对路径请求，挂在根上时留空即可。
@@ -65,8 +65,9 @@ function loadConfig(env = process.env, argv = []) {
     };
     const root = path.resolve(ROOT, '..');
 
-    const demo = pick('DC_DEMO') === '1' || fromFile.demo === true;
-    const dataFile = path.resolve(pick('DC_DATA') || fromFile.dataFile || DEFAULTS.dataFile);
+    const demo = ['1', 'true'].includes(pick('DC_DEMO')) || fromFile.demo === true;
+    const dataFile = demo ? path.join(ROOT, 'data', 'sample.json')
+        : path.resolve(pick('DC_DATA') || fromFile.dataFile || DEFAULTS.dataFile);
     const siteDir = path.resolve(pick('DC_SITE') || fromFile.siteDir || DEFAULTS.siteDir);
     const allowOrigins = Array.isArray(fromFile.allowOrigins)
         ? fromFile.allowOrigins.map(String)
@@ -78,12 +79,12 @@ function loadConfig(env = process.env, argv = []) {
         basePath: String(pick('DC_BASE_PATH') || fromFile.basePath || DEFAULTS.basePath || '').trim(),
         siteDir,
         dataFile,
-        logFile: path.resolve(fromFile.logFile || path.join(root, 'server', 'data', 'server.log')),
+        logFile: path.resolve(pick('DC_LOG') || fromFile.logFile || path.join(root, 'server', 'data', 'server.log')),
         upstream: pick('DC_UPSTREAM') || fromFile.upstream || DEFAULTS.upstream,
         engineUrl: pick('DC_ENGINE_URL') || fromFile.engineUrl || DEFAULTS.engineUrl,
         engineReleasesUrl: fromFile.engineReleasesUrl || DEFAULTS.engineReleasesUrl,
         sampleMs: Math.max(60e3, num(pick('DC_SAMPLE_MS') || fromFile.sampleMs, DEFAULTS.sampleMs)),
-        curveKeepDays: Math.max(1, num(pick('DC_CURVE_KEEP_DAYS') || fromFile.curveKeepDays, DEFAULTS.curveKeepDays)),
+        curveKeepDays: Math.min(30, Math.max(1, num(pick('DC_CURVE_KEEP_DAYS') || fromFile.curveKeepDays, DEFAULTS.curveKeepDays))),
         enginePollMs: Math.max(60e3, num(pick('DC_ENGINE_POLL_MS') || fromFile.enginePollMs, DEFAULTS.enginePollMs)),
         allowOrigins: allowOrigins.filter(o => o && o !== '*'),
         demo
