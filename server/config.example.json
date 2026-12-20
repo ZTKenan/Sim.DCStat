@@ -4,14 +4,11 @@
     "basePath": "",
     "dataFile": "server/data/dc-data.json",
     "logFile": "server/data/server.log",
-    "upstream": "https://cdn.wfsim.app/stats/contributors.json",
-    "engineUrl": "https://wfsim.app/release.json",
-    "enginePollMs": 300000,
+    "aggregateUrl": "",
     "sampleMs": 3600000,
     "allowOrigins": [
         "https://wfsim.app",
         "https://www.wfsim.app"
     ],
-    "demo": false,
-    "curveKeepDays": 30
+    "demo": false
 }

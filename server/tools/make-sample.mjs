@@ -48,8 +48,14 @@ for (let n = 0; n < SNAPSHOTS; n += 1) {
   }
   for (let id = 0; id < ANON; id += 1) anonScore[id] += Math.round(anonRate[id] * activity * (0.6 + rnd() * 0.8));
 
-  const all = [...score, ...anonScore].map((v, key) => ({ key, points: Math.round(v) }));
-  entries.push(privacy.buildSnapshot({ at: new Date(t).toISOString(), rankings: { all } }).entry);
+  const bins = Array(privacy.BOUNDS.length + 1).fill(0);
+  let total = 0;
+  for (const scoreValue of [...score, ...anonScore]) {
+    const points = Math.round(scoreValue);
+    total += points;
+    bins[privacy.BOUNDS.filter(bound => points >= bound).length]++;
+  }
+  entries.push(privacy.publicEntry({ t, n: NAMED + ANON, g: { t: total }, bins }));
 }
 
 const payload = {
@@ -59,9 +65,6 @@ const payload = {
   logline: null,
   loglineAt: 0,
   entries,
-  engineEvents: [],
-  engineInfo: null,
-  engineUpdatedAt: 0,
   lastSampleAt: entries.at(-1).t,
   upstreamAt: new Date(entries.at(-1).t).toISOString(),
   upstreamDay: new Date(entries.at(-1).t).toISOString().slice(0, 10),

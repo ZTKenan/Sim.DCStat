@@ -2,13 +2,8 @@
 /**
  * 运行配置：默认值 → server/config.json（若存在）→ 环境变量逐层覆盖。
  *
- * 站点部署成什么形态都只靠这份配置，代码里不再写死端口 / 路径 / 上游地址：
- *   · 本机采集：默认配置即可，数据落在 server/data/dc-data.json
- *   · 评审 demo：{ "demo": true } 使用内置汇总样本，
- *     或者用 DC_DEMO=1 临时起一个只读实例
- *
- * 采样默认按小时（作者答复：先只采总积分、先按小时）。个人曲线最多保留
- * curveKeepDays 天（默认 30）。公开快照只含全站汇总。
+ * 默认不连接上游。DC_DEMO=1 启动内置离线演示。
+ * 只在配置公开汇总地址后采样，默认间隔一小时。
  *
  * 同源上线时 basePath 设成挂载前缀（例如 "/stats"），反向代理把 /stats/ 整段
  * 转给本服务；页面用相对路径请求，挂在根上时留空即可。
@@ -28,12 +23,8 @@ const DEFAULTS = {
     siteDir: path.resolve(ROOT, '..', 'site'),
     dataFile: path.join(ROOT, 'data', 'dc-data.json'),
     logFile: path.join(ROOT, 'data', 'server.log'),
-    upstream: 'https://cdn.wfsim.app/stats/contributors.json',
-    engineUrl: 'https://wfsim.app/release.json',
-    engineReleasesUrl: 'https://api.github.com/repos/superexboom/simfleet/releases?per_page=40',
+    aggregateUrl: '',
     sampleMs: 60 * 60 * 1000,
-    curveKeepDays: 30,
-    enginePollMs: 5 * 60 * 1000,
     allowOrigins: ['https://wfsim.app', 'https://www.wfsim.app'],
     demo: false
 };
@@ -80,12 +71,8 @@ function loadConfig(env = process.env, argv = []) {
         siteDir,
         dataFile,
         logFile: path.resolve(pick('DC_LOG') || fromFile.logFile || path.join(root, 'server', 'data', 'server.log')),
-        upstream: pick('DC_UPSTREAM') || fromFile.upstream || DEFAULTS.upstream,
-        engineUrl: pick('DC_ENGINE_URL') || fromFile.engineUrl || DEFAULTS.engineUrl,
-        engineReleasesUrl: fromFile.engineReleasesUrl || DEFAULTS.engineReleasesUrl,
+        aggregateUrl: demo ? '' : pick('DC_AGGREGATE_URL') || fromFile.aggregateUrl || '',
         sampleMs: Math.max(60e3, num(pick('DC_SAMPLE_MS') || fromFile.sampleMs, DEFAULTS.sampleMs)),
-        curveKeepDays: Math.min(30, Math.max(1, num(pick('DC_CURVE_KEEP_DAYS') || fromFile.curveKeepDays, DEFAULTS.curveKeepDays))),
-        enginePollMs: Math.max(60e3, num(pick('DC_ENGINE_POLL_MS') || fromFile.enginePollMs, DEFAULTS.enginePollMs)),
         allowOrigins: allowOrigins.filter(o => o && o !== '*'),
         demo
     };

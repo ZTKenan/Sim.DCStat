@@ -24,37 +24,30 @@ node server/server.js
 ```
 
 Open <http://127.0.0.1:40111/stats/>. Omit `DC_BASE_PATH` to use the root.
-The demo reads only `server/data/sample.json`, a reproducible set of 720
-hourly aggregates. It skips the upstream, engine polling, private store, log
-and lock file. Rebuild the fixture with `node server/tools/make-sample.mjs`.
-
-The page uses `site/overview.html`, `overview.js` and `overview.css`.
-The Node server allowlists these three assets. Use it to serve the mount
-as a whole. Serving the entire `site/` directory would expose the separate
-standalone renderer and its historical caching behavior.
-
-To exercise WFSim's own session verifier against synthetic accounts, use a
-local checkout with the `scripts/pg` dependencies available. The check creates
-an in-memory accounts database and simulates only the proposed curve consent.
-
-```sh
-npm ci --prefix ../wfsim/scripts/pg --ignore-scripts
-node server/tools/check-wfsim.mjs ../wfsim
-```
+The demo uses only `server/data/sample.json`, which contains 720 hourly
+aggregates. It skips networking, logging to disk and the lock file. Rebuild
+the sample with `node server/tools/make-sample.mjs`.
 
 ## Review boundary
 
-- The public dashboard reads only aggregate JSON. The former raw-feed proxy
-  returns 410. HTTP writes return 405.
-- The standalone entry point has no WFSim authority. Personal recording and
-  reads require an in-process host that verifies WFSim sessions and current
-  consent. The offline tests use a synthetic host. Real user data, credentials
-  and a production adapter are outside this review copy.
-- Start with a **new data path**. This version refuses v3 and v4. An operator
-  must retire old archives, temporary files, caches and exports separately.
-  Never migrate or restore personal histories from them.
-- Confirm hosting, the session and consent contract, withdrawal delivery,
-  deletion handling and on-call ownership before connecting a live service.
+This draft follows [option B in the design discussion](https://github.com/magenie33/wfsim/issues/46#issuecomment-7877860892).
+WFSim owns all account-specific views. This site consumes a single public
+aggregate per refresh. No WFSim account, credentials, consent handling or
+callback is needed. The retired curves and leaderboard routes return 410.
+The release poller and engine event route are disabled.
+
+**No live aggregate feed is assumed.** Without an explicitly configured
+source the service stays offline. The old `DC_UPSTREAM` variable and
+`upstream` setting are ignored. The publisher should merge small
+populations before publication using the [proposed format](DATA-FLOW.md).
+The minimum of five people per nonempty band is a review default.
+The dashboard shows the number and percentage of contributors in each band.
+
+The HTTP service serves only `site/overview.html`, `overview.js` and
+`overview.css`. Keep legacy standalone assets and historical repair tools
+outside this deployment. Use a clean data path. Older v3/v4 archives are
+refused. Operators should retire legacy private files, caches, exports and
+backups separately.
 
 ## Configuration
 
@@ -68,19 +61,15 @@ The defaults below apply outside demo mode.
 | `DC_BASE_PATH` | empty | Optional same-origin mount, e.g. `/stats` |
 | `DC_DATA` | `server/data/dc-data.json` | Aggregate file outside the web root |
 | `DC_LOG` | `server/data/server.log` | Runtime log |
-| `DC_UPSTREAM` | WFSim public feed | Source for aggregate samples |
+| `DC_AGGREGATE_URL` | unset | Dedicated public HTTPS snapshot, up to 4 KiB, no credentials, query or redirects |
 | `DC_SAMPLE_MS` | 3600000 | Public sampling interval, at least 60 seconds |
-| `DC_CURVE_KEEP_DAYS` | 30 | Private retention, clamped to 1–30 days |
-| `DC_ENGINE_URL`, `DC_ENGINE_POLL_MS` | WFSim release JSON, 300000 | Standalone release metadata |
 | `DC_DEMO` | unset | `1` or `true` forces the offline fixture |
 
-The private file uses the aggregate path with `.private` appended. Keep both
-paths outside any static file server and exclude private history and temporary
-files from backups. Give only the service account access. Use one writer per
-data directory. Run `node server/tools/dc.js status` to inspect aggregate
-status. Stop the service before local maintenance (`sample`, `marks`,
-`logline`, `reset`). Reset also clears private data. The legacy repair and
-identity-merging tools target older formats and must stay out of a v5 deployment.
+Keep the aggregate archive outside the web root. Use one writer per data
+directory. Run `node server/tools/dc.js status` to check it. Stop the service
+before local maintenance (`sample`, `marks`, `logline`, `reset`). Reset clears
+the public history. The 30-day retention period applies to the aggregates.
+Operator ownership and a publication contract still need agreement before deployment.
 
 ## License
 

@@ -21,10 +21,13 @@ function svg(tag, attrs, label) {
 
 function distribution(entry, meta) {
     el('bins').replaceChildren();
-    el('suppression').textContent = entry.bins
-        ? '各组包含下限，不含上限。' : '样本不足，已隐藏本次分组。';
+    const edges = entry.bounds ?? meta.bounds;
+    const merged = edges.length < meta.bounds.length;
+    el('suppression').textContent = !entry.bins ? '本次快照仅提供全站总数。' :
+        (merged ? '部分区间已合并。' : '') + '区间含下限、不含上限。横条表示人数占比。';
     if (!entry.bins) return;
-    const bounds = meta.bounds.map(v => small.format(v));
+    const bounds = edges.map(v => small.format(v));
+    const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
     entry.bins.forEach((n, i) => {
         const bin = document.createElement('div');
         const label = document.createElement('span');
@@ -32,11 +35,15 @@ function distribution(entry, meta) {
             ? bounds[i - 1] + '及以上' : bounds[i - 1] + ' – ' + bounds[i];
         const count = document.createElement('strong');
         count.textContent = fmt.format(n) + ' 人';
+        const share = document.createElement('span');
+        share.className = 'share';
+        share.textContent = n > 0 && n / entry.n < 0.001 ? '<0.1%' : percent.format(n / entry.n);
         const bar = document.createElement('progress');
         bar.max = entry.n;
         bar.value = n;
         bar.setAttribute('aria-label', label.textContent);
-        bin.append(label, count, bar);
+        bar.setAttribute('aria-valuetext', count.textContent + '，占 ' + share.textContent);
+        bin.append(label, bar, count, share);
         el('bins').append(bin);
     });
 }
@@ -140,10 +147,12 @@ async function refresh() {
         el('source').textContent = meta.demo ? '离线演示 · 合成数据' : 'WFSim 社区项目';
         el('report').hidden = !entries.length;
         if (!entries.length) {
-            el('status').textContent = '暂无可公开的汇总，等待下一次有效采样。';
+            el('status').textContent = meta.configured
+                ? '暂无可公开的汇总，等待下一次有效采样。' : '尚未配置公开汇总数据源。';
             return;
         }
-        el('status').textContent = (meta.stale ? '数据源暂时不可用 · ' : '') +
+        const warning = !meta.configured ? '尚未配置数据源 · ' : meta.stale ? '数据源暂时不可用 · ' : '';
+        el('status').textContent = warning +
             '最近快照 ' + stamp(entries.at(-1).t) + ' · 保留 ' + meta.retentionDays + ' 天';
         distribution(entries.at(-1), meta);
         draw();

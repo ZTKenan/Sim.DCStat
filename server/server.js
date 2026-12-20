@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 'use strict';
-// Public listener for the review copy. Only a trusted host can supply the
-// session and consent adapter. The standalone process serves aggregates.
+// Read-only aggregate listener. No WFSim credentials or account lookups.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -28,7 +27,7 @@ function sendJson(req, res, code, obj, headers = {}) {
         'Vary': 'Origin',
         'Access-Control-Allow-Methods': 'GET, HEAD, OPTIONS'
     }, headers);
-    const origin = h['Cache-Control'].includes('private') ? null : originAllowed(req);
+    const origin = originAllowed(req);
     if (origin) h['Access-Control-Allow-Origin'] = origin;
     res.writeHead(code, h);
     res.end(req.method === 'HEAD' ? undefined : body);
@@ -59,7 +58,7 @@ function metaPayload(req) {
         last: es.length ? es[es.length - 1].t : null,
         sampleMs: cfg.sampleMs,
         retentionDays: core.KEEP_DAYS,
-        curveKeepDays: cfg.curveKeepDays,
+        configured: Boolean(cfg.demo || cfg.aggregateUrl),
         lastSampleAt: state.lastSampleAt || null,
         lastAttemptAt: core.lastAttempt(),
         upstreamAt: state.upstreamAt,
@@ -68,24 +67,9 @@ function metaPayload(req) {
         minGroup: MIN_GROUP,
         bounds: BOUNDS,
         stale: feedStale(),
-        nextSampleAt: state.lastSampleAt ? state.lastSampleAt + cfg.sampleMs : null,
+        nextSampleAt: cfg.aggregateUrl && state.lastSampleAt ? state.lastSampleAt + cfg.sampleMs : null,
         serverTime: Date.now()
     };
-}
-
-async function sendCurve(req, res, query) {
-    const headers = { 'Cache-Control': 'private, no-store', Vary: 'Cookie, Origin' };
-    const reply = (status, curve = null) => sendJson(req, res, status, { ok: status === 200, curve }, headers);
-    if ([...query.keys()].some(k => k !== 'days')) return reply(400);
-    const sessions = (req.headers.cookie || '').split(';').map(c => c.trim())
-        .filter(c => c.startsWith('wfsim_session='));
-    const token = sessions.length === 1 && sessions[0].slice('wfsim_session='.length);
-    try {
-        const result = await core.readCurve(token, core.queryDays(query, 0));
-        return reply(result.status, result.curve);
-    } catch {
-        return reply(503);
-    }
 }
 
 const MIME = {
@@ -185,25 +169,11 @@ async function handler(req, res) {
             return sendJson(req, res, 200, { ok: true, value: state.logline, updatedAt: state.loglineAt || null });
         }
 
-        if (url === '/api/curves') return await sendCurve(req, res, query);
-
-        if (url === '/api/engine-events') {
-            // 机器睡眠/定时器停摆后，页面一打开就把引擎检查踢活；client 会在几秒后重取
-            if (!cfg.demo && core.engineOlderThan(10 * 60e3)) {
-                try { core.pollEngine(); } catch (e) { /* 让下面的响应先返回旧状态 */ }
-            }
-            const state = core.state;
-            return sendJson(req, res, 200, {
-                ok: true,
-                events: state.engineEvents,
-                info: state.engineInfo,
-                updatedAt: state.engineUpdatedAt || null
-            });
+        if (url === '/api/contributors' || url === '/api/curves') {
+            return sendJson(req, res, 410, { ok: false });
         }
 
-        if (url === '/api/contributors') return sendJson(req, res, 410, { ok: false });
-
-        if (url.startsWith('/api/')) return sendJson(req, res, 404, { ok: false, error: '未知接口 ' + url });
+        if (url.startsWith('/api/')) return sendJson(req, res, 404, { ok: false, error: '未知接口' });
 
         return sendStatic(req, res, url);
     } catch (e) {
@@ -212,16 +182,13 @@ async function handler(req, res) {
     }
 }
 
-// One storage instance per process. The host may call withdraw(profile) when
-// a consent change commits, including a transition to an unidentifiable row.
-function createServer(config, authority) {
-    cfg = core.configure(config, authority);
+function createServer(config) {
+    cfg = core.configure(config);
     core.loadState();
     const server = http.createServer(handler);
     server.requestTimeout = 120e3;
     server.headersTimeout = 60e3;
-    server.withdraw = core.withdraw;
-    server.once('close', core.stopExpiry);
+    server.once('close', core.stop);
     return server;
 }
 

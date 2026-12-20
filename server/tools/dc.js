@@ -7,7 +7,7 @@
  * 确认数据文件没有别的写入者时）。用法：
  *
  *   node server/tools/dc.js status
- *   node server/tools/dc.js sample [--force-new]
+ *   node server/tools/dc.js sample
  *   node server/tools/dc.js marks get | marks set rate|total=2026-12-01T00:00:00Z … | marks clear
  *   node server/tools/dc.js logline get | logline set 5000 | logline clear
  *   node server/tools/dc.js reset
@@ -21,12 +21,11 @@ const { loadConfig } = require('../config');
 const core = require('../core');
 
 function parseArgs(argv) {
-    const opts = { positional: [], config: null, data: null, forceNew: false, force: false };
+    const opts = { positional: [], config: null, data: null, force: false };
     for (let i = 0; i < argv.length; i++) {
         const a = argv[i];
         if (a === '--config') opts.config = path.resolve(argv[++i] || '');
         else if (a === '--data') opts.data = path.resolve(argv[++i] || '');
-        else if (a === '--force-new') opts.forceNew = true;
         else if (a === '--force') opts.force = true;
         else opts.positional.push(a);
     }
@@ -105,7 +104,7 @@ async function main() {
 
     if (cmd === 'sample') {
         try {
-            const out = await core.sampleOnce({ forceNew: opts.forceNew });
+            const out = await core.sampleOnce();
             console.log(JSON.stringify(Object.assign({ ok: true }, out, { count: core.state.entries.length })));
         } catch (e) {
             fail('采样失败：' + e.message);
