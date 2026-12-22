@@ -189,7 +189,7 @@
         var html = '';
         for (var i = 0; i < top.length; i++) {
             var p = top[i];
-            var name = p.name || ('匿名_' + String(p.key || '').slice(0, 4));
+            var name = p.name || '匿名';
             html += '<div class="rank-row"><span class="rank-name">' + esc(name) +
                 '</span><span class="rank-pts">' + (p.pts == null ? 0 : p.pts) + '</span></div>';
         }

@@ -565,6 +565,24 @@ function dcApplyAliases(history) {
         try { idNameMap = JSON.parse(localStorage.getItem(NAMES_KEY)) || {}; } catch (e) { idNameMap = {}; }
         return idNameMap;
     }
+    // dc: 匿名用户一律只显示「匿名」两个字（去掉 _xxxx 尾巴）；名字解析绝不回落成 #id
+    function dcShowName(n) {
+        if (n == null) return '';
+        var s = String(n).trim();
+        if (!s) return '';
+        if (s === '匿名' || s.indexOf('匿名') === 0) return '匿名';
+        return s;
+    }
+    function dcNameForId(id, name) {
+        var nm = dcShowName(name);
+        if (nm) return nm;
+        if (id != null) {
+            var m = loadIdNames();
+            nm = dcShowName(m[id] != null ? m[id] : m[String(id)]);
+            if (nm) return nm;
+        }
+        return '匿名';
+    }
     function saveIdNames(m) {
         try { localStorage.setItem(NAMES_KEY, JSON.stringify(m)); } catch (e) {}
     }
@@ -866,7 +884,7 @@ function dcApplyAliases(history) {
                         if (list.length < TOP_N) return resolve(null);
                         resolve(list.slice(0, TOP_N).map(function (c) {
                             return {
-                                name: c.name || ('匿名_' + (c.key ? c.key.slice(0, 4) : '?')),
+                                name: dcNameForId(null, c.name),
                                 pts: c.points,
                                 recent: c.recent,
                                 week: c.week,
@@ -900,7 +918,7 @@ function dcApplyAliases(history) {
                         var list = j.rankings.all.map(function (c, idx) {
                             return {
                                 rank: idx + 1,
-                                name: c.name || ('匿名_' + (c.key ? c.key.slice(0,4) : '?')),
+                                name: dcNameForId(null, c.name),
                                 pts: c.points,
                                 week: c.week || 0,
                                 recent: c.recent || 0,
@@ -2269,7 +2287,7 @@ function dcApplyAliases(history) {
         var anonSet = buildAnonNameSet(ids, nameById);
 
         ids.forEach(function (id) {
-            people[id].name = nameById[id] || ('#' + id);
+            people[id].name = dcNameForId(id, nameById[id]);
             var rmk = loadRemarks()[id];
             if (rmk && rmk.text) {
                 people[id].name = rmk.text;   // 备注直接覆盖原名
@@ -3192,7 +3210,7 @@ function dcApplyAliases(history) {
             }
         }
         ids.forEach(function (id) {
-            people[id].name = nameById[id] || ('#' + id);
+            people[id].name = dcNameForId(id, nameById[id]);
             var rmk2 = loadRemarks()[id];
             if (rmk2 && rmk2.text) {
                 people[id].name = rmk2.text;   // 备注直接覆盖原名
@@ -3939,7 +3957,7 @@ function dcApplyAliases(history) {
             var rm = remarks[id];
             stats.push({
                 id: id, rank: people[id].lastRank,
-                name: (rm && rm.text) ? rm.text : (nameById[id] || ('#' + id)),
+                name: (rm && rm.text) ? rm.text : dcNameForId(id, nameById[id]),
                 isRemark: !!(rm && rm.text),
                 start: start, end: end,
                 arr: arr
@@ -4332,7 +4350,7 @@ function dcApplyAliases(history) {
             var track = {
                 id: id,
                 rank: people[id].lastRank,
-                name: (rm && rm.text) ? rm.text : (nameById[id] || ('#' + id)),
+                name: (rm && rm.text) ? rm.text : dcNameForId(id, nameById[id]),
                 isRemark: !!(rm && rm.text),
                 color: null,
                 windowMs: ACT_WINDOW_MS,
