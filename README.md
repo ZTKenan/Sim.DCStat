@@ -52,10 +52,10 @@ writes and never talks to the live feed.
 node --test "server/tests/*.test.mjs"
 ```
 
-The offline samples cover withdrawal (a closed switch, a transfer to anonymous),
-a rank drop, an upstream outage, restored consent, and the consent-only rule (a
-published name alone does not enter the history). They use a scratch file in
-`.tmp/`, need no network and no database, and run in a few seconds.
+The offline samples cover withdrawal (a transfer to anonymous, a row leaving the
+named list), an upstream outage, restored consent, the stale-feed threshold, and
+the consent rule (a published name alone enters the history). They use a scratch
+file in `.tmp/`, need no network and no database, and run in a few seconds.
 
 ## Same-origin mount
 
@@ -92,9 +92,9 @@ read-only service does not need them and they are gone. Back up a copy of the
 data file instead.
 
 `--config` and `--data` override the file used by a command; `--force` skips the
-lock check. Snapshots and curves are kept for `keepDays` days (400 by default)
-and then rolled off; snapshots older than 90 days are thinned to six-hour
-buckets. There is no export and no deeper archive behind it.
+lock check. Snapshots are kept for `keepDays` days (400 by default) and then
+rolled off; snapshots older than 90 days are thinned to six-hour buckets. There
+is no export and no deeper archive behind it.
 
 ## Configuration
 
@@ -110,7 +110,7 @@ environment variables override it:
 | `logFile` / `DC_LOG` | `data/server.log` | sampling log |
 | `upstream` / `DC_UPSTREAM` | `https://cdn.wfsim.app/stats/contributors.json` | sampling source |
 | `sampleMs` / `DC_SAMPLE_MS` | `3600000` | sampling interval, minimum 60s (hourly by default) |
-| `keepDays` / `DC_KEEP_DAYS` | `400` | retention window for snapshots and personal curves; 7 days at sampling density, hourly to 90 days, six-hourly after |
+| `keepDays` / `DC_KEEP_DAYS` | `400` | retention window for snapshots (per-person points live in snapshots); six-hourly thinning after 90 days |
 | `engineUrl` / `DC_ENGINE_URL` | `https://wfsim.app/release.json` | engine release check |
 | `allowOrigins` / `DC_ALLOW_ORIGINS` | `https://wfsim.app`, `https://www.wfsim.app` | CORS allowlist, comma separated |
 | `demo` / `DC_DEMO` | `false` / unset | `1`/`true` disables sampling, polling and the lock |
@@ -118,36 +118,33 @@ environment variables override it:
 ## APIs
 
 `GET /api/health`, `/api/meta`, `/api/bootstrap[?days=N]`, `/api/history?days=N`,
-`/api/leftmarks`, `/api/logline`, `/api/curves[?name=|?profile=]`,
-`/api/engine-events`, `/api/contributors[?days=&limit=]`.
+`/api/leftmarks`, `/api/logline`, `/api/engine-events`, `/api/contributors`.
+Personal series are read from the per-person points in `/api/history` snapshots;
+there is no separate curve table or endpoint. `/api/meta.stale` turns true while
+the feed has not refreshed for `max(2 × sampleMs, 2 h)`.
 
-`/api/curves` answers points only for the requested `name`/`profile`; without
-either it returns just names and point counts. It hides all curves while the feed
-has not refreshed for `max(2 × sampleMs, 2 h)` (`meta.stale`): a copy that lost
-its data source stops showing old in-public series rather than serving them
-forever.
-
-## Curves
+## Recorded rows and withdrawal
 
 Publishing a name on the public ranking is the single consent signal (WFSim
 #46 final policy): every named row in the feed is recorded, with no second
-opt-in switch, and `/api/curves` returns the accumulated series
-(`{"curves":[{"key":"p:12","name":"…","t":[…],"pts":[…]}]}`). A named row that
-goes anonymous, or is no longer in the named list on a regular poll, has its
-series, name and per-person history deleted on that sample; the already
-aggregated site totals stay as they are.
+opt-in switch. The recorded snapshot holds points, week and recent totals per
+named contributor for as long as the row stays named. A named row that goes
+anonymous, or is no longer in the named list on a regular poll, has its name and
+per-person points deleted from every stored snapshot on that sample; the already
+aggregated site totals stay as they are. The distribution chart is drawn per
+contributor (with anonymous rows labelled `匿名`), not in merged bins.
 
 ## Retention and privacy
 
-- **`keepDays` (400 days), rolling.** Snapshots and personal curves older than
+- **`keepDays` (400 days), rolling.** Snapshots older than
   `keepDays` are deleted. Snapshots older than 90 days are thinned to six-hour
-  buckets; curves older than 90 days likewise.
+  buckets.
 - **Anonymous means anonymous.** A row without a public name is aggregated into
   the site totals (`g`) only. The service never writes an id, a name or a series
   for an anonymous row, so there is nothing to join across days and nothing to
   delete at the UTC day boundary.
-- **No anonymous curves on the page.** `/api/curves` can only return series for
-  rows that published a name; anonymous rows never appear there.
+- **Anonymous rows are never recorded per person.** Only their totals in `g`
+  are stored, so no anonymous series exists to be shown or joined.
 - **Old archives are not read.** The file format is `v4`; a `v3` file (which
   tracked anonymous contributors per person across days) is ignored and history
   starts from zero.

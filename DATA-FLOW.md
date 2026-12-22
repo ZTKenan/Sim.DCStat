@@ -21,12 +21,11 @@ One JSON file (`dataFile`), rewritten atomically after each sample.
 | record | shape | retention |
 | --- | --- | --- |
 | snapshot `entries[]` | `{t, p, w, r, i, g?}` — named contributors only, `points`/week/month arrays in the same order plus stable integer ids; `g` is the site totals over everyone | `keepDays` (default 400 days), rolling; six-hourly thinning after 90 days |
-| personal curve `curves{}` | `"p:<profile>"` or `"n:<name>"` -> `{name, pts:[[t, points]]}` | `keepDays` (default 400 days); 7 days at sampling density, hourly to 90 days, six-hourly after |
 | local view state `leftmarks`, `logline` | `leftmarks` are the timeline record points (the chart's left edge) keyed by slot; `logline` is the linear/log split of the growth axis | until reset |
 
 There is no deeper archive or export: per-person records older than `keepDays`
-are dropped. Long-term numbers are aggregates only (site totals, participant
-counts, distribution bins), and weekly/monthly final results come from WFSim's
+are dropped. Per-person series are read from these snapshots; there is no
+separate curve table or endpoint. Weekly/monthly final results come from WFSim's
 official settled archive. The file format is `v4`; an older `v3` file is ignored
 because it stored anonymous contributors per person. `v3` is this service's own
 earlier format, migrated from the author's standalone project — WFSim has never
@@ -39,21 +38,20 @@ published such a file.
   distribution chart, where the row is labelled `匿名` with no suffix. There is
   therefore nothing that could be joined across UTC days, and nothing to delete
   at the day boundary beyond the current day's bare numbers.
-- Anonymous rows are never named and never receive a personal curve:
-  `/api/curves` only returns series for contributors that publish a name; a name
-  on the public ranking is the consent signal and no second switch is needed.
+- Anonymous rows are never named and never receive a personal series: a name on
+  the public ranking is the consent signal and no second switch is needed.
 - An anonymous contributor who later publishes still starts from that moment;
   the service does not back-fill earlier anonymous points.
 
 ## 4. Withdrawal, stale feeds and long-term aggregates
 
 - When a row turns anonymous, or a regular sample finds it no longer in the
-  named list, that sample stops recording and deletes the person's series, name
-  and per-person snapshot points (withdrawal); already aggregated site totals
-  are left as they are.
+  named list, that sample stops recording and deletes the person's name and
+  per-person snapshot points from the whole stored history (withdrawal);
+  already aggregated site totals are left as they are.
 - While the feed is stale (last successful fetch older than
-  `max(2 x sampleMs, 2 h)`) every series is hidden; a resumed feed keeps
-  recording the currently named rows.
+  `max(2 x sampleMs, 2 h)`) `/api/meta` reports `stale: true`; a resumed feed
+  keeps recording the currently named rows.
 - Disappearing from the named list counts as a withdrawal: the feed is the full
   ranking, so a named row that is gone is no longer shown; a contributor who
   stops working but stays named keeps the series until `keepDays` expires.
@@ -66,9 +64,8 @@ published such a file.
   outage and restored naming (`published-name.test.mjs`, `stale.test.mjs`).
 - If the feed stops refreshing, the page must not keep presenting an old
   authorisation as current. When the last successful fetch is older than
-  `max(2 x sampleMs, 2 h)`, `/api/meta` reports `stale: true` and `/api/curves`
-  answers with no series even though the file still holds them; a resumed feed
-  makes them visible again.
+  `max(2 x sampleMs, 2 h)`, `/api/meta` reports `stale: true`; a resumed feed
+  records again.
 - There is no separate deletion API: the public service has no write endpoints.
 
 ## 5. Serving
@@ -78,7 +75,6 @@ published such a file.
 | `GET /api/meta` | counts, sample interval, `retentionDays`, last upstream time, `stale` | public |
 | `GET /api/bootstrap` | recent snapshots, id -> name table, key/profile identity tables, left-marks, log line, the current publicly named member list | public |
 | `GET /api/history` `?days=` | snapshot series | public |
-| `GET /api/curves` | `{"curves":[{"key","name","pts"}]}` | public; named rows only, hidden while `stale` |
 | `GET /api/contributors` | proxy of the public feed | public |
 | `GET /api/leftmarks`, `/api/logline` | display state | public |
 | `GET /api/engine-events` | release markers | public, informational |

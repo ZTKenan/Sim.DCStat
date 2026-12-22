@@ -77,7 +77,6 @@ const payload = {
   idMap,
   profiles: {},
   names,
-  curves: {},
   leftmarks: {},
   leftmarksAt: 0,
   logline: null,
