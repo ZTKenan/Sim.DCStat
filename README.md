@@ -92,8 +92,9 @@ read-only service does not need them and they are gone. Back up a copy of the
 data file instead.
 
 `--config` and `--data` override the file used by a command; `--force` skips the
-lock check. Snapshots and curves are both kept for 30 days and then rolled off;
-there is no deeper archive, no export and no thinning tier behind it.
+lock check. Snapshots and curves are kept for `keepDays` days (400 by default)
+and then rolled off; snapshots older than 90 days are thinned to six-hour
+buckets. There is no export and no deeper archive behind it.
 
 ## Configuration
 
@@ -109,7 +110,7 @@ environment variables override it:
 | `logFile` / `DC_LOG` | `data/server.log` | sampling log |
 | `upstream` / `DC_UPSTREAM` | `https://cdn.wfsim.app/stats/contributors.json` | sampling source |
 | `sampleMs` / `DC_SAMPLE_MS` | `3600000` | sampling interval, minimum 60s (hourly by default) |
-| `curveKeepDays` / `DC_CURVE_KEEP_DAYS` | `30` | how long a personal curve is kept; 7 days at sampling density, 6-hourly after that |
+| `keepDays` / `DC_KEEP_DAYS` | `400` | retention window for snapshots and personal curves; 7 days at sampling density, hourly to 90 days, six-hourly after |
 | `engineUrl` / `DC_ENGINE_URL` | `https://wfsim.app/release.json` | engine release check |
 | `allowOrigins` / `DC_ALLOW_ORIGINS` | `https://wfsim.app`, `https://www.wfsim.app` | CORS allowlist, comma separated |
 | `demo` / `DC_DEMO` | `false` / unset | `1`/`true` disables sampling, polling and the lock |
@@ -128,25 +129,25 @@ forever.
 
 ## Curves
 
-Recording is opt-in per row: only rows the feed marks with `curve: true` are
-sampled, and `/api/curves` returns the accumulated series
-(`{"curves":[{"key":"p:12","name":"…","t":[…],"pts":[…]}]}`). A row that turns
-`curve` off or goes anonymous has its series deleted on the next sample; a row
-that merely drops out of the rankings stops growing but is not treated as a
-withdrawal, and expires after `curveKeepDays`.
+Publishing a name on the public ranking is the single consent signal (WFSim
+#46 final policy): every named row in the feed is recorded, with no second
+opt-in switch, and `/api/curves` returns the accumulated series
+(`{"curves":[{"key":"p:12","name":"…","t":[…],"pts":[…]}]}`). A named row that
+goes anonymous, or is no longer in the named list on a regular poll, has its
+series, name and per-person history deleted on that sample; the already
+aggregated site totals stay as they are.
 
 ## Retention and privacy
 
-- **30 days, rolling.** Snapshots and personal curves older than 30 days are
-  deleted. Long-term records are not kept here: the public leaderboard and its
-  weekly/monthly archive are owned by WFSim, and the contributor-side long-term
-  view is served by the community project.
+- **`keepDays` (400 days), rolling.** Snapshots and personal curves older than
+  `keepDays` are deleted. Snapshots older than 90 days are thinned to six-hour
+  buckets; curves older than 90 days likewise.
 - **Anonymous means anonymous.** A row without a public name is aggregated into
   the site totals (`g`) only. The service never writes an id, a name or a series
   for an anonymous row, so there is nothing to join across days and nothing to
   delete at the UTC day boundary.
 - **No anonymous curves on the page.** `/api/curves` can only return series for
-  rows that published a name while opting in; anonymous rows never appear there.
+  rows that published a name; anonymous rows never appear there.
 - **Old archives are not read.** The file format is `v4`; a `v3` file (which
   tracked anonymous contributors per person across days) is ignored and history
   starts from zero.

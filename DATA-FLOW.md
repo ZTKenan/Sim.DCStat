@@ -8,7 +8,7 @@ third-party input is WFSim's public contributor feed.
 
 | source | what is read | how often | notes |
 | --- | --- | --- | --- |
-| `https://cdn.wfsim.app/stats/contributors.json` | the public leaderboard: rotating `key`, optional `name`, optional `profile`, `points`, `week`, `recent`, `curve` | once per sampling interval (default 1 hour) | only rows the feed marks `curve: true` are recorded; every other row contributes to site totals only. The service never asks WFSim for private data |
+| `https://cdn.wfsim.app/stats/contributors.json` | the public leaderboard: rotating `key`, optional `name`, optional `profile`, `points`, `week`, `recent` | once per sampling interval (default 1 hour) | a name shown on the public ranking is the single consent signal (WFSim #46 final policy); named rows enter personal records, anonymous rows contribute to site totals only. The service never asks WFSim for private data |
 | engine release endpoints (`wfsim.app/release.json`, simfleet releases) | release markers only | every 5 minutes when enabled | kept for the standalone build; the official `/stats/` page will not show engine markers |
 
 A row is **public** when the feed publishes a name for it. A row with only a
@@ -20,18 +20,17 @@ One JSON file (`dataFile`), rewritten atomically after each sample.
 
 | record | shape | retention |
 | --- | --- | --- |
-| snapshot `entries[]` | `{t, p, w, r, i, g?}` — opted-in named contributors only, `points`/week/month arrays in the same order plus stable integer ids; `g` is the site totals over everyone | 30 days, rolling |
-| personal curve `curves{}` | `"p:<profile>"` or `"n:<name>"` -> `{name, pts:[[t, points]]}` | `curveKeepDays` (default 30); 7 days at sampling density, 6-hourly after that |
+| snapshot `entries[]` | `{t, p, w, r, i, g?}` — named contributors only, `points`/week/month arrays in the same order plus stable integer ids; `g` is the site totals over everyone | `keepDays` (default 400 days), rolling; six-hourly thinning after 90 days |
+| personal curve `curves{}` | `"p:<profile>"` or `"n:<name>"` -> `{name, pts:[[t, points]]}` | `keepDays` (default 400 days); 7 days at sampling density, hourly to 90 days, six-hourly after |
 | local view state `leftmarks`, `logline` | `leftmarks` are the timeline record points (the chart's left edge) keyed by slot; `logline` is the linear/log split of the growth axis | until reset |
 
-There is no 400-day or otherwise deeper archive and no export or backup: nothing
-that combines a stable id with per-rank point arrays survives the 30-day window.
-Long-term numbers are aggregates only (site totals, participant counts, grouped
-statistics, with small groups merged or omitted), and weekly/monthly final
-results come from WFSim's official settled archive. The file format is `v4`; an
-older `v3` file is ignored because it stored anonymous contributors per person.
-`v3` is this service's own earlier format, migrated from the author's standalone
-project — WFSim has never published such a file.
+There is no deeper archive or export: per-person records older than `keepDays`
+are dropped. Long-term numbers are aggregates only (site totals, participant
+counts, distribution bins), and weekly/monthly final results come from WFSim's
+official settled archive. The file format is `v4`; an older `v3` file is ignored
+because it stored anonymous contributors per person. `v3` is this service's own
+earlier format, migrated from the author's standalone project — WFSim has never
+published such a file.
 
 ## 3. Anonymous contributors
 
@@ -41,30 +40,30 @@ project — WFSim has never published such a file.
   therefore nothing that could be joined across UTC days, and nothing to delete
   at the day boundary beyond the current day's bare numbers.
 - Anonymous rows are never named and never receive a personal curve:
-  `/api/curves` can only return series for contributors that published a name
-  while opting in.
+  `/api/curves` only returns series for contributors that publish a name; a name
+  on the public ranking is the consent signal and no second switch is needed.
 - An anonymous contributor who later publishes still starts from that moment;
   the service does not back-fill earlier anonymous points.
 
 ## 4. Withdrawal, stale feeds and long-term aggregates
 
-- `curve: false` (or a row that turns anonymous) hides that person's series on
-  the official page and in `/api/curves` **immediately**, not at the next
-  hourly sample: the service either receives a withdrawal notice or re-checks
-  the current authorisation at read time. Once a withdrawal is confirmed it
-  clears the personal series and its cache.
-- When the current authorisation cannot be confirmed (feed unreachable, or not
-  refreshed), the series is hidden first and shown again only after the feed
-  confirms consent.
-- A rank drop is not a withdrawal: the feed carries every contributing row, with
-  no rank cut-off. A row whose points stop growing (no new work, a retired
-  device) simply stops sampling and its series expires after `curveKeepDays`.
-- Re-opening the switch starts a new series from zero and does not back-fill the
-  closed period.
-- The curve is off by default; hourly sampling starts only after explicit
-  consent and the series is kept for at most 30 days.
-- Offline samples in `server/tests/` cover a withdrawal, a transfer to
-  anonymous, a rank drop, an upstream outage, and restored consent.
+- When a row turns anonymous, or a regular sample finds it no longer in the
+  named list, that sample stops recording and deletes the person's series, name
+  and per-person snapshot points (withdrawal); already aggregated site totals
+  are left as they are.
+- While the feed is stale (last successful fetch older than
+  `max(2 x sampleMs, 2 h)`) every series is hidden; a resumed feed keeps
+  recording the currently named rows.
+- Disappearing from the named list counts as a withdrawal: the feed is the full
+  ranking, so a named row that is gone is no longer shown; a contributor who
+  stops working but stays named keeps the series until `keepDays` expires.
+- Publishing a name again starts a fresh series with no back-fill of the
+  anonymous period.
+- Sampling is hourly, and a named row is recorded with no second consent
+  switch.
+- Offline samples in `server/tests/` cover named-is-recorded, anonymous-into-
+  totals, transfer to anonymous, no cross-day anonymous stitching, an upstream
+  outage and restored naming (`published-name.test.mjs`, `stale.test.mjs`).
 - If the feed stops refreshing, the page must not keep presenting an old
   authorisation as current. When the last successful fetch is older than
   `max(2 x sampleMs, 2 h)`, `/api/meta` reports `stale: true` and `/api/curves`
@@ -76,10 +75,10 @@ project — WFSim has never published such a file.
 
 | endpoint | returns | visibility |
 | --- | --- | --- |
-| `GET /api/meta` | counts, sample interval, `retentionDays`, `curveKeepDays`, last upstream time, `stale` | public |
-| `GET /api/bootstrap` | recent snapshots, id -> name table, left-marks, log line, the current publicly named member list | public |
+| `GET /api/meta` | counts, sample interval, `retentionDays`, last upstream time, `stale` | public |
+| `GET /api/bootstrap` | recent snapshots, id -> name table, key/profile identity tables, left-marks, log line, the current publicly named member list | public |
 | `GET /api/history` `?days=` | snapshot series | public |
-| `GET /api/curves` | `{"curves":[{"key","name","pts"}]}` | public; named opted-in rows only, hidden while `stale` |
+| `GET /api/curves` | `{"curves":[{"key","name","pts"}]}` | public; named rows only, hidden while `stale` |
 | `GET /api/contributors` | proxy of the public feed | public |
 | `GET /api/leftmarks`, `/api/logline` | display state | public |
 | `GET /api/engine-events` | release markers | public, informational |

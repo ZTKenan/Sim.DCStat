@@ -1,21 +1,24 @@
 'use strict';
 /**
- * 数据层：上游抓取、快照存储、30 天滚动保留、匿名用户去标识、引擎事件。
+ * 数据层：上游抓取、快照存储、保留期滚动、匿名用户去标识、引擎事件。
  *
  * 只依赖 Node 内置模块；server.js 与 tools/dc.js 都通过 configure() 拿到同一
  * 份配置后复用这里的逻辑。读接口（server.js）只读不写；所有会改数据的操作
  * （清空 / 记录点 / 纵轴分界 / 强制采样）只在 CLI 里调用。
  *
- * 隐私口径：公开署名的贡献者按 30 天滚动保留；匿名贡献者只进全站合计 g，
- * 不写任何个人记录——匿名身份不跨天，服务端也不做跨天拼接。
+ * 隐私口径（WFSim #46 最终答复）：公开署名的贡献者可以长期保留；匿名贡献者
+ * 只进全站合计 g，不写任何个人记录——匿名身份不跨天，服务端也不做跨天拼接。
+ * 「公开署名」就是在贡献榜上显示了名字，不需要第二个授权开关。
  */
 
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
 
-const KEEP_DAYS = 30;           // 快照与个人曲线只保留 30 天，过期滚动删除
-const FINE_RAW_DAYS = 7;        // 曲线在 7 天内保持采样密度，更早按 6 小时抽稀
+const DEFAULT_KEEP_DAYS = 400;  // 快照与个人曲线的默认保留天数，过期滚动删除
+const FINE_RAW_DAYS = 7;        // 7 天内保持采样密度
+const HOURLY_DAYS = 90;         // 7~90 天按小时抽稀
+const COARSE_MS = 6 * 3600e3;   // 更早按 6 小时抽稀
 const DUP_HEARTBEAT_MS = 6 * 3600e3;
 const CACHE_MS = 20e3;
 
@@ -26,7 +29,6 @@ const cfgDefaults = {
     engineUrl: 'https://wfsim.app/release.json',
     engineReleasesUrl: 'https://api.github.com/repos/superexboom/simfleet/releases?per_page=40',
     sampleMs: 60 * 60 * 1000,
-    curveKeepDays: 30,
     enginePollMs: 5 * 60 * 1000,
     demo: false
 };
@@ -39,6 +41,11 @@ function configure(next) {
 }
 
 function config() { return cfg; }
+
+/** 当前保留天数：配置里的 keepDays，缺省 400 天 */
+function keepDays() {
+    return Math.max(1, Math.round(Number(cfg.keepDays) || DEFAULT_KEEP_DAYS));
+}
 
 // ---------------------------------------------------------------- 日志
 
@@ -238,9 +245,9 @@ async function getUpstream(force) {
 
 /**
  * 上游一次抓取拆成两部分：
- *   - 公开署名且明确允许记录的贡献者（curve 为真）：进快照，用于公开页面的曲线；
- *     按 profile 或 key 认领，做 30 天滚动保留；
- *   - 其余贡献者（包括匿名）：只累进全站合计 g（总 / 周 / 月），不保留任何个人轨迹。
+ *   - 公开署名的贡献者（上游给了名字）：进快照，按 profile 或 key 认领，长期保留；
+ *   - 匿名贡献者（上游 name 为 null）：只累进全站合计 g（总 / 周 / 月），
+ *     不保留任何个人轨迹，也不跨天拼接。
  */
 function buildSnapshot(json) {
     const all = (json && json.rankings && json.rankings.all) || [];
@@ -259,7 +266,6 @@ function buildSnapshot(json) {
             name: publicName ? c.name.trim() : '',
             publicName,
             profile: c.profile ? String(c.profile) : null,
-            curve: c.curve === true,
             pts: Number(c.points) || 0,
             week: Number(c.week) || 0,
             recent: Number(c.recent) || 0
@@ -377,49 +383,7 @@ function allocateIds(top, lastEntry) {
         }
     }
 
-    // 第一轮半：匿名用户（上游没有 profile）在日界会换 key，靠 key 认不出来。
-    //   保守接续：上一条快照里有 id「消失」了、而且总分几乎没变（|Δp| ≤ max(200, 0.05%)），
-    //   就把那个旧 id 给这个人。只接受一对一、且最佳候选明显领先的情况，避免张冠李戴。
-    if (lastEntry && Array.isArray(lastEntry.i) && lastEntry.i.length) {
-        const liveIds = new Set();
-        for (let j = 0; j < top.length; j++) {
-            const mapped = state.idMap[top[j].key];
-            if (typeof mapped === 'number') liveIds.add(mapped);
-        }
-        const vanished = [];
-        for (let k = 0; k < lastEntry.i.length; k++) {
-            const id = lastEntry.i[k];
-            if (used[id] != null || liveIds.has(id)) continue;
-            vanished.push({
-                id,
-                p: lastEntry.p[k],
-                w: lastEntry.w ? lastEntry.w[k] : 0,
-                r: lastEntry.r ? lastEntry.r[k] : 0
-            });
-        }
-        for (let j = 0; j < top.length; j++) {
-            if (out[j] != null) continue;
-            const person = top[j];
-            if (person.profile) continue;
-            if (state.idMap[person.key] != null) continue;
-            const tol = Math.max(200, person.pts * 0.0005);
-            let best = null, bestScore = Infinity, second = Infinity;
-            for (let k = 0; k < vanished.length; k++) {
-                const c = vanished[k];
-                if (used[c.id] != null) continue;
-                const dp = Math.abs(c.p - person.pts);
-                if (dp > tol) continue;
-                const score = dp + 0.2 * (Math.abs((c.w || 0) - (person.week || 0)) + Math.abs((c.r || 0) - (person.recent || 0)));
-                if (score < bestScore) { second = bestScore; bestScore = score; best = c; } else if (score < second) second = score;
-            }
-            if (best && second > bestScore * 1.5 + 1) {
-                out[j] = best.id;
-                used[best.id] = 1;
-            }
-        }
-    }
-
-    // 第二轮：key 映射 → 与上一条快照分数接近者继承 → 新 id
+    // 第二轮：已知 key 沿用原 id，其余发新 id；绝不按「分数接近」去猜身份
     for (let j = 0; j < top.length; j++) {
         if (out[j] != null) continue;
         const person = top[j];
@@ -445,9 +409,9 @@ function allocateIds(top, lastEntry) {
 }
 
 /**
- * 个人曲线：只记本人明确打开开关（curve:true）且仍在公开署名的人，追加一个点；
- * 关闭或转匿名的人立即停采并清掉对应历史（撤回），榜单行消失只当掉榜，
- * 交给 curveKeepDays 自然过期，不补记。
+ * 个人曲线：只记仍在公开署名（上游给了名字）的贡献者，追加一个点。
+ * 转匿名或删号的人在上游表现为「不再具名」，下一次采样就停采并清掉对应历史
+ * （撤回）；榜单行暂时消失只当掉榜，交给 keepDays 自然过期，不补记。
  */
 function recordCurves(people, now) {
     let added = 0;
@@ -456,7 +420,7 @@ function recordCurves(people, now) {
     for (const p of people) {
         const key = p.profile ? 'p:' + p.profile : (p.publicName ? 'n:' + p.name.trim() : null);
         if (!key) continue;
-        if (p.curve !== true || !p.publicName) { present[key] = 2; continue; }
+        if (!p.publicName) { present[key] = 2; continue; }
         present[key] = 1;
         let rec = state.curves[key];
         if (!rec || !Array.isArray(rec.pts)) rec = state.curves[key] = { name: p.name, pts: [] };
@@ -467,19 +431,49 @@ function recordCurves(people, now) {
         added++;
     }
     for (const key of Object.keys(state.curves)) {
-        if (present[key] === 2) { delete state.curves[key]; withdrawn++; }
+        if (present[key] === 1) continue;
+        purgePerson(key);
+        withdrawn++;
     }
-    if (withdrawn) log('[curves] 撤回 ' + withdrawn + ' 条曲线（上游 curve 已关闭），对应历史已清除');
+    if (withdrawn) log('[curves] 撤回 ' + withdrawn + ' 条曲线（上游已不具名），对应历史已清除');
     return added;
+}
+
+/**
+ * 撤回一个人：曲线、名字、快照里的逐人点、认人表一起清掉。
+ * 已经汇总进全站合计 g 的数字不动（#46 明确不要求回改）。
+ */
+function purgePerson(curveKey) {
+    delete state.curves[curveKey];
+    let id = null;
+    if (curveKey.startsWith('p:')) id = state.profiles[curveKey];
+    else if (curveKey.startsWith('n:')) {
+        const name = curveKey.slice(2);
+        for (const k of Object.keys(state.names)) {
+            if (state.names[k] === name) { id = Number(k); break; }
+        }
+    }
+    if (id == null || !isFinite(id)) return;
+    for (const e of state.entries) {
+        if (!Array.isArray(e.i) || e.i.indexOf(id) < 0) continue;
+        const drop = e.i.map((v, k) => (v === id ? k : -1)).filter(k => k >= 0);
+        for (const f of ['p', 'w', 'r', 'i']) {
+            if (!Array.isArray(e[f])) continue;
+            e[f] = e[f].filter((_, k) => drop.indexOf(k) < 0);
+        }
+    }
+    delete state.names[id];
+    for (const k of Object.keys(state.idMap)) if (state.idMap[k] === id) delete state.idMap[k];
+    for (const k of Object.keys(state.profiles)) if (state.profiles[k] === id) delete state.profiles[k];
 }
 
 /** 用一次上游快照更新历史；返回 {added, updated} */
 function recordSnapshot(snap, opts = {}) {
     const now = opts.t || Date.now();
     const members = snap.members || snap.top || [];
-    // 只记录明确允许（curve 为真）的公开署名用户；匿名用户天然无法跨天对应，
-    // 其余用户的数据只进入当次合计，不落个人轨迹。
-    const recorded = members.filter(m => m && m.publicName && m.curve === true);
+    // 只记录公开署名的用户；匿名用户天然无法跨天对应，其数据只进入当次合计，
+    // 不落个人轨迹。
+    const recorded = members.filter(m => m && m.publicName);
     const p = recorded.map(r => r.pts);
     const w = recorded.map(r => r.week);
     const r = recorded.map(r => r.recent);
@@ -530,23 +524,46 @@ function recordSnapshot(snap, opts = {}) {
     return { added: true, updated: false, curvePoints };
 }
 
-/** 30 天滚动删除：窗口内的快照全部保留，不做抽稀分层 */
+/** 保留期滚动删除：keepDays 窗口内的快照全部保留，不做抽稀分层 */
 function compact() {
     const now = Date.now();
+    const days = keepDays();
+    const cut = now - days * 86400e3;
     const es = state.entries;
-    const cut = now - KEEP_DAYS * 86400e3;
     const out = es.filter(e => e.t >= cut);
     if (out.length !== es.length) {
         state.entries = out;
-        log('[compact] 30 天滚动：删除 ' + (es.length - out.length) + ' 条，剩 ' + out.length);
+        log('[compact] ' + days + ' 天滚动：删除 ' + (es.length - out.length) + ' 条，剩 ' + out.length);
     }
-    compactCurves(now - Math.max(1, cfg.curveKeepDays) * 86400e3);
+    thinOldEntries(now);
+    compactCurves(cut);
     pruneNames();
 }
 
-/** 个人曲线只留 curveKeepDays（默认 30）天；7 天外按 6 小时抽稀，到期即删 */
+/** 90 天以前的快照按 6 小时抽稀，避免长期保留把存档撑成几百 MB */
+function thinOldEntries(now) {
+    const cut = now - HOURLY_DAYS * 86400e3;
+    const es = state.entries;
+    const kept = [];
+    let bucket = null;
+    let dropped = 0;
+    for (const e of es) {
+        if (e.t >= cut) { kept.push(e); continue; }
+        const b = Math.floor(e.t / COARSE_MS);
+        if (b === bucket) { kept[kept.length - 1] = e; dropped++; continue; }
+        bucket = b;
+        kept.push(e);
+    }
+    if (dropped) {
+        state.entries = kept;
+        log('[compact] 90 天前按 6 小时抽稀：合并 ' + dropped + ' 条，剩 ' + kept.length);
+    }
+}
+
+/** 个人曲线跟随快照的保留期；7 天内原样、7~90 天按小时、更早 6 小时抽稀 */
 function compactCurves(cut) {
     let removed = 0;
+    const now = Date.now();
     for (const key of Object.keys(state.curves)) {
         const rec = state.curves[key];
         if (!rec || !Array.isArray(rec.pts)) { delete state.curves[key]; removed++; continue; }
@@ -554,8 +571,9 @@ function compactCurves(cut) {
         let bucket = null;
         for (const pt of rec.pts) {
             if (!pt || pt[0] < cut) continue;
-            const age = Date.now() - pt[0];
-            const stepMs = age < FINE_RAW_DAYS * 86400e3 ? 0 : 6 * 3600e3;
+            const age = now - pt[0];
+            const stepMs = age < FINE_RAW_DAYS * 86400e3 ? 0
+                : age < HOURLY_DAYS * 86400e3 ? 3600e3 : COARSE_MS;
             if (!stepMs) { kept.push(pt); bucket = null; continue; }
             const b = Math.floor(pt[0] / stepMs);
             if (b === bucket) { kept[kept.length - 1] = pt; continue; }
@@ -597,7 +615,7 @@ function queryDays(query, defaultDays) {
     if (!query.has('days')) return defaultDays;
     const n = Number(query.get('days'));
     if (!isFinite(n) || n < 0) return defaultDays;
-    return Math.min(KEEP_DAYS, Math.round(n));
+    return Math.min(keepDays(), Math.round(n));
 }
 
 /** names 只留「历史里出现过 / 当前映射还在用」的 id，避免无限膨胀 */
@@ -721,7 +739,7 @@ async function fetchNativeReleases(engine) {
 }
 
 async function pollEngine() {
-    if (isDemo) return;
+    if (cfg.demo) return;
     if (engineBusy) return;
     engineBusy = true;
     try {
@@ -877,5 +895,5 @@ module.exports = {
     isZeroSnapshot,
     lastFeedAt,
     feedStale,
-    KEEP_DAYS
+    keepDays
 };
