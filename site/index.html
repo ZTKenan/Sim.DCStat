@@ -6,10 +6,36 @@
 <title>WFSim 贡献者积分统计</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2312151b'/%3E%3Cpath d='M6 23 L12 14 L17 19 L26 8' fill='none' stroke='%234a9eff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <meta name="description" content="WFSim 社区项目：贡献者积分统计网页版。功能有：增速、相对增速、分差、积分、积分分布、全站算力。">
+<script>
+  // 主题跟主站 wfsim.app 一致：第一次跟随系统，之后以 localStorage['wfsim-theme'] 为准。
+  (function () {
+    var t = null;
+    try { t = localStorage.getItem('wfsim-theme'); } catch (e) {}
+    if (t !== 'light' && t !== 'dark') {
+      try { t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; } catch (e) { t = 'light'; }
+    }
+    document.documentElement.setAttribute('data-theme', t);
+  })();
+</script>
 <style>
-  /* 配色与类名都照 wfsim.app 主站来：变量同名、组件同名（.topbar / .brand / .ghost-btn /
-     .tag / .jump* / .seg），以后要并回主站时这套样式能直接搬过去。 */
+  /* 配色与类名都照 wfsim.app 主站来：变量同名、明暗两套、组件同名（.topbar / .brand /
+     .ghost-btn / .tag / .jump* / .seg），以后要并回主站时这套样式能直接搬过去。 */
   :root {
+    color-scheme: light;
+    --plane: #f5f5f2;
+    --surface: #ffffff;
+    --panel2: #f0efea;
+    --panel3: #f7f7f4;
+    --text: #0b0b0b;
+    --text-2: #52514e;
+    --muted: #898781;
+    --line: rgba(11,11,11,.12);
+    --accent: #2a78d6;
+    --good: #0ca30c;
+    --gold: #a9781f;
+    --critical: #d03b3b;
+  }
+  :root[data-theme="dark"] {
     color-scheme: dark;
     --plane: #0e1014;
     --surface: #171a21;
@@ -76,7 +102,7 @@
   .ghost-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
   .ghost-btn.primary:hover { background: var(--accent); filter: brightness(1.08); }
   .ghost-btn.danger:hover { border-color: var(--critical); color: var(--critical); }
-  /* 清空这类写操作只在本机访问时出现（由 shim 按服务端返回的 local 决定） */
+  /* 写操作全部收在服务端 CLI，网页上没有只属于本机访问的按钮 */
   .ghost-btn.local-only { display: none; }
 
   /* main 只是语义容器：里面的说明卡片是 fixed 浮层，隐藏榜单自己 display:none。
@@ -159,24 +185,27 @@
       <span><code>https://cdn.wfsim.app/stats/contributors.json</code></span>数据的获取与处理已获得开发者授权。
     </div>
     <ul>
-      <li>本站是WFSim（<a href="https://wfsim.app" target="_blank">wfsim.app</a>）的社区项目，不是 WFSim 官方站点。页面展示的是服务端采集的<b>只读历史副本</b>：之前踩过的坑是网页按浏览器本地“本机访问”放行写操作，站点与采集器同内网时其他访客也能点到，账号改名后按钮跟着点亮——现在所有写操作只在服务端 `tools/dc.js` 里，网页没有写接口。</li>
-      <li>历史快照由<b>服务器</b>按<b>采样间隔</b>（默认 <span class="k">60 分钟</span>）采集并存在服务端。匿名用户的 key 每天轮换，<b>WFSim 无法跨天追踪匿名用户</b>，服务端也不做任何匹配或推测：匿名行只进全站合计，不写个人记录。</li>
-      <li>在贡献榜上<b>显示名字</b>就是同意公开统计，服务端据此记录这个人的总分曲线，不需要再开第二个开关；改回匿名后，下一次采样就把他的曲线和历史点清掉。服务端保留 <span class="k">400 天</span>（7 天内全留、7~90 天按小时、更早按 6 小时），网页默认只看最近 30 天，点图表「<b>菜单 ▾</b>」里的「<b>载入全部历史数据</b>」可以拉到全部，再点一次改回 30 天。</li>
+      <li>本站是 WFSim（<a href="https://wfsim.app" target="_blank">wfsim.app</a>）的社区项目，不是 WFSim 官方站点。页面展示的是服务端采集的<b>只读历史副本</b>：所有写操作只在服务端 <code>server/tools/dc.js</code> 里，网页没有写接口。</li>
+      <li>历史快照由<b>服务器</b>按<b>采样间隔</b>（默认 <span class="k">60 分钟</span>）采集并存在服务端。匿名用户的 key 每天轮换，<b>WFSim 无法跨天追踪匿名用户</b>，服务端也不做任何匹配或推测：匿名行只进当日总量与人数，页面一律显示为「<b>匿名</b>」。</li>
+      <li>在贡献榜上<b>显示名字</b>就是同意公开统计，服务端据此记录这个人的逐人积分曲线（具名时名字、资料与积分一起公开），不需要再开第二个开关；改回匿名后，下一次采样就把他的名字、资料和所有逐人历史点删掉；已经汇总的全站总量不回改。服务端保留 <span class="k">400 天</span>（7 天内全留、7~90 天按小时、更早按 6 小时），网页默认只看最近 30 天，点图表「<b>菜单 ▾</b>」里的「<b>载入全部历史数据</b>」可以拉到全部，再点一次改回 30 天。</li>
     </ul>
 
     <h3>面板左下角「菜单」</h3>
     <ul>
-      <li><b>服务器只读</b>：写入（采样、清空、记录点、纵轴分界）一律在本机用 <code>node server/tools/dc.js</code>，网页上对应的按钮只在本地开发时生效；其余访客只能查看。</li>
+      <li><b>服务器只读</b>：写入（采样、清空、记录点、纵轴分界）一律在服务端用 <code>node server/tools/dc.js</code>，网页上只能查看。</li>
       <li><b>说明</b>：就是这张卡片。再点一次或按 <code>Esc</code> 关闭。</li>
       <li><b>刷新数据</b>：立刻尝试更新数据，上游数据源未更新时则图像不会变化。</li>
       <li><b>重置面板位置</b>：把图表窗口的<b>位置和大小</b>恢复成默认——默认是居中、最宽 1180px、铺满可视高度。你自己拖过标题栏、或者拉过右下角之后，窗口会记住你的位置，改浏览器大小时只做边界钳制（不会弹回默认）；想回到默认就点它。</li>
+      <li><b>主题</b>：浅色 / 深色切换（与主站同一套配色，记住选择）。</li>
     </ul>
 
     <h3>图表窗口</h3>
     <ul>
-      <li>「数据 ▾」里有<b>采样间隔</b>、<b>纵轴分界</b>、<b>绕缓存</b>和<b>加速豁免</b>；页脚的「载入全部历史数据」把窗口从默认 30 天切到全部，再点一次切回。</li>
-      <li>右下角「<b>记录点</b>」按钮：左键单击记录当前时间选区的起点，作为本设备的默认值，右键清除。分差、积分模式共用一个记录点，其余支持的模式共用另一个。</li>
-      <li>用户筛选滑块、按钮：用面板顶部的「展示第 A 到 B 名」滑块筛选当前榜单的用户，记录每个榜单的前20名；拖动模式栏可移动面板；拖动右下角可以更改面板尺寸。想恢复「居中铺满」就在菜单里点<b>重置面板位置</b>。</p>
+      <li>「数据 ▾」里有<b>载入全部历史数据</b>（把窗口从默认 30 天切到全部，再点一次切回）；菜单里的<b>主题</b>切换深浅色。</li>
+      <li>各模式：<b>相对增速</b>（按涨幅百分比）、<b>分差</b>（与榜首的积分差）、<b>积分</b>（总积分趋势）、<b>积分分布</b>（按贡献者逐个展示各积分区间人数）、<b>全站算力</b>（引擎算力）。</li>
+      <li>右下角眼睛按钮：切到「当前 UTC 日」24 小时窗口（匿名 key 在 UTC 0 点轮换，跨天不匹配，当日心电图只画当天数据），再点一次退出。</li>
+      <li>拖动模式栏可移动面板；拖动右下角可以更改面板尺寸。想恢复「居中铺满」就在菜单里点<b>重置面板位置</b>。</li>
+    </ul>
   </div>
 </main>
 
@@ -185,6 +214,6 @@
 
 <!-- shim 先跑：补 GM 接口、铺好面板几何、从 /api/bootstrap 取共享历史写进 localStorage，
      然后才动态加载脚本本体（脚本是同步立即初始化的，早于数据写入就画不出东西） -->
-<script src="shim.js?v=20261212h"></script>
+<script src="shim.js?v=20261223a"></script>
 </body>
 </html>
