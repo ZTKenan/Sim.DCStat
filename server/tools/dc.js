@@ -92,7 +92,6 @@ async function main() {
         console.log(JSON.stringify({
             dataFile: cfg.dataFile,
             entries: core.state.entries.length,
-            curves: Object.keys(core.state.curves).length,
             first: core.state.entries.length ? core.state.entries[0].t : null,
             last: core.state.entries.length ? core.state.entries[core.state.entries.length - 1].t : null,
             lastSampleAt: core.state.lastSampleAt || null,

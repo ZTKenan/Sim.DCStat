@@ -15,7 +15,7 @@ const https = require('https');
 const fs = require('fs');
 const path = require('path');
 
-const DEFAULT_KEEP_DAYS = 400;  // 快照与个人曲线的默认保留天数，过期滚动删除
+const DEFAULT_KEEP_DAYS = 400;  // 快照（含逐人积分）的默认保留天数，过期滚动删除
 const FINE_RAW_DAYS = 7;        // 7 天内保持采样密度
 const HOURLY_DAYS = 90;         // 7~90 天按小时抽稀
 const COARSE_MS = 6 * 3600e3;   // 更早按 6 小时抽稀
@@ -76,7 +76,6 @@ function emptyState() {
         logline: null,      // 增速纵轴「线性/对数」分界（分/分钟）
         loglineAt: 0,
         entries: [],        // 快照数组，按 t 升序
-        curves: {},         // 公开期间的个人曲线：'p:<profile>' -> { name, pts:[[t,pts]] }
         engineEvents: [],
         engineInfo: null,
         engineUpdatedAt: 0,
@@ -140,13 +139,12 @@ function loadState() {
         state.leftmarksAt = Number(raw.leftmarksAt) || 0;
         state.logline = (raw.logline === 0 || (typeof raw.logline === 'number' && raw.logline > 0)) ? Number(raw.logline) : null;
         state.loglineAt = Number(raw.loglineAt) || 0;
-        state.curves = raw.curves && typeof raw.curves === 'object' ? raw.curves : {};
         state.nextId = Math.max(Number(raw.nextId) || 0, ...state.entries.flatMap(e => (e.i || [])).filter(n => typeof n === 'number').map(n => n + 1), 0);
         state.lastSampleAt = Number(raw.lastSampleAt) || 0;
         state.upstreamAt = raw.upstreamAt || null;
         state.upstreamDay = raw.upstreamDay || null;
         state.lastError = raw.lastError || null;
-        log('[load] 已载入历史 ' + state.entries.length + ' 条、曲线 ' + Object.keys(state.curves).length + ' 条，id 水位 ' + state.nextId);
+        log('[load] 已载入历史 ' + state.entries.length + ' 条，id 水位 ' + state.nextId);
     } catch (e) {
         log('[load] 读取数据失败：' + e.message);
     }
@@ -174,7 +172,6 @@ function save(now = false) {
             logline: state.logline,
             loglineAt: state.loglineAt || 0,
             entries: state.entries,
-            curves: state.curves,
             engineEvents: state.engineEvents,
             engineInfo: state.engineInfo,
             engineUpdatedAt: state.engineUpdatedAt,
@@ -276,7 +273,7 @@ function buildSnapshot(json) {
     for (const p of people) { g.t += p.pts; g.w += p.week; g.r += p.recent; }
 
     const named = people.filter(p => p.publicName).sort((a, b) => b.pts - a.pts);
-    // people 含匿名行：recordCurves 靠它发现「已记录的人转为匿名」，否则转匿名不会撤回。
+    // people 含匿名行：reconcileNamed 靠它发现「已记录的人转为匿名」，否则转匿名不会撤回。
     return { members: named, people, g, at: json.at || null, day: json.day || null };
 }
 
@@ -365,7 +362,7 @@ function detectResets(last, members, now) {
 /**
  * 给快照成员分配稳定 id。
  * 已知 key 直接用 map 里的 id；未知 key 先尝试按「分数最接近上一条快照里的成员」继承旧 id，
- * 这样导入历史之后，服务端继续采样时能跟历史里的 id 接上（曲线不串人）。
+ * 这样导入历史之后，服务端继续采样时能跟历史里的 id 接上（个人历史不串人）。
  */
 function allocateIds(top, lastEntry) {
     const out = new Array(top.length).fill(null);
@@ -409,50 +406,44 @@ function allocateIds(top, lastEntry) {
 }
 
 /**
- * 个人曲线：只记仍在公开署名（上游给了名字）的贡献者，追加一个点。
- * 转匿名或删号的人在上游表现为「不再具名」，下一次采样就停采并清掉对应历史
- * （撤回）；榜单行暂时消失只当掉榜，交给 keepDays 自然过期，不补记。
+ * 撤回检查：转匿名或删号的人在上游表现为「不再具名」，下一次采样就停记并清掉
+ * 这个人的名字、认人表、快照里的逐人点（个人历史都藏在快照里，没有单独的曲线表）。
  */
-function recordCurves(people, now) {
-    let added = 0;
-    let withdrawn = 0;
-    const present = Object.create(null);
+function reconcileNamed(people) {
+    const presentP = Object.create(null);
+    const presentN = Object.create(null);
+    const activeIds = new Set();
     for (const p of people) {
-        const key = p.profile ? 'p:' + p.profile : (p.publicName ? 'n:' + p.name.trim() : null);
-        if (!key) continue;
-        if (!p.publicName) { present[key] = 2; continue; }
-        present[key] = 1;
-        let rec = state.curves[key];
-        if (!rec || !Array.isArray(rec.pts)) rec = state.curves[key] = { name: p.name, pts: [] };
-        rec.name = p.name;
-        const last = rec.pts[rec.pts.length - 1];
-        if (last && last[0] === now) continue;
-        rec.pts.push([now, p.pts]);
-        added++;
+        if (!p || !p.publicName) continue;
+        if (p.profile) presentP[p.profile] = 1;
+        if (p.name) presentN[p.name.trim()] = 1;
+        let id = p.profile ? state.profiles['p:' + p.profile] : undefined;
+        if (id == null) id = state.idMap[p.key];
+        if (id != null) activeIds.add(Number(id));
     }
-    for (const key of Object.keys(state.curves)) {
-        if (present[key] === 1) continue;
-        purgePerson(key);
+    for (const k of Object.keys(state.names)) {
+        const id = Number(k);
+        if (!activeIds.has(id) && presentN[state.names[k]]) activeIds.add(id);
+    }
+    const known = new Set();
+    for (const id of Object.values(state.profiles)) if (id != null) known.add(Number(id));
+    for (const id of Object.values(state.idMap)) if (id != null) known.add(Number(id));
+    for (const k of Object.keys(state.names)) known.add(Number(k));
+    let withdrawn = 0;
+    for (const id of known) {
+        if (activeIds.has(id)) continue;
+        purgePerson(id);
         withdrawn++;
     }
-    if (withdrawn) log('[curves] 撤回 ' + withdrawn + ' 条曲线（上游已不具名），对应历史已清除');
-    return added;
+    if (withdrawn) log('[withdraw] 撤回 ' + withdrawn + ' 人的个人历史（上游已不具名），对应历史已清除');
+    return withdrawn;
 }
 
 /**
- * 撤回一个人：曲线、名字、快照里的逐人点、认人表一起清掉。
+ * 撤回一个人：名字、快照里的逐人点、认人表一起清掉。
  * 已经汇总进全站合计 g 的数字不动（#46 明确不要求回改）。
  */
-function purgePerson(curveKey) {
-    delete state.curves[curveKey];
-    let id = null;
-    if (curveKey.startsWith('p:')) id = state.profiles[curveKey];
-    else if (curveKey.startsWith('n:')) {
-        const name = curveKey.slice(2);
-        for (const k of Object.keys(state.names)) {
-            if (state.names[k] === name) { id = Number(k); break; }
-        }
-    }
+function purgePerson(id) {
     if (id == null || !isFinite(id)) return;
     for (const e of state.entries) {
         if (!Array.isArray(e.i) || e.i.indexOf(id) < 0) continue;
@@ -480,13 +471,13 @@ function recordSnapshot(snap, opts = {}) {
     if (!recorded.length) log('[sample] 没有允许记录的公开用户，本次快照只保留合计');
     const last = state.entries[state.entries.length - 1];
 
-    const curvePoints = snap.people ? recordCurves(snap.people, now) : 0;
+    const withdrawn = snap.people ? reconcileNamed(snap.people) : 0;
 
     if (snap.g ? snap.g.t === 0 : isZeroSnapshot(p)) {
         log('[sample] 上游返回全 0 榜单（疑似站点故障），本次快照丢弃');
         state.lastError = '上游返回全 0 榜单，已丢弃';
         save();
-        return { added: false, updated: false, skipped: 'zero', curvePoints };
+        return { added: false, updated: false, skipped: 'zero', withdrawn };
     }
 
     const sameTop = last && Array.isArray(last.p) && last.p.length === p.length && pointsEqual(last.p, p);
@@ -500,8 +491,8 @@ function recordSnapshot(snap, opts = {}) {
             const ng = { t: snap.g.t, w: snap.g.w, r: snap.g.r };
             if (!last.g || last.g.t !== ng.t || last.g.w !== ng.w || last.g.r !== ng.r) { last.g = ng; dirty = true; }
         }
-        if (dirty || curvePoints) save();
-        return { added: false, updated: dirty, curvePoints };
+        if (dirty || withdrawn) save();
+        return { added: false, updated: dirty, withdrawn };
     }
 
     const resets = detectResets(last, recorded, now);
@@ -521,7 +512,7 @@ function recordSnapshot(snap, opts = {}) {
     state.lastError = null;
     compact();
     save();
-    return { added: true, updated: false, curvePoints };
+    return { added: true, updated: false, withdrawn };
 }
 
 /** 保留期滚动删除：keepDays 窗口内的快照全部保留，不做抽稀分层 */
@@ -536,7 +527,6 @@ function compact() {
         log('[compact] ' + days + ' 天滚动：删除 ' + (es.length - out.length) + ' 条，剩 ' + out.length);
     }
     thinOldEntries(now);
-    compactCurves(cut);
     pruneNames();
 }
 
@@ -558,33 +548,6 @@ function thinOldEntries(now) {
         state.entries = kept;
         log('[compact] 90 天前按 6 小时抽稀：合并 ' + dropped + ' 条，剩 ' + kept.length);
     }
-}
-
-/** 个人曲线跟随快照的保留期；7 天内原样、7~90 天按小时、更早 6 小时抽稀 */
-function compactCurves(cut) {
-    let removed = 0;
-    const now = Date.now();
-    for (const key of Object.keys(state.curves)) {
-        const rec = state.curves[key];
-        if (!rec || !Array.isArray(rec.pts)) { delete state.curves[key]; removed++; continue; }
-        const kept = [];
-        let bucket = null;
-        for (const pt of rec.pts) {
-            if (!pt || pt[0] < cut) continue;
-            const age = now - pt[0];
-            const stepMs = age < FINE_RAW_DAYS * 86400e3 ? 0
-                : age < HOURLY_DAYS * 86400e3 ? 3600e3 : COARSE_MS;
-            if (!stepMs) { kept.push(pt); bucket = null; continue; }
-            const b = Math.floor(pt[0] / stepMs);
-            if (b === bucket) { kept[kept.length - 1] = pt; continue; }
-            bucket = b;
-            kept.push(pt);
-        }
-        if (!kept.length) { delete state.curves[key]; removed++; continue; }
-        rec.pts = kept;
-        if (!rec.name) rec.name = key.replace(/^[pn]:/, '');
-    }
-    if (removed) log('[curves] 清理 ' + removed + ' 条空曲线');
 }
 
 /** 只取最近 days 天（0 / 非正数 = 全部） */
@@ -840,7 +803,6 @@ function resetHistory() {
     state.idMap = {};
     state.profiles = {};
     state.names = {};
-    state.curves = {};
     state.nextId = 0;
     state.lastSampleAt = 0;
     state.upstreamAt = null;

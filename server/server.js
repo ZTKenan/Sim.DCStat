@@ -81,40 +81,9 @@ function metaPayload(req) {
         upstreamDay: state.upstreamDay,
         lastError: state.lastError,
         stale: feedStale(),
-        curves: Object.keys(state.curves).length,
         nextSampleAt: state.lastSampleAt ? state.lastSampleAt + cfg.sampleMs : null,
         serverTime: Date.now()
     };
-}
-
-/** 按名字或 profile 取一条个人曲线；只含公开署名期间采到的点 */
-function curvePayload(query) {
-    const state = core.state;
-    const days = core.queryDays(query, 0);
-    const name = query.get('name');
-    const profile = query.get('profile');
-    let key = null;
-    if (profile) key = 'p:' + profile;
-    else if (name) {
-        for (const k of Object.keys(state.curves)) {
-            if (state.curves[k].name === name) { key = k; break; }
-        }
-    } else {
-        return {
-            ok: true,
-            curves: Object.keys(state.curves).map(k => ({
-                name: state.curves[k].name,
-                points: state.curves[k].pts.length,
-                first: state.curves[k].pts.length ? state.curves[k].pts[0][0] : null,
-                last: state.curves[k].pts.length ? state.curves[k].pts[state.curves[k].pts.length - 1][0] : null
-            }))
-        };
-    }
-    const rec = state.curves[key];
-    if (!rec) return { ok: true, curve: null };
-    const cut = days > 0 ? Date.now() - days * 86400e3 : 0;
-    const pts = cut ? rec.pts.filter(pt => pt[0] >= cut) : rec.pts;
-    return { ok: true, curve: { key, name: rec.name, pts } };
 }
 
 const MIME = {
@@ -245,13 +214,6 @@ const server = http.createServer(async (req, res) => {
             return sendJson(req, res, 200, { ok: true, value: state.logline, updatedAt: state.loglineAt || null });
         }
 
-        // 个人曲线：只含公开署名期间被采样到的账号
-        // 数据源失联时不再展示旧的授权曲线：停采即视为撤回
-        if (url === '/api/curves') {
-            if (feedStale()) return sendJson(req, res, 200, { ok: true, stale: true, curves: [] });
-            return sendJson(req, res, 200, curvePayload(query));
-        }
-
         if (url === '/api/engine-events') {
             // 机器睡眠/定时器停摆后，页面一打开就把引擎检查踢活；client 会在几秒后重取
             if (!core.config.demo && core.engineOlderThan(10 * 60e3)) {
@@ -302,7 +264,7 @@ function removeLock() {
 server.listen(cfg.port, cfg.host, () => {
     writeLock();
     core.log('[start] dc-wfsim-stats 监听 http://' + cfg.host + ':' + cfg.port +
-        '，历史 ' + core.state.entries.length + ' 条，曲线 ' + Object.keys(core.state.curves).length + ' 条，采样间隔 ' +
+        '，历史 ' + core.state.entries.length + ' 条，采样间隔 ' +
         Math.round(cfg.sampleMs / 1000) + ' 秒' + (cfg.demo ? '（demo：只读样本，不碰上游）' : ''));
     core.start();
 });
