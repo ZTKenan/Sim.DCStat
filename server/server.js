@@ -74,8 +74,7 @@ function metaPayload(req) {
         first: es.length ? es[0].t : null,
         last: es.length ? es[es.length - 1].t : null,
         sampleMs: cfg.sampleMs,
-        retentionDays: core.KEEP_DAYS,
-        curveKeepDays: cfg.curveKeepDays,
+        retentionDays: core.keepDays(),
         lastSampleAt: state.lastSampleAt || null,
         lastAttemptAt: core.lastAttempt(),
         upstreamAt: state.upstreamAt,
@@ -88,7 +87,7 @@ function metaPayload(req) {
     };
 }
 
-/** 按名字或 profile 取一条个人曲线；只有公开期（curve:true）里采到的点 */
+/** 按名字或 profile 取一条个人曲线；只含公开署名期间采到的点 */
 function curvePayload(query) {
     const state = core.state;
     const days = core.queryDays(query, 0);
@@ -212,11 +211,15 @@ const server = http.createServer(async (req, res) => {
             const days = core.queryDays(query, 30);
             const entries = core.entriesWithin(days);
             const state = core.state;
+            // keys / profiles 是前端的认人表：跨天 key 会换，靠 profile 才能把同一个
+            // 人接上；两条都只描述仍然公开署名的 id。
             return sendJson(req, res, 200, {
                 ok: true,
                 meta: Object.assign(metaPayload(req), { windowDays: days, windowCount: entries.length }),
                 entries,
                 names: state.names,
+                keys: state.idMap,
+                profiles: state.profiles,
                 leftmarks: state.leftmarks,
                 logline: state.logline,
                 members
@@ -242,7 +245,7 @@ const server = http.createServer(async (req, res) => {
             return sendJson(req, res, 200, { ok: true, value: state.logline, updatedAt: state.loglineAt || null });
         }
 
-        // 个人曲线：只有公开期间（curve:true）被采样到的账号才有数据
+        // 个人曲线：只含公开署名期间被采样到的账号
         // 数据源失联时不再展示旧的授权曲线：停采即视为撤回
         if (url === '/api/curves') {
             if (feedStale()) return sendJson(req, res, 200, { ok: true, stale: true, curves: [] });
