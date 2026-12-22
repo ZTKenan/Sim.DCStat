@@ -7,8 +7,7 @@
  *    3. 首屏从 api/bootstrap 一次取回：服务端历史 + 当前榜单（只含公开字段），
  *       写进 localStorage 之后才动态加载脚本本体
  *    4. 服务端只读：网页没有写接口，记录点、纵轴分界只改本机 localStorage
- *    5. 导入、导出、清空、立即采样一律在本机用 server/tools/dc.js；
- *       页面上的导入/导出是下游移植遗留，已删除
+ *    5. 导入、导出、清空、立即采样一律在服务端用 server/tools/dc.js
  * =========================================================================== */
 (function () {
     'use strict';
@@ -22,20 +21,14 @@
     var LOG_LINE_KEY = 'wfsim-hist-logline-v1';     // 增速纵轴「线性/对数」分界（分/分钟），0 = 不用对数段
     var PANEL_ID = 'wfsim-hist-panel';
     // 脚本本体换过一次（apply-patch 重新生成）时改这个号，让浏览器别用缓存里的旧 vendor 脚本
-    var SCRIPT_VER = '20261212h';   // 纵轴斜排 + 增速只过滤孤立尖峰 + 自动换 key 历史合并 + 回焦立即刷新 + 引擎更新展示模式
+    var SCRIPT_VER = '20261223a';   // 主站主题（浅/深）+ 当前 UTC 日眼睛视图 + 匿名/#ID 显示修复 + 去掉区间柱/活跃画像
     var VENDOR_SRC = 'vendor/wfsim-userscript.js?v=' + SCRIPT_VER;
     var TOP_BAR_H = 0;   // dc: 网页顶栏已隐藏，面板从窗口顶部开始
-    // ?noclamp=1：截图用。放开「面板必须压在顶栏下面」的限制，允许顶到最上面
-    //（QQ 截图插件会在最上面画一条 dc 域名横幅，需要这块地方）
-    var NO_CLAMP = /[?&]noclamp=1/.test(location.search);
-    // ?all=1：截图用，强制载入全部历史（网页默认只载最近 30 天）
-    var FORCE_ALL = /[?&]all=1/.test(location.search);
     // 首屏默认只载入服务端最近 30 天；图表「数据 ▾」里可以切到全部历史（记在本机）
     var ALL_HISTORY_KEY = 'wfsim-dc-allhistory-v1';
     var BOOTSTRAP_DAYS = 30;
 
-    var isLocal = false;
-    var readOnly = false;
+    var readOnly = true;
     var lastMeta = null;
     var scriptLoaded = false;
 
@@ -210,7 +203,7 @@
         lastMeta = meta;
         // 快照数量在面板底部已经有了，顶栏不再重复，只留本机标记
         var n = Number(count || meta.count || 0);
-        el.innerHTML = (window.__dcLocal || meta.local) ? '<span class="badge">本机</span>' : '';
+        el.innerHTML = '';
         renderPanelMeta(meta, n);
     }
 
@@ -248,19 +241,6 @@
         var text = parts.join(' · ');
         el.textContent = text;
         el.title = text;
-    }
-
-    // ---------------------------------------------------------------- 本机专属按钮
-
-    function applyLocalUi(local) {
-        isLocal = !!local;
-        window.__dcLocal = isLocal;
-        var clearBtn = $('btn-clear');
-        // 注意：样式表里 .local-only 是 display:none，这里必须给具体值，置空会落回样式表
-        if (clearBtn) clearBtn.style.display = local ? 'inline-block' : 'none';
-        // 加速豁免 / 采样间隔：只在本机访问时才出现在「数据 ▾」里
-        document.documentElement.classList.toggle('is-local', local);
-        decoratePanel();
     }
 
     // ---------------------------------------------------------------- 服务端交互
@@ -304,7 +284,7 @@
         var item = document.createElement('div');
         item.className = PANEL_ID + '-mi';
         item.setAttribute('data-dc-all', '1');
-        item.style.cssText = 'padding:4px 8px;border-radius:4px;cursor:pointer;color:#a6adbb;white-space:nowrap;user-select:none;';
+        item.style.cssText = 'padding:4px 8px;border-radius:4px;cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;';
         if (all) {
             item.textContent = '只看最近 ' + BOOTSTRAP_DAYS + ' 天数据';
             item.title = '当前载入全部 ' + total + ' 条；点一下改回只载入最近 ' + BOOTSTRAP_DAYS + ' 天';
@@ -323,11 +303,10 @@
 
     /** 首屏：取服务端历史，合并本地还没上报的旧条目，写进 localStorage，再加载脚本 */
     function loadBootstrap() {
-        var url = 'api/bootstrap' + ((readAllHistory() || FORCE_ALL) ? '?days=0' : '');
+        var url = 'api/bootstrap' + (readAllHistory() ? '?days=0' : '');
         return fetchJson(url, { timeout: 15000 }).then(function (r) {
             if (!r.ok || !r.data || !r.data.ok) throw new Error('bootstrap 返回 ' + r.status);
             var d = r.data;
-            readOnly = !!(d.meta && d.meta.readOnly);
             var server = (Array.isArray(d.entries) ? d.entries : []).filter(function (e) { return !isZeroEntry(e); });
             var local = readHistory().filter(function (e) { return !isZeroEntry(e); });   // 顺手清掉本地残存的全 0 快照
 
@@ -364,8 +343,7 @@
                 try { localStorage.setItem(PROFILES_KEY, JSON.stringify(pmMerge)); } catch (e) {}
             }
 
-        paintBoard(d.members || []);
-            applyLocalUi(d.meta && d.meta.local);
+            paintBoard(d.members || []);
             applyServerLeftMarks(d.leftmarks);
             applyServerLogLine(d.logline);
             lastMeta = d.meta;
@@ -375,8 +353,8 @@
     }
 
     // ---------------------------------------------------------------- 记录点（左界）共享
-    // 本机用户调的记录点会 POST 到服务端；其他访客首屏从 /api/bootstrap 拿到当默认值。
-    // 只填「本地还没有的那几格」，不覆盖访客自己设过的。
+    // 服务端下发的记录点只填「本地还没有的那几格」，不覆盖访客自己设过的；
+    // 访客改记录点只改本机 localStorage，不再回传给服务端。
 
     function readLocalMarks() {
         try {
@@ -409,49 +387,10 @@
         } catch (e) {}
     }
 
-    /** 本机在「数据 ▾」里改分界时调用：先写服务端再刷新页面 */
-    window.__dcPushLogLine = function (v) {
-        var done = function () { location.reload(); };
-        if (readOnly || !isLocal) { done(); return; }
-        fetchJson('api/logline', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ value: Number(v) }),
-            timeout: 5000
-        }).then(done, done);
+    /** 脚本改完纵轴分界（只写本机 localStorage）后刷新页面生效 */
+    window.__dcPushLogLine = function () {
+        location.reload();
     };
-
-    var lastPushedMarks = '';
-    function pushLeftMarks(force) {
-        if (readOnly || !isLocal) return;
-        var local = readLocalMarks();
-        if (!Object.keys(local).length) return;   // 空的别推，免得把服务端那份冲掉
-        var sig = JSON.stringify(local);
-        if (!force && sig === lastPushedMarks) return;
-        lastPushedMarks = sig;
-        fetchJson('api/leftmarks', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ marks: local }),
-            timeout: 8000
-        }).then(function (r) {
-            if (r.ok) console.log('[dc] 记录点已同步到服务端：' + Object.keys(local).length + ' 条');
-        }).catch(function () {});
-    }
-
-    /** 面板页脚「记录点」按钮是本机操作：点完把本地那份表推给服务端（延迟一拍等脚本写完 localStorage） */
-    function watchLeftMarks() {
-        document.addEventListener('click', function (ev) {
-            var t = ev.target;
-            if (!t || !t.closest) return;
-            var p = t.closest('#wfsim-hist-panel');
-            if (!p) return;
-            if (!/记录点/.test(t.textContent || '')) return;
-            setTimeout(function () { pushLeftMarks(true); }, 220);
-        }, true);
-        // 兜底：本机访问时每 5 分钟对一次（右键清除等非点击路径也能同步）
-        setInterval(function () { pushLeftMarks(false); }, 5 * 60 * 1000);
-    }
 
 
     // 面板沿用 wfsim.app 的浮动窗口命名与配色变量（.jump / .jump-head / .jump-x /
@@ -487,7 +426,7 @@
         '#wfsim-hist-panel-head{color:var(--text,#f2f4f8)!important}',
         '#wfsim-hist-panel b{color:var(--text,#f2f4f8)!important;font-weight:600}',
 
-        // 「数据 ▾」菜单：主站浮动卡片的观感；只留匿名备注，本机才多两项
+        // 「数据 ▾」菜单：主站浮动卡片的观感；只留通用项（匿名备注已停用）
         '#wfsim-hist-panel-remarkhead{background:var(--panel2,#1e222b)!important;',
         'border:1px solid var(--line,rgba(255,255,255,.09))!important;border-radius:8px!important;',
         'color:var(--text-2,#a6adbb)!important;padding:2px 8px!important}',
@@ -498,13 +437,9 @@
         '.wfsim-hist-panel-mi{color:var(--text-2,#a6adbb)!important;border-radius:7px!important;',
         'white-space:nowrap!important;padding:6px 10px!important}',
         '.wfsim-hist-panel-mi:hover{background:var(--panel2,#1e222b)!important;color:var(--text,#f2f4f8)!important}',
-        '[data-mi="bust"]{display:none!important}',
-        // dc: 加速豁免功能已隐藏（脚本里默认所有人豁免），菜单项对所有人都不出
-        '[data-mi="exempt"],[data-mi="tiers"],[id$="-exemptpanel"]{display:none!important}',
-        'html.is-local [data-mi="tiers"]{display:block!important}',
-        // dc: 增速图纵轴分界（线性/对数）——只在本机访问时露出来，远程访客看不到
+        '[data-mi="bust"],[data-mi="exempt"],[data-mi="tiers"],[id$="-exemptpanel"]{display:none!important}',
+        // dc: 增速图纵轴分界（线性/对数）由服务端 CLI 设置，网页菜单不露出
         '[data-mi="logline"]{display:none!important}',
-        'html.is-local [data-mi="logline"]{display:block!important}',
 
         // 页脚：快照计数与顶栏重复、前三个按钮与顶栏重复，只留「记录点」
         '#wfsim-hist-panel-count{display:none!important}',
@@ -598,8 +533,7 @@
         '.topbar{display:none!important}',
         '#wfsim-hist-panel-datamenu{max-height:min(72vh,540px);overflow-y:auto;scrollbar-width:thin}',
         '#wfsim-hist-panel-datamenu::-webkit-scrollbar{width:8px}',
-        '#wfsim-hist-panel-datamenu::-webkit-scrollbar-thumb{background:#2c323d;border-radius:4px}',
-        'html:not(.is-local) [data-mi="clear"]{display:none!important}',
+        '#wfsim-hist-panel-datamenu::-webkit-scrollbar-thumb{background:var(--line,rgba(128,128,128,.4));border-radius:4px}',
         '#hint.show{top:8px!important;max-height:calc(100vh - 16px)!important}',
         '#wfsim-hist-panel-head{display:none!important}',
         // 面板已经常驻在页面里，关闭键没有意义（关了整页就空了）
@@ -611,7 +545,7 @@
         it.className = PANEL_ID + '-mi';
         it.setAttribute('data-dc-' + key, '1');
         if (key === 'clear') it.setAttribute('data-mi', 'clear');
-        it.style.cssText = 'padding:4px 8px;border-radius:4px;cursor:pointer;color:#a6adbb;white-space:nowrap;user-select:none;';
+        it.style.cssText = 'padding:4px 8px;border-radius:4px;cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;';
         it.textContent = label;
         it.addEventListener('click', handler);
         return it;
@@ -630,7 +564,7 @@
                     break;
                 }
             }
-            head.title = '面板菜单：说明 / 刷新 / 重置 / 清空历史';
+            head.title = '面板菜单：说明 / 刷新 / 重置 / 主题';
         }
         var items = [
             menuItem('hint', '说明…', function () {
@@ -642,13 +576,10 @@
                 try { localStorage.removeItem(UI_KEY); } catch (e) {}
                 location.reload();
             }),
-            menuItem('server', '服务器只读：写操作走本机 CLI', function () {
-                toast('本机改数据：node server/tools/dc.js（sample / import / reset / marks / logline）', 5200);
+            menuItem('server', '服务器只读：写操作走服务端 CLI', function () {
+                toast('改数据：node server/tools/dc.js（sample / import / reset / marks / logline）', 5200);
             })
         ];
-        if (isLocal) {
-            items.push(menuItem('clear', '清空服务端历史…', function () { doClear(); }));
-        }
         for (var j = items.length - 1; j >= 0; j--) dm.insertBefore(items[j], dm.firstChild);
     }
 
@@ -726,13 +657,12 @@
     function viewportFit(r) {
         var vw = window.innerWidth, vh = window.innerHeight;
         // 下限跟着视口走（原来写死 480/300，手机上反而比屏幕还宽）
-        // 上边界至少留出顶栏，否则手机上会把说明/刷新那排按钮盖住
         // 窄屏（手机竖屏/横屏）：始终铺满视口，旋转屏幕后也重新铺一次
         // （不然竖屏存的 924 高度带到横屏，图表下半截会被屏幕裁掉）
-        if (vw <= 900 && !NO_CLAMP) {
+        if (vw <= 900) {
             return { left: 4, top: 4, w: Math.max(240, vw - 8), h: Math.max(240, vh - 8) };
         }
-        var minTop = NO_CLAMP ? 2 : TOP_BAR_H + 4;
+        var minTop = TOP_BAR_H + 4;
         var maxW = Math.max(240, vw - 12), maxH = Math.max(200, vh - minTop - 4);
         var w = Math.min(r.w, maxW), h = Math.min(r.h, maxH);
         var top = Math.min(Math.max(minTop, r.top), Math.max(minTop, vh - h - 2));
@@ -772,16 +702,6 @@
             applyGeom(g, false);
             try { window.dispatchEvent(new Event('resize')); } catch (e) {}
         }
-        if (/[?&]dbg=1/.test(location.search)) {
-            var rr = p.getBoundingClientRect();
-            var dbg = $('dc-dbg') || document.body.appendChild(document.createElement('div'));
-            dbg.id = 'dc-dbg';
-            dbg.style.display = 'none';
-            dbg.textContent = JSON.stringify({
-                vw: window.innerWidth, vh: window.innerHeight,
-                panel: [Math.round(rr.left), Math.round(rr.top), Math.round(rr.width), Math.round(rr.height)]
-            });
-        }
     }
 
     function watchPanelGeometry() {
@@ -804,7 +724,6 @@
             decoratePanel();
             // 首次进入时如果存下来的几何放不进当前视口，收一下（不写回存储，换大屏还能还原）
             clampPanelIntoView();
-            applyViewParam();
             renderPanelMeta(lastMeta, readHistory().length);
             // 脚本偶尔会把弹窗/菜单节点推迟建，隔一拍再补一次类名（幂等）
             setTimeout(decoratePanel, 600);
@@ -814,84 +733,6 @@
         document.body.appendChild(s);
     }
 
-    /** 把 "24" / "7*24" / "1.5*24" 之类的写法换算成小时数，认不出来返回 0 */
-    function parseHours(s) {
-        if (!s) return 0;
-        var t = String(s).trim().toLowerCase().replace(/h(ours)?$/, '').replace(/\s+/g, '');
-        if (!/^[\d.*/]+$/.test(t)) return 0;
-        var parts = t.split('*');
-        var v = 1;
-        for (var i = 0; i < parts.length; i++) {
-            var n = parseFloat(parts[i]);
-            if (!isFinite(n) || n <= 0) return 0;
-            v *= n;
-        }
-        return isFinite(v) && v > 0 ? v : 0;
-    }
-
-    /** 像素容差（0~40 的百分数），没给返回 -1 表示「不改」 */
-    function parsePct(s) {
-        if (s == null || s === '') return -1;
-        var v = parseFloat(String(s).replace(/[%％]$/, '').trim());
-        if (!isFinite(v)) return -1;
-        return Math.max(0, Math.min(40, Math.round(v)));
-    }
-
-    /** 调试用：?view=global&scope=week&range=1-6&span=7*24 直接设好视图（方便截图/排查） */
-    function applyViewParam() {
-        var q;
-        try { q = new URLSearchParams(location.search); } catch (e) { return; }
-        var view = q.get('view');
-        var scope = q.get('scope');
-        var range = q.get('range');
-        var pick = q.get('pick');   // 高亮用户：名次或名字片段（积分分布 / 区间柱）
-        var axis = q.get('axis');   // 坐标轴模式：log 对数 / linear 线性（积分分布 / 区间柱 / 活跃画像）
-        var spanHours = parseHours(q.get('span'));
-        // 像素容差（0~40，单位 %）：px-rate / px-ratio / px-global
-        var ratePx = parsePct(q.get('px-rate'));
-        var ratioPx = parsePct(q.get('px-ratio'));
-        var globalPx = parsePct(q.get('px-global'));
-        var wantHint = !!q.get('hint');
-        var wantMenu = !!q.get('menu');
-        if (!view && !scope && !range && !spanHours && !pick && !axis && ratePx < 0 && ratioPx < 0 && globalPx < 0 && !wantHint && !wantMenu) return;
-        var from = 0, to = 0;
-        if (range) {
-            var m = String(range).match(/^(\d+)\s*[-~到]\s*(\d+)$/);
-            if (m) { from = parseInt(m[1], 10); to = parseInt(m[2], 10); }
-        }
-        setTimeout(function () {
-            var panel = $('wfsim-hist-panel');
-            var hasPx = ratePx >= 0 || ratioPx >= 0 || globalPx >= 0;
-            if ((view || scope || from || to || spanHours || hasPx) && typeof window.__dcSetView === 'function') {
-                window.__dcSetView({
-                    view: view || null,
-                    scope: scope || null,
-                    from: from || null,
-                    to: to || null,
-                    spanHours: spanHours || 0,
-                    pick: pick || null,
-                    axis: (axis === 'log' || axis === 'linear') ? axis : null,
-                    ratePx: ratePx >= 0 ? ratePx : null,
-                    ratioPx: ratioPx >= 0 ? ratioPx : null,
-                    globalPx: globalPx >= 0 ? globalPx : null
-                });
-                // 脚本切视图是同步 render，但画布/图例还要一两帧才稳定，留个标记给截图侧等
-                window.__dcViewApplied = {
-                    view: view, scope: scope, from: from, to: to, spanHours: spanHours, pick: pick || null, axis: axis || null,
-                    ratePx: ratePx, ratioPx: ratioPx, globalPx: globalPx, at: Date.now()
-                };
-            }
-            if (wantHint) {
-                var h = $('hint');
-                if (h) h.classList.add('show');
-            }
-            if (wantMenu) {
-                var rh = $(PANEL_ID + '-remarkhead');
-                if (rh) rh.click();
-            }
-        }, 400);
-    }
-
     function refreshMeta() {
         return fetchJson('api/meta', { timeout: 8000 }).then(function (r) {
             if (!r.ok || !r.data || !r.data.ok) return;
@@ -899,7 +740,6 @@
             lastMeta = r.data;
             var n = readHistory().length;
             renderStatus(r.data, r.data.count != null ? r.data.count : n);
-            applyLocalUi(r.data.local);
             // dc: 服务端有了新快照就拉下来重画（网页版不再让脚本自己采样，省 CPU）
             if (prev && (prev.count !== r.data.count || prev.last !== r.data.last)) syncHistoryFromServer();
         }).catch(function () {});
@@ -924,7 +764,6 @@
             var prev = metaStamp(lastMeta);
             lastMeta = r.data;
             renderStatus(r.data, r.data.count != null ? r.data.count : readHistory().length);
-            applyLocalUi(r.data.local);
             var now = metaStamp(r.data);
             if (now !== before || now !== prev) {
                 // 有更新：拉历史并让 vendor 脚本重绘；顺手刷新当前榜单名字
@@ -937,7 +776,7 @@
     /** 服务端采样模式：拉到最新历史写入本地，再让面板重绘 */
     function syncHistoryFromServer() {
         // 窗口要和首屏 /api/bootstrap 一致，否则「新增 N 条」会把窗口差算进去
-        var histUrl = 'api/history' + ((readAllHistory() || FORCE_ALL) ? '?days=0' : '?days=' + BOOTSTRAP_DAYS);
+        var histUrl = 'api/history' + (readAllHistory() ? '?days=0' : '?days=' + BOOTSTRAP_DAYS);
         return fetchJson(histUrl, { timeout: 30000 }).then(function (r) {
             if (!r.ok || !r.data || !r.data.ok || !r.data.entries) return;
             var before = readHistory().length;
@@ -973,39 +812,14 @@
 
     // ---------------------------------------------------------------- 按钮
 
-    function download(name, text) {
-        try {
-            var blob = new Blob([text], { type: 'application/json;charset=utf-8' });
-            var url = URL.createObjectURL(blob);
-            var a = document.createElement('a');
-            a.href = url;
-            a.download = name;
-            document.body.appendChild(a);
-            a.click();
-            setTimeout(function () { document.body.removeChild(a); URL.revokeObjectURL(url); }, 1500);
-            return true;
-        } catch (e) { return false; }
-    }
-
-        function doClear() {
-        if (!isLocal || readOnly) { toast('服务端是只读副本：清空请在本机用 node server/tools/dc.js reset'); return; }
-        if (!confirm('确定清空服务器上保存的 ' + (lastMeta && lastMeta.count != null ? lastMeta.count : '') + ' 条历史快照？\n备注、加速豁免等本地设置会保留。')) return;
-        fetchJson('api/reset', { method: 'POST', timeout: 30000 }).then(function (r) {
-            if (r.ok && r.data && r.data.ok) {
-                toast('已清空 ' + r.data.cleared + ' 条', 2000);
-                setTimeout(function () { location.reload(); }, 800);
-            } else {
-                toast('清空失败：' + ((r.data && r.data.error) || ('HTTP ' + r.status)), 4000);
-            }
-        }).catch(function (e) { toast('清空失败：' + e.message, 4000); });
-    }
-
     function doRefresh() {
-        var p = (isLocal && !readOnly)
-            ? fetchJson('api/sample', { method: 'POST', timeout: 30000 })
-            : Promise.resolve(null);
         toast('正在取最新数据…', 1200);
-        Promise.resolve(p).catch(function () {}).then(function () {
+        fetchJson('api/meta', { timeout: 8000 }).then(function (r) {
+            if (r.ok && r.data && r.data.ok) {
+                lastMeta = r.data;
+                renderStatus(r.data, r.data.count != null ? r.data.count : readHistory().length);
+            }
+        }).catch(function () {}).then(function () {
             setTimeout(function () { location.reload(); }, 400);
         });
     }
@@ -1019,9 +833,6 @@
 
         var refreshBtn = $('btn-refresh');
         if (refreshBtn) refreshBtn.addEventListener('click', doRefresh);
-
-        var clearBtn = $('btn-clear');
-        if (clearBtn) clearBtn.addEventListener('click', doClear);
 
         var resetBtn = $('btn-reset-ui');
         if (resetBtn) resetBtn.addEventListener('click', function () {
@@ -1048,15 +859,7 @@
     function start() {
         injectPanelCss();
         watchPanelGeometry();
-        watchLeftMarks();
         wireButtons();
-        // 调试参数：?hint=1 直接展开说明卡片（截图/排查用）
-        try {
-            if (/[?&]hint=1/.test(location.search)) {
-                var h0 = $('hint');
-                if (h0) h0.classList.add('show');
-            }
-        } catch (e) {}
         // 先取数据再加载脚本：脚本同步初始化，迟于数据写入才画得出曲线
         var boot = loadBootstrap().catch(function (e) {
             console.warn('[dc] 服务端接口不可用：', e);
@@ -1088,16 +891,4 @@
         if (e.persisted) refreshAfterAway();   // 从 BFCache 回来
     });
 
-    window.__dcSyncHistory = syncHistoryFromServer;
-
-    // 调试用
-    window.__dc = {
-        readHistory: readHistory,
-        isLocal: function () { return isLocal; },
-        readOnly: function () { return readOnly; },
-        meta: function () { return lastMeta; },
-        refreshMeta: refreshMeta,
-        refreshBoard: refreshBoard,
-        loadUserscript: loadUserscript
-    };
 })();

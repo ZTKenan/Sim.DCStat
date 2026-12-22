@@ -43,7 +43,7 @@ var CONFIG = {
     // 两个条件同时成立才算「同一平台」：点与平台起点的像素差、点与上一点的像素差都不超过容差。
     RATE_SMOOTH_TOLERANCE_PCT: 0.0,   // 旧「数值容差」，界面已隐藏；0 = 关闭
     // RATE_SMOOTH_TOLERANCE_PX 为绘图区高度 plotH 的比例（0.1 = 10%）
-    RATE_SMOOTH_TOLERANCE_PX: 0.02,  // 增速：平台半带宽 = plotH × 该比例
+    RATE_SMOOTH_TOLERANCE_PX: 0.0,  // 增速：平台半带宽 = plotH × 该比例
 
     RATIO_SMOOTH_TOLERANCE_PCT: 0.0,
     // RATIO_SMOOTH_TOLERANCE_PX 为绘图区高度 plotH 的比例（0.1 = 10%）
@@ -91,56 +91,7 @@ var curViewT0 = null, curViewT1 = null;
 var viewSpanMs = VIEW_MAX_MS;    // 当前窗口跨度（可被左右把手改）
 var viewEndT = null;             // 窗口右端；null = 跟随最新
 var followLatest = true;         // 新快照是否自动贴右
-
-// ★ dc: 匿名 key 每天 08:00 轮换时，同一个人会换一个新 id（站内排序快照只存 id）。
-//   这里自动识别「同排名、分数连续、旧 id 消失、新 id 首次出现」的断点，展示层合并，不改服务端 JSON。
-//   静态表只作兜底（历史里断点已被合并/旧缓存看不到时）。
-var DC_ID_ALIASES = { 309: 0, 343: 0, 235: 4 };
-function dcBuildAliases(history) {
-    var first = {}, last = {};
-    for (var n = 0; n < history.length; n++) {
-        var e = history[n];
-        if (!e || !Array.isArray(e.i)) continue;
-        for (var k = 0; k < e.i.length; k++) {
-            var id = e.i[k];
-            if (id == null) continue;
-            if (first[id] == null) first[id] = n;
-            last[id] = n;
-        }
-    }
-    var map = {};
-    for (var n2 = 1; n2 < history.length; n2++) {
-        var a = history[n2 - 1], b = history[n2];
-        if (!a || !b || !Array.isArray(a.i) || !Array.isArray(b.i)) continue;
-        var lim = Math.min(5, a.i.length, b.i.length);
-        for (var k2 = 0; k2 < lim; k2++) {
-            var from = a.i[k2], to = b.i[k2];
-            if (from == null || to == null || from === to || map[to] != null) continue;
-            if (first[to] !== n2 || last[from] !== n2 - 1) continue;
-            var pa = a.p && a.p[k2] != null ? a.p[k2] : 0;
-            var pb = b.p && b.p[k2] != null ? b.p[k2] : 0;
-            if (Math.abs(pb - pa) > Math.max(500, Math.abs(pb) * 0.005)) continue;
-            map[to] = from;
-        }
-    }
-    for (var key in DC_ID_ALIASES) if (map[key] == null) map[key] = DC_ID_ALIASES[key];
-    return map;
-}
-function dcCanonId(id, aliases) {
-    var n = 0;
-    while (aliases && aliases[id] != null && n++ < 10) id = aliases[id];
-    return id;
-}
-function dcApplyAliases(history) {
-    if (!history || !history.length) return history;
-    var aliases = dcBuildAliases(history);
-    for (var n = 0; n < history.length; n++) {
-        var e = history[n];
-        if (!e || !Array.isArray(e.i)) continue;
-        for (var k = 0; k < e.i.length; k++) e.i[k] = dcCanonId(e.i[k], aliases);
-    }
-    return history;
-}
+var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间轴固定为当前 UTC 日）
 
 
 (function () {
@@ -259,13 +210,106 @@ function dcApplyAliases(history) {
         }
         return '#' + two(r) + two(g) + two(b);
     }
+    // ================= dc: 深色（赛博）/ 浅色主题 =================
+    var DC_THEME_TOKENS_DARK = {"plane":"#0e1014","surface":"#171a21","panel2":"#1e222b","panel3":"#12151b","panel-head":"#14171d","card-2":"#1a1e26","text":"#f2f4f8","text-2":"#a6adbb","muted":"#6b7280","muted-dim":"#8a919e","line":"rgba(255,255,255,.09)","line-strong":"rgba(255,255,255,.18)","line-soft":"rgba(255,255,255,.05)","accent":"#4a9eff","accent-2":"#e87ba4","accent-rgb":"74,158,255","accent-ink":"#0b1017","good":"#3ddc84","gold":"#e8c37a","critical":"#e05656","danger-soft":"#f08a8a","hover":"#232833","glow":"rgba(74,158,255,.35)","glow-soft":"rgba(74,158,255,.12)","glow-bg":"rgba(74,158,255,.08)","tooltip-bg":"#12151b","grid-line":"rgba(255,255,255,.06)","cv-muted":"#8b93a3","cv-text-2":"#a6adbb","cv-text":"#f2f4f8","cv-accent":"#4a9eff","cv-accent-22":"rgba(74,158,255,.22)","cv-accent-55":"rgba(74,158,255,.55)","cv-accent-90":"rgba(74,158,255,.9)","cv-muted-dim":"#6b7280","cv-gold":"#e8c37a","cv-danger":"#e05656","cv-danger-bg":"rgba(224,86,86,.82)","cv-danger-text":"#ffb4b4","cv-grid-zero":"rgba(74,158,255,.6)","cv-grid":"rgba(255,255,255,.10)","cv-grid-2":"rgba(255,255,255,.06)","cv-grid-soft":"rgba(255,255,255,.04)","cv-divider-50":"rgba(255,255,255,.5)","cv-divider-58":"rgba(255,255,255,.58)","cv-zoom-bg":"rgba(18,21,27,.86)","cv-tooltip-stroke":"rgba(18,21,27,.86)","cv-cell-picked":"rgba(74,158,255,.18)","cv-cell-hover":"rgba(74,158,255,.08)","cv-muted-75":"rgba(166,173,187,.75)","cv-gray-80":"rgba(139,147,163,.8)","cv-fill-06":"rgba(255,255,255,.07)","cv-stroke-soft":"rgba(255,255,255,.35)","cv-stroke-100":"rgba(255,255,255,.85)","cv-engine-native":"74,158,255","cv-engine-upstream":"232,195,122"};
+    var DC_THEME_TOKENS_LIGHT = {"plane":"#f5f5f2","surface":"#ffffff","panel2":"#f0efea","panel3":"#f7f7f4","panel-head":"#efefe9","card-2":"#fafaf7","text":"#0b0b0b","text-2":"#52514e","muted":"#898781","muted-dim":"#a6a49e","line":"rgba(11,11,11,.12)","line-strong":"rgba(11,11,11,.24)","line-soft":"rgba(11,11,11,.06)","accent":"#2a78d6","accent-2":"#e87ba4","accent-rgb":"42,120,214","accent-ink":"#ffffff","good":"#0ca30c","gold":"#a9781f","critical":"#d03b3b","danger-soft":"#d03b3b","hover":"#e6e5df","glow":"rgba(42,120,214,.25)","glow-soft":"rgba(42,120,214,.10)","glow-bg":"rgba(42,120,214,.07)","tooltip-bg":"#ffffff","grid-line":"rgba(11,11,11,.06)","cv-muted":"#8a8883","cv-text-2":"#52514e","cv-text":"#0b0b0b","cv-accent":"#2a78d6","cv-accent-22":"rgba(42,120,214,.22)","cv-accent-55":"rgba(42,120,214,.55)","cv-accent-90":"rgba(42,120,214,.9)","cv-muted-dim":"#a6a49e","cv-gold":"#a9781f","cv-danger":"#d03b3b","cv-danger-bg":"rgba(208,59,59,.85)","cv-danger-text":"#7a1010","cv-grid-zero":"rgba(42,120,214,.6)","cv-grid":"rgba(11,11,11,.12)","cv-grid-2":"rgba(11,11,11,.08)","cv-grid-soft":"rgba(11,11,11,.05)","cv-divider-50":"rgba(11,11,11,.5)","cv-divider-58":"rgba(11,11,11,.58)","cv-zoom-bg":"rgba(245,245,242,.88)","cv-tooltip-stroke":"rgba(245,245,242,.88)","cv-cell-picked":"rgba(42,120,214,.16)","cv-cell-hover":"rgba(42,120,214,.08)","cv-muted-75":"rgba(82,81,78,.75)","cv-gray-80":"rgba(11,11,11,.7)","cv-fill-06":"rgba(11,11,11,.07)","cv-stroke-soft":"rgba(11,11,11,.3)","cv-stroke-100":"rgba(11,11,11,.55)","cv-engine-native":"42,120,214","cv-engine-upstream":"169,120,31"};
+    var dcCvCache = { theme: null, map: {} };
+    function dcIsLight() {
+        try { return document.documentElement.getAttribute('data-theme') !== 'dark'; } catch (e) { return true; }
+    }
+    function dcThemeName() { return dcIsLight() ? 'light' : 'dark'; }
+    function dcCvTokens() { return dcIsLight() ? DC_THEME_TOKENS_LIGHT : DC_THEME_TOKENS_DARK; }
+    function dcCv(key) {
+        var name = dcThemeName();
+        if (dcCvCache.theme !== name) dcCvCache = { theme: name, map: {} };
+        if (dcCvCache.map[key] != null) return dcCvCache.map[key];
+        var m = dcCvTokens();
+        var v = m['cv-' + key];
+        if (v == null) v = m['cv-muted'] || '#6c8cb0';
+        dcCvCache.map[key] = v;
+        return v;
+    }
+    function dcRgba(key, alpha) {
+        var raw = dcCv(key);
+        if (raw.indexOf('rgb') === 0) return raw;
+        return 'rgba(' + raw + ',' + alpha + ')';
+    }
+    function dcThemeCss() {
+        function block(sel, map) {
+            var out = sel + '{';
+            for (var k in map) {
+                if (!Object.prototype.hasOwnProperty.call(map, k)) continue;
+                out += '--' + k + ':' + map[k] + ';';
+            }
+            return out + '}';
+        }
+        var d = ':root[data-theme="dark"] #wfsim-hist-panel,:root[data-theme="dark"] [id^="wfsim-hist-panel-"]';
+        var l = ':root[data-theme="light"] #wfsim-hist-panel,:root[data-theme="light"] [id^="wfsim-hist-panel-"]';
+        return block(d, DC_THEME_TOKENS_DARK) + block(l, DC_THEME_TOKENS_LIGHT) +
+            d + '{color-scheme:dark}' + l + '{color-scheme:light}' +
+            // 眼睛按钮（当前UTC日）激活态：用 !important 压过 shim 注入的普通按钮样式
+            '#wfsim-hist-panel .dc-foot > span:last-child > button[aria-pressed="true"]{' +
+            'background:var(--accent)!important;color:var(--accent-ink)!important;' +
+            'border-color:var(--accent)!important;box-shadow:0 0 12px var(--glow)!important;font-weight:700!important}';
+    }
+    function dcInjectThemeStyle() {
+        try {
+            if (document.getElementById('wfsim-dc-theme-css')) return;
+            if (!document.head) return;
+            var st = document.createElement('style');
+            st.id = 'wfsim-dc-theme-css';
+            st.textContent = dcThemeCss();
+            document.head.appendChild(st);
+        } catch (e) {}
+    }
+    function dcSyncThemeMenu() {
+        try {
+            var mi = document.querySelector('#' + PANEL_ID + '-datamenu [data-mi="theme"]');
+            if (!mi) return;
+            var light = dcIsLight();
+            mi.textContent = '主题：' + (light ? '浅色' : '深色');
+            mi.title = '点击切换：浅色 / 深色';
+        } catch (e) {}
+    }
+    function dcApplyTheme(theme, persist) {
+        theme = theme === 'light' ? 'light' : 'dark';
+        try { document.documentElement.setAttribute('data-theme', theme); } catch (e) {}
+        if (persist !== false) { try { localStorage.setItem('wfsim-theme', theme); } catch (e) {} }
+        dcCvCache = { theme: null, map: {} };
+        dcRefreshPalette();
+        dcSyncThemeMenu();
+        try {
+            if (typeof render === 'function') {
+                if (lastRenderHistory && lastRenderHistory.length) render(lastRenderHistory);
+                else { var hh = loadHistory(); if (hh && hh.length) render(hh); }
+            }
+        } catch (e) {}
+    }
+    function dcInitTheme() {
+        var t = null;
+        try { t = localStorage.getItem('wfsim-theme'); } catch (e) {}
+        if (t !== 'light' && t !== 'dark') {
+            try { t = document.documentElement.getAttribute('data-theme'); } catch (e) {}
+        }
+        if (t !== 'light' && t !== 'dark') {
+            try { t = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'; } catch (e) { t = 'light'; }
+        }
+        try { document.documentElement.setAttribute('data-theme', t); } catch (e) {}
+        dcInjectThemeStyle();
+        dcCvCache = { theme: null, map: {} };
+        dcSyncThemeMenu();
+    }
+    dcInitTheme();
     function generatePalette(n) {
-        // 候选：色相每 10°、四档明度、两档饱和度
+        // 候选：色相每 10°、六档明度、三档饱和度（深色用更亮的霓虹色，浅色用更深的实色）
+        var dcLight = dcIsLight();
         var cands = [], seen = {};
         for (var h = 0; h < 360; h += 10) {
             for (var li = 0; li < 6; li++) {
                 for (var si = 0; si < 3; si++) {
-                    var c = hslToHex(h, 55 + si * 20, 44 + li * 8);   // dc: 色差加大 50%（饱和 55/75/95、明度 44~84）
+                    var c = dcLight
+                        ? hslToHex(h, 55 + si * 15, 34 + li * 5)
+                        : hslToHex(h, 70 + si * 15, 52 + li * 6);
                     if (seen[c]) continue;
                     seen[c] = 1;
                     cands.push(c);
@@ -282,8 +326,10 @@ function dcApplyAliases(history) {
             return Math.sqrt(2 * dr * dr + 4 * dg * dg + 3 * db * db);
         }
         // 贪心最远点采样：每次选「离已选颜色最远」的那个，保证整体区分度最大
-        // dc: 主站 dark 主题的系列色 --s1…--s8
-        var chosen = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#008300', '#9085e9', '#e66767'];
+        // dc: 深色（赛博）/ 浅色主题的系列主色
+        var chosen = dcLight
+            ? ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#4a3aa7', '#e34948']
+            : ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#008300', '#9085e9', '#e66767'];
         while (chosen.length < n && chosen.length < cands.length) {
             var best = null, bestD = -1;
             for (var i = 0; i < cands.length; i++) {
@@ -302,8 +348,13 @@ function dcApplyAliases(history) {
         return chosen;
     }
     var COLOR_A = generatePalette(24);
-    var COLOR_UP = '#4fb3ff';
-    var COLOR_OTHER = '#5a5148';
+    var COLOR_UP = dcIsLight() ? '#0077cc' : '#22d3ee';
+    var COLOR_OTHER = dcIsLight() ? '#94a3b8' : '#475569';
+    function dcRefreshPalette() {
+        COLOR_A = generatePalette(24);
+        COLOR_UP = dcIsLight() ? '#0077cc' : '#22d3ee';
+        COLOR_OTHER = dcIsLight() ? '#94a3b8' : '#475569';
+    }
 
     // ★ 颜色按用户 id 固定：换筛选、换模式后同一个人颜色不变
     function userColorHash(id) {
@@ -442,77 +493,6 @@ function dcApplyAliases(history) {
     var engineEvents = [];
     var engineInfo = null;
 
-    // ================= dc: 增速平滑设置（所有用户可配置） =================
-    var DC_RATE_CFG_KEY = 'wfsim-hist-rate-smooth-v1';
-    var DC_RATE_MODE_OPTIONS = [
-        { key: 'off', label: '不平滑' },
-        { key: 'current', label: '现有平滑' },
-        { key: 'engine', label: '按引擎隔离' }
-    ];
-    var DC_RATE_WINDOW_HOURS = [1, 2, 4, 6, 8];
-    var DC_RATE_SAMPLE_MIN = [0, 10, 20, 30, 60, 120];
-    function dcRateSettings() {
-        var mode = 'current', wh = 4, sm = 0;
-        try {
-            var o = JSON.parse(localStorage.getItem(DC_RATE_CFG_KEY) || 'null');
-            if (o && typeof o === 'object') {
-                for (var i = 0; i < DC_RATE_MODE_OPTIONS.length; i++) {
-                    if (DC_RATE_MODE_OPTIONS[i].key === o.mode) { mode = o.mode; break; }
-                }
-                if (isFinite(o.windowH)) wh = Math.max(1, Math.min(24, Number(o.windowH)));
-                if (isFinite(o.sampleMin)) sm = Math.max(0, Math.min(180, Number(o.sampleMin)));
-            }
-        } catch (e) { /* ignore */ }
-        return { mode: mode, windowH: wh, windowMs: wh * 3600e3, sampleMin: sm, sampleMs: sm > 0 ? sm * 60000 : 0 };
-    }
-    function dcRateModeLabel() {
-        var s = dcRateSettings();
-        for (var i = 0; i < DC_RATE_MODE_OPTIONS.length; i++) {
-            if (DC_RATE_MODE_OPTIONS[i].key === s.mode) return DC_RATE_MODE_OPTIONS[i].label;
-        }
-        return '现有平滑';
-    }
-    function dcSaveRateSettings(patch) {
-        var s = dcRateSettings();
-        if (patch && patch.mode) s.mode = patch.mode;
-        if (patch && isFinite(patch.windowH)) s.windowH = Math.max(1, Math.min(24, Number(patch.windowH)));
-        if (patch && isFinite(patch.sampleMin)) s.sampleMin = Math.max(0, Math.min(180, Number(patch.sampleMin)));
-        try {
-            localStorage.setItem(DC_RATE_CFG_KEY, JSON.stringify({
-                mode: s.mode, windowH: s.windowH, sampleMin: s.sampleMin
-            }));
-        } catch (e) { /* ignore */ }
-        if (typeof refreshRateMenu === 'function') refreshRateMenu();
-        if (typeof lastRenderHistory !== 'undefined' && lastRenderHistory && lastRenderHistory.length) {
-            render(lastRenderHistory);
-        }
-    }
-    // 引擎段标识 = 类型 + 引擎 hash；没有事件时返回 none。
-    // 缓存排序结果，避免每个点都重排 engineEvents。
-    var _dcSegSrc = null, _dcSegTimes = [], _dcSegIds = [];
-    function dcEngineSegAt(t) {
-        if (!engineEvents || !engineEvents.length) return 'none';
-        if (_dcSegSrc !== engineEvents) {
-            _dcSegSrc = engineEvents;
-            var evs = engineEvents.slice().sort(function (a, b) { return a.t - b.t; });
-            _dcSegTimes = [];
-            _dcSegIds = [];
-            for (var i = 0; i < evs.length; i++) {
-                var et = Number(evs[i] && evs[i].t);
-                if (!isFinite(et)) continue;
-                _dcSegTimes.push(et);
-                _dcSegIds.push((evs[i].kind || 'native') + '|' + (evs[i].engine || ''));
-            }
-        }
-        var lo = 0, hi = _dcSegTimes.length - 1, ans = -1;
-        while (lo <= hi) {
-            var mid = (lo + hi) >> 1;
-            if (_dcSegTimes[mid] <= t) { ans = mid; lo = mid + 1; } else { hi = mid - 1; }
-        }
-        return ans >= 0 ? _dcSegIds[ans] : 'none';
-    }
-
-
     function utcDay(t) { return new Date(t).toISOString().slice(0, 10); }
 
     // ---------- 匿名用户备注 ----------
@@ -559,13 +539,9 @@ function dcApplyAliases(history) {
     // 之前错用 lastNames[j]（= 今天第 j 位的名字），名次一变就张冠李戴。
     var NAMES_KEY = 'wfsim-contrib-names-v1';
     var idNameMap = null;
+    var idNamesRaw = null;
 
-    function loadIdNames() {
-        if (idNameMap) return idNameMap;
-        try { idNameMap = JSON.parse(localStorage.getItem(NAMES_KEY)) || {}; } catch (e) { idNameMap = {}; }
-        return idNameMap;
-    }
-    // dc: 匿名用户一律只显示「匿名」两个字（去掉 _xxxx 尾巴）；名字解析绝不回落成 #id
+    // dc: 匿名用户一律只显示「匿名」两个字（去掉 _xxxx 尾巴）；其它名字保留
     function dcShowName(n) {
         if (n == null) return '';
         var s = String(n).trim();
@@ -573,6 +549,7 @@ function dcApplyAliases(history) {
         if (s === '匿名' || s.indexOf('匿名') === 0) return '匿名';
         return s;
     }
+    // dc: 统一显示名解析：传入名 → id→名字表 → 「匿名」，绝不回落成 #id
     function dcNameForId(id, name) {
         var nm = dcShowName(name);
         if (nm) return nm;
@@ -583,15 +560,32 @@ function dcApplyAliases(history) {
         }
         return '匿名';
     }
+
+    function loadIdNames() {
+        var raw = null;
+        try { raw = localStorage.getItem(NAMES_KEY); } catch (e) { raw = null; }
+        if (idNameMap && raw === idNamesRaw) return idNameMap;
+        try { idNameMap = raw ? (JSON.parse(raw) || {}) : {}; } catch (e) { idNameMap = {}; }
+        idNamesRaw = raw;
+        for (var dcK in idNameMap) {
+            if (Object.prototype.hasOwnProperty.call(idNameMap, dcK)) idNameMap[dcK] = dcShowName(idNameMap[dcK]);
+        }
+        return idNameMap;
+    }
     function saveIdNames(m) {
-        try { localStorage.setItem(NAMES_KEY, JSON.stringify(m)); } catch (e) {}
+        try {
+            var raw = JSON.stringify(m);
+            localStorage.setItem(NAMES_KEY, raw);
+            idNamesRaw = raw;
+        } catch (e) {}
+        idNameMap = m;
     }
     function rememberIdNames(top, ids, history) {
         if (!top || !ids) return;
         var m = loadIdNames();
         var changed = false;
         for (var i = 0; i < ids.length && i < top.length; i++) {
-            var nm = top[i].name;
+            var nm = dcShowName(top[i].name);
             if (nm && ids[i] != null && m[ids[i]] !== nm) {
                 m[ids[i]] = nm;
                 changed = true;
@@ -638,8 +632,7 @@ function dcApplyAliases(history) {
     }
 
     function loadRemarks() {
-        // 匿名备注与跨天匹配不随公开服务发布：备注存储停用，界面入口也已移除。
-        return {};
+        try { return JSON.parse(localStorage.getItem(REMARKS_KEY)) || {}; } catch (e) { return {}; }
     }
     function saveRemarks(r) {
         try { localStorage.setItem(REMARKS_KEY, JSON.stringify(r)); } catch (e) {}
@@ -673,6 +666,11 @@ function dcApplyAliases(history) {
             }
 
             // 绑定的 id 消失：按分数连续性重新匹配
+            // dc: 匿名用户不跨 UTC 日找回（隐私口径：匿名记录只在当日内有效）
+            if (r.lastT && utcDay(r.lastT) !== utcDay(now) && (r.named === false || isAnonName(r.name))) {
+                r.lost = true;
+                continue;
+            }
             var elapsedMin = r.lastT ? Math.max(0, (now - r.lastT) / 60000) : 0;
             var maxGain = elapsedMin * 2000 + 200;
             var cands = [];
@@ -717,10 +715,10 @@ function dcApplyAliases(history) {
         if (keyState.day === day) return keyState;
         var saved = null;
         try { saved = JSON.parse(localStorage.getItem(KEYS_KEY)); } catch (e) { saved = null; }
-        // dc: key → id 跨天沿用（身份主键是 profile，这里只是没有 profile 时的兜底）
-        keyState = (saved && saved.map)
+        // dc: 匿名 key 按 UTC 日轮换：日界后 key→id 映射清空，新 key 发新 id；id 计数器跨天延续，避免撞号
+        keyState = (saved && saved.day === day && saved.map)
             ? { day: day, next: saved.next || 0, map: saved.map }
-            : { day: day, next: 0, map: {} };
+            : { day: day, next: (saved && saved.next) || 0, map: {} };
         return keyState;
     }
     function saveKeyState() {
@@ -827,7 +825,7 @@ function dcApplyAliases(history) {
         el.textContent = msg;
         el.style.cssText =
             'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:100000;' +
-            'background:#1a1e26;color:#e8eaee;border:1px solid #4a9eff;border-radius:8px;' +
+            'background:var(--panel-head,#1a1e26);color:var(--text,#e8eaee);border:1px solid var(--accent,#4a9eff);border-radius:8px;' +
             'padding:6px 14px;font:12px system-ui,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.5)';
         document.documentElement.appendChild(el);
         setTimeout(function () { el.remove(); }, 1800);
@@ -948,7 +946,8 @@ function dcApplyAliases(history) {
         var out = [];
         for (var i = 0; i < TOP_N; i++) {
             var nameEl = rows[i].querySelector('.rank-name');
-            var name = nameEl ? nameEl.textContent.trim() : ('#' + (i + 1));
+            var name = nameEl ? dcShowName(nameEl.textContent.trim()) : '';
+            if (!name) name = '匿名';
             var pts = num(rows[i].querySelector('.rank-pts'));
             if (isNaN(pts)) return null;
             out.push({ name: name, pts: pts });
@@ -980,7 +979,7 @@ function dcApplyAliases(history) {
                     };
                 });
                 var newest = arr[arr.length - 1];
-                if (newest && newest.n) lastNames = newest.n.slice();
+                if (newest && newest.n) lastNames = newest.n.map(function (x) { return dcShowName(x); });
             }
         }
 
@@ -1000,7 +999,6 @@ function dcApplyAliases(history) {
             }
             return { t: e.t, p: e.snap.map(function (r) { return r.pts; }) };
         });
-        arr = dcApplyAliases(arr);
         memHistory = arr;
         return memHistory;
     }
@@ -1448,7 +1446,7 @@ function dcApplyAliases(history) {
             // 横线：不超出绘图区（竖线范围）
             if (y >= padT - 0.5 && y <= padT + plotH + 0.5) {
                 var isZero = opts.highlightZero && Math.abs(tv) < 1e-9;
-                ctx.strokeStyle = isZero ? 'rgba(74,158,255,.6)' : 'rgba(255,255,255,.08)';
+                ctx.strokeStyle = isZero ? dcCv('grid-zero') : dcCv('grid');
                 ctx.lineWidth = isZero ? 1.5 : 1;
                 ctx.beginPath();
                 ctx.moveTo(padL, y);
@@ -1458,7 +1456,7 @@ function dcApplyAliases(history) {
             // 文本：越界超过半个字高就隐藏；同轴文本至少间隔 14px
             if (y < padT - 6 || y > padT + plotH + 6) return;
             if (Math.abs(y - lastTextY) < 14) return;
-            ctx.fillStyle = opts.highlightZero && Math.abs(tv) < 1e-9 ? '#e8eaee' : '#8b93a3';
+            ctx.fillStyle = opts.highlightZero && Math.abs(tv) < 1e-9 ? dcCv('text') : dcCv('muted');
             var labTxt = labels[ti];
             // ★ dc: 桌面端（padL=52）始终水平；手机端只要这条轴出现 4 字以上标签，
             //   整条轴全部斜排，避免长短标签混排时基线/间距不齐。
@@ -1483,18 +1481,13 @@ function dcApplyAliases(history) {
     // dc: 拉服务端汇总的引擎事件；失败就静默，不影响主图
     function loadEngineEvents() {
         try {
-            fetch('api/engine-events', { cache: 'no-store' }).then(function (r) {
+            fetch('/api/engine-events', { cache: 'no-store' }).then(function (r) {
                 if (!r.ok) throw new Error('HTTP ' + r.status);
                 return r.json();
             }).then(function (j) {
                 if (!j || !j.ok) return;
                 engineEvents = Array.isArray(j.events) ? j.events : [];
                 engineInfo = j.info || null;
-                var stale = !engineInfo || !engineInfo.checkedAt || (Date.now() - Number(engineInfo.checkedAt) > 10 * 60e3);
-                if (stale && Date.now() > (loadEngineEvents._retryUntil || 0)) {
-                    loadEngineEvents._retryUntil = Date.now() + 60e3;
-                    setTimeout(function () { loadEngineEvents(); }, 8000);
-                }
                 if (lastRenderHistory && lastRenderHistory.length) render(lastRenderHistory);
             }).catch(function () { /* 服务端未启用该接口时保持无标记 */ });
         } catch (e) { /* ignore */ }
@@ -1511,7 +1504,7 @@ function dcApplyAliases(history) {
             var x = xAt(tt);
             if (!isFinite(x) || x < padL - 1 || x > padL + plotW + 1) continue;
             var native = ev.kind === 'native';
-            var color = native ? 'rgba(80,170,220,0.78)' : 'rgba(224,164,58,0.88)';
+            var color = native ? dcRgba('engine-native', 0.78) : dcRgba('engine-upstream', 0.88);
             ctx.save();
             ctx.strokeStyle = color;
             ctx.lineWidth = 1;
@@ -1551,6 +1544,53 @@ function dcApplyAliases(history) {
         if (nat) return "引擎 " + nat + " · native 就绪";
         return up ? "引擎 上游" + up : "";
     }
+    // dc: 匿名用户图像最多只保留当前 UTC 日：旧版跨天合并过的匿名 id 可能有更早的点，
+    //     渲染前把非当前 UTC 日的匿名点置空（返回浅拷贝，不改动 lastRenderHistory）。
+    function dcFilterAnonHistory(history) {
+        if (!history || !history.length) return history;
+        var today = utcDay(Date.now());
+        var names = {};
+        try {
+            var savedNames = loadIdNames() || {};
+            for (var sid in savedNames) names[sid] = savedNames[sid];
+        } catch (e) {}
+        var last = history[history.length - 1];
+        if (last && last.i) {
+            for (var k = 0; k < last.i.length && k < lastNames.length; k++) {
+                if (lastNames[k]) names[last.i[k]] = lastNames[k];
+            }
+        }
+        var anonCache = {};
+        function isAnonId(id) {
+            if (anonCache[id] != null) return anonCache[id];
+            return (anonCache[id] = isAnonName(names[id] || ''));
+        }
+        var changed = false;
+        var out = new Array(history.length);
+        for (var n = 0; n < history.length; n++) {
+            var e = history[n];
+            if (!e || !Array.isArray(e.i) || utcDay(e.t) === today) { out[n] = e; continue; }
+            var copy = null;
+            for (var j = 0; j < e.i.length; j++) {
+                var id = e.i[j];
+                if (id == null || !isAnonId(id)) continue;
+                if (!copy) {
+                    copy = {};
+                    for (var f in e) copy[f] = e[f];
+                    if (Array.isArray(e.p)) copy.p = e.p.slice();
+                    if (Array.isArray(e.w)) copy.w = e.w.slice();
+                    if (Array.isArray(e.r)) copy.r = e.r.slice();
+                }
+                if (copy.p && j < copy.p.length) copy.p[j] = null;
+                if (copy.w && j < copy.w.length) copy.w[j] = null;
+                if (copy.r && j < copy.r.length) copy.r[j] = null;
+            }
+            if (copy) changed = true;
+            out[n] = copy || e;
+        }
+        return changed ? out : history;
+    }
+
     function drawChart(canvas, history) {
         if (!canvas) return;
         var ctx = canvas.getContext('2d');
@@ -1572,12 +1612,13 @@ function dcApplyAliases(history) {
         if (viewMode === 'rate') padT += 14;   // dc: 顶部留一条给峰值数字
         var plotW = W - padL - padR;
         history = dcThinHistory(history, plotW);   // dc: 按密度抽稀展示（降低重绘负载）
+        history = dcFilterAnonHistory(history);    // dc: 匿名用户只画当前 UTC 日
         var plotH = H - padT - padB;
 
         ctx.clearRect(0, 0, W, H);
 
         if (history.length < 2) {
-            ctx.fillStyle = '#8b93a3';
+            ctx.fillStyle = dcCv('muted');
             ctx.font = '12px system-ui, sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
@@ -1630,12 +1671,20 @@ function dcApplyAliases(history) {
             if (vT1 < vT0 + 60e3) vT1 = vT0 + 60e3; // 至少 1 分钟
         }
 
+        // dc: 「查看当前UTC日」视图：固定为当前 UTC 日的 24 小时窗口（本地 08:00 至次日 08:00）
+        if (dcUtcDayView && viewMode !== 'bars' && viewMode !== 'pie') {
+            var dcTodayStart = Math.floor(Date.now() / 86400000) * 86400000;
+            vT0 = dcTodayStart;
+            vT1 = dcTodayStart + 86400000;
+            viewSpanMs = 86400000;
+        }
+
         // ★时间轴记录点：左把手钉在记下的那个时刻上，右端照常跟随最新数据。
         //   区间柱有自己的窗口记忆、积分分布没有时间轴，这两个模式不受影响。
         //   存档按「两组 × 榜单」共用（见 leftMarkSlot），每次绘制都按当前组取对应那一格：
         //   本次会话里拖左把手只写进 leftMarkTemp，不落盘，刷新网页才回到存档值。
         leftMarkT = null;
-        if (viewMode !== 'bars' && viewMode !== 'pie') {
+        if (!dcUtcDayView && viewMode !== 'bars' && viewMode !== 'pie') {
             var lmSlot = leftMarkSlotNow();
             var lmStored = loadLeftMark(viewMode, scopeMode);
             // 存下的时刻已经贴着最新数据（没有可看的跨度）→ 只作废这一格
@@ -1692,7 +1741,7 @@ function dcApplyAliases(history) {
         //   两段之间画一条竖线分界，刻度也按「左段 / 右段」各自生成。
         //   只对增速图生效；其他模式仍是纯线性时间轴。
         var RECENT_WIN = 3600e3;
-        var recentPct = (viewMode === 'rate') ? (CONFIG.RATE_RECENT_WIDTH_PCT || 0) : 0;
+        var recentPct = (viewMode === 'rate' && !dcUtcDayView) ? (CONFIG.RATE_RECENT_WIDTH_PCT || 0) : 0;
         var recentT0 = t1 - RECENT_WIN;                 // 分界时刻
         var rateSplit = (recentPct > 0.01 && span > RECENT_WIN + 60e3);
         var splitX = 0;
@@ -1758,6 +1807,20 @@ function dcApplyAliases(history) {
         if (viewMode === 'rate' || viewMode === 'ratio' || viewMode === 'global') {
             drawEngineMarks(ctx, padL, padT, plotW, plotH, xAt, viewT0, viewT1);
         }
+        // dc: 「查看当前UTC日」心电图视图：在当前最新数据末尾画一条竖线
+        if (dcUtcDayView && viewMode !== 'bars' && viewMode !== 'pie' && viewMode !== 'activity') {
+            var dcNowX = xAt(tMax);
+            if (isFinite(dcNowX)) {
+                ctx.save();
+                ctx.strokeStyle = dcCv('divider-58');
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(dcNowX + 0.5, padT);
+                ctx.lineTo(dcNowX + 0.5, padT + plotH);
+                ctx.stroke();
+                ctx.restore();
+            }
+        }
         renderStatsPanel();
     }
 
@@ -1774,6 +1837,14 @@ function dcApplyAliases(history) {
         var splitX = split ? opts.splitX : 0;
         var splitT = split ? opts.splitT : t1;
         var olderPx = split ? opts.olderPx : plotW;
+
+        // dc: 心电图视角（UTC日）。分界线右侧是前一天数据映射 +24h 画出来的，
+        //     时间标签要减一天才是真实时间；左侧是当天，照原样显示。
+        var dcAxisEcg = !!dcUtcDayView && !split;
+        var dcAxisTNow = history.length ? history[history.length - 1].t : 0;
+        function dcAxisReal(ts) {
+            return (dcAxisEcg && ts > dcAxisTNow) ? ts - DAY : ts;
+        }
 
         function txAt(ts) { return padL + ((ts - t0) / span) * plotW; }
         // 左半区（更早数据）用的坐标映射：与 xAt 的左段一致
@@ -1798,7 +1869,7 @@ function dcApplyAliases(history) {
                 var stepDays = 1;
                 if (dayTicks.length > 10) stepDays = Math.ceil(dayTicks.length / 10);
                 for (var i = 0; i < dayTicks.length; i += stepDays) {
-                    midTicks.push({ t: dayTicks[i], label: fmtDay(dayTicks[i]), align: 'center' });
+                    midTicks.push({ t: dayTicks[i], label: fmtDay(dcAxisReal(dayTicks[i])), align: 'center' });
                 }
             } else {
                 var stepH = 1, hours = olderSpan / HOUR;
@@ -1814,7 +1885,7 @@ function dcApplyAliases(history) {
                 while (ct <= splitT) {
                     var hh = new Date(ct).getHours();
                     if (hh % stepH === 0) {
-                        midTicks.push({ t: ct, label: fmtHour(ct), align: 'center' });
+                        midTicks.push({ t: ct, label: fmtHour(dcAxisReal(ct)), align: 'center' });
                     }
                     ct += HOUR;
                 }
@@ -1876,7 +1947,7 @@ function dcApplyAliases(history) {
 
         // dc: 下面要 measureText 算间距，先把字体设好
         ctx.font = '10px system-ui, sans-serif';
-        var dcFirstLabel = fmtDayTime(t0);
+        var dcFirstLabel = fmtDayTime(dcAxisReal(t0));
         finalTicks.push({ t: t0, label: dcFirstLabel, align: 'left' });
         lastPix2 = txAt(t0) + ctx.measureText(dcFirstLabel).width + 8;
 
@@ -1893,7 +1964,7 @@ function dcApplyAliases(history) {
         // dc: 右端时刻标签先算出来，紧挨着它的近一小时刻度就别画了（否则叠字）
         var dcEdgeLabel = split
             ? ('0' + new Date(t1).getHours()).slice(-2) + ':' + ('0' + new Date(t1).getMinutes()).slice(-2)
-            : fmtDayTime(t1);
+            : fmtDayTime(dcAxisReal(t1));
         var dcEdgeW = ctx.measureText(dcEdgeLabel).width;
         // dc: 最近一小时只标两个时刻：分界点（一小时前）与最新时刻，中间不再画其他时间标记
         if (split) {
@@ -1920,7 +1991,7 @@ function dcApplyAliases(history) {
         ctx.textBaseline = 'top';
         // ★ 6/12/18 点细竖线
         if (hourMarks.length) {
-            ctx.strokeStyle = 'rgba(255,255,255,.03)';
+            ctx.strokeStyle = dcCv('grid-soft');
             ctx.beginPath();
             hourMarks.forEach(function (ts) {
                 var tx = txAt(ts);
@@ -1931,13 +2002,13 @@ function dcApplyAliases(history) {
         }
         finalTicks.forEach(function (tk) {
             var tx = (tk.px != null) ? tk.px : txAt(tk.t);
-            ctx.strokeStyle = 'rgba(255,255,255,.06)';
+            ctx.strokeStyle = dcCv('grid-2');
             ctx.beginPath();
             ctx.moveTo(tx, padT);
             ctx.lineTo(tx, padT + plotH);
             ctx.stroke();
 
-            ctx.fillStyle = '#8b93a3';
+            ctx.fillStyle = dcCv('muted');
             ctx.textAlign = tk.align;
             ctx.fillText(tk.label, tx, H - padB + 4);
         });
@@ -1945,7 +2016,7 @@ function dcApplyAliases(history) {
         // ---- 分界竖线：最近 1 小时的左沿（画在绘图区内部，顶端标注说明）----
         if (split) {
             ctx.save();
-            ctx.strokeStyle = 'rgba(232,234,238,.5)';
+            ctx.strokeStyle = dcCv('divider-50');
             ctx.lineWidth = 1;
             ctx.setLineDash([4, 3]);
             ctx.beginPath();
@@ -1967,7 +2038,7 @@ function dcApplyAliases(history) {
             if (bx + boxW > padL + plotW - 2) bx = splitX - 4 - boxW;
             if (bx < padL + 2) bx = padL + 2;
 
-            ctx.fillStyle = 'rgba(18,21,27,.72)';
+            ctx.fillStyle = dcCv('zoom-bg');
             ctx.beginPath();
             var r = 3;
             ctx.moveTo(bx + r, by);
@@ -1982,9 +2053,46 @@ function dcApplyAliases(history) {
             ctx.closePath();
             ctx.fill();
 
-            ctx.fillStyle = '#4a9eff';
+            ctx.fillStyle = dcCv('accent');
             ctx.textAlign = 'left';
             ctx.fillText(lbl, bx + lpadX, by + lpadY);
+            ctx.restore();
+        }
+
+        // dc: 心电图视角：分界线在界面中间时，在分界线左右标出各自日期
+        if (dcAxisEcg && dcAxisTNow >= t0 && dcAxisTNow <= t1) {
+            var dcDivX = xAt(dcAxisTNow);
+            ctx.save();
+            ctx.font = 'bold 9px system-ui, sans-serif';
+            ctx.textBaseline = 'top';
+            var dcLeftDate = fmtDay(dcAxisTNow);
+            var dcRightDate = fmtDay(dcAxisTNow - DAY);
+            var dcPadX = 4, dcBoxH = 13, dcBoxY = padT + 4;
+            var dcLw = ctx.measureText(dcLeftDate).width + dcPadX * 2;
+            var dcRw = ctx.measureText(dcRightDate).width + dcPadX * 2;
+            if (dcDivX - 4 - dcLw > padL + 2 && dcDivX + 4 + dcRw < padL + plotW - 2) {
+                function dcAxisTag(bx, bw, txt, color) {
+                    ctx.fillStyle = dcCv('zoom-bg');
+                    ctx.beginPath();
+                    var rr = 3;
+                    ctx.moveTo(bx + rr, dcBoxY);
+                    ctx.lineTo(bx + bw - rr, dcBoxY);
+                    ctx.quadraticCurveTo(bx + bw, dcBoxY, bx + bw, dcBoxY + rr);
+                    ctx.lineTo(bx + bw, dcBoxY + dcBoxH - rr);
+                    ctx.quadraticCurveTo(bx + bw, dcBoxY + dcBoxH, bx + bw - rr, dcBoxY + dcBoxH);
+                    ctx.lineTo(bx + rr, dcBoxY + dcBoxH);
+                    ctx.quadraticCurveTo(bx, dcBoxY + dcBoxH, bx, dcBoxY + dcBoxH - rr);
+                    ctx.lineTo(bx, dcBoxY + rr);
+                    ctx.quadraticCurveTo(bx, dcBoxY, bx + rr, dcBoxY);
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.fillStyle = color;
+                    ctx.textAlign = 'left';
+                    ctx.fillText(txt, bx + dcPadX, dcBoxY + 2);
+                }
+                dcAxisTag(dcDivX - 4 - dcLw, dcLw, dcLeftDate, dcCv('accent'));
+                dcAxisTag(dcDivX + 4, dcRw, dcRightDate, dcCv('muted'));
+            }
             ctx.restore();
         }
     }
@@ -2185,6 +2293,20 @@ function dcApplyAliases(history) {
         var people = {};
         var lastSnap = history[history.length - 1];
 
+        // dc: 「查看当前UTC日」心电图：前一天点映射到当天 24 小时窗口，当天数据覆盖前一天；
+        //     只有 积分（pts）和 增速（rate）这两张按人画线的图生效
+        var dcEcgOn = !!dcUtcDayView && (viewMode === 'pts' || viewMode === 'rate');
+        var dcEcgDay = 86400000;
+        var dcEcgToday = Math.floor(Date.now() / dcEcgDay) * dcEcgDay;
+        var dcEcgPrev = dcEcgToday - dcEcgDay;
+        var tEcgNow = history.length ? history[history.length - 1].t : 0;
+        function dcEcgDt(t) {
+            if (!dcEcgOn) return t;
+            if (t >= dcEcgToday && t < dcEcgToday + dcEcgDay) return t;
+            if (t >= dcEcgPrev && t < dcEcgToday) return t + dcEcgDay;
+            return null;
+        }
+
         history.forEach(function (entry, idx) {
             if (!entry.i) return;
             var seenIdSnap = {};
@@ -2216,7 +2338,9 @@ function dcApplyAliases(history) {
                     x: entry.x ? 1 : 0,
                     xw: entry.xw ? 1 : 0,
                     xr: entry.xr ? 1 : 0,
-                    nf: entry.nf ? 1 : 0     // 跨天标记（匿名用户跨天要断线）
+                    nf: entry.nf ? 1 : 0,    // 跨天标记（匿名用户跨天要断线）
+                    dt: dcEcgDt(entry.t),
+                    dcLayer: dcEcgOn ? (entry.t >= dcEcgToday ? 'cur' : (entry.t >= dcEcgPrev ? 'prev' : '')) : ''
                 });
                 people[id].lastRank = k + 1;
             }
@@ -2224,7 +2348,7 @@ function dcApplyAliases(history) {
 
         var ids = Object.keys(people).map(Number);
         if (!ids.length) {
-            ctx.fillStyle = '#8b93a3';
+            ctx.fillStyle = dcCv('muted');
             ctx.font = '11px system-ui, sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
@@ -2249,7 +2373,7 @@ function dcApplyAliases(history) {
         });
 
         if (!ids.length) {
-            ctx.fillStyle = '#8b93a3';
+            ctx.fillStyle = dcCv('muted');
             ctx.font = '11px system-ui, sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
@@ -2370,93 +2494,75 @@ function dcApplyAliases(history) {
                     }
                 }
 
-                // ★ 前后各 N 小时的加权窗口（三角核的平方：中心权重 1，向两边衰减到 0）。
-                //   平滑窗口长度可配置；默认 4h 总宽 = 前后各 2h。
-                //   引擎隔离模式只使用同一引擎段内的采样，段边界处不跨段平均。
-                var _rateCfg = dcRateSettings();
-                var _smoothMode = _rateCfg.mode || 'current';
-                var WIN_HALF_MS = Math.max(0, (_rateCfg.windowMs || 4 * 3600e3) / 2);
+                // ★ 前后各 2 小时的加权窗口（三角核的平方：中心权重 1，向两边衰减到 0）。
+                //   最近的 1 小时例外：这一段右边没有未来数据，中心窗口会退化成单边、
+                //   把最新点压平看不出反应，所以直接给原始值。
+                var WIN_HALF_MS = 2 * 3600e3;
                 var RAW_RECENT_MS = 3600e3;
                 var tLast = arr[arr.length - 1].t;
-                var _segOf = function (t) {
-                    return _smoothMode === 'engine' ? dcEngineSegAt(t) : '';
+
+                // 每段（相邻两点之间）先折成「分/分钟」作为加权样本。
+                // 用 valsUse：豁免用户的补分段已被压回局部节奏，不会把窗口整体抬高。
+                var segs = [];
+                for (var qs = 1; qs < arr.length; qs++) {
+                    if (arr[qs].v == null || arr[qs - 1].v == null) continue;
+                    if (valsUse[qs] == null || valsUse[qs - 1] == null) continue;
+                    if (arr[qs].t - arr[qs - 1].t > CONFIG.DASH_GAP_MS) continue;   // 跨缺口
+                    var dtS = (arr[qs].t - arr[qs - 1].t) / 60000;
+                    if (!(dtS > 0)) continue;
+                    var rs = (valsUse[qs] - valsUse[qs - 1]) / dtS;
+                    if (!(rs >= 0)) continue;                                        // 清榜/回退
+                    if (badStep[qs]) continue;                                        // 只跳过孤立补分/错配尖峰
+                    segs.push({ m: (arr[qs].t + arr[qs - 1].t) / 2, r: rs });
+                }
+                var wAt = function (d) {
+                    var wg = 1 - d / WIN_HALF_MS;
+                    return wg > 0 ? wg * wg : 0;
                 };
 
-                if (_smoothMode === 'off') {
-                    // 不平滑：直接用原始分段速率，并保留孤立补分过滤。
-                    for (var oi = 0; oi < arr.length; oi++) {
-                        arr[oi].dcSeg = null;
-                        out[oi] = (oi > 0 && perMinArr[oi] != null && !badStep[oi] && perMinArr[oi] >= 0)
-                            ? perMinArr[oi] : null;
-                    }
-                } else {
-                    // 每段（相邻两点之间）先折成「分/分钟」作为加权样本。
-                    // 用 valsUse：豁免用户的补分段已被压回局部节奏，不会把窗口整体抬高。
-                    var segs = [];
-                    for (var qs = 1; qs < arr.length; qs++) {
-                        if (arr[qs].v == null || arr[qs - 1].v == null) continue;
-                        if (valsUse[qs] == null || valsUse[qs - 1] == null) continue;
-                        if (arr[qs].t - arr[qs - 1].t > CONFIG.DASH_GAP_MS) continue;   // 跨缺口
-                        var dtS = (arr[qs].t - arr[qs - 1].t) / 60000;
-                        if (!(dtS > 0)) continue;
-                        var rs = (valsUse[qs] - valsUse[qs - 1]) / dtS;
-                        if (!(rs >= 0)) continue;                                        // 清榜/回退
-                        if (badStep[qs]) continue;                                        // 只跳过孤立补分/错配尖峰
-                        var _midS = (arr[qs].t + arr[qs - 1].t) / 2;
-                        segs.push({ m: _midS, r: rs, seg: _segOf(_midS) });
-                    }
-                    var wAt = function (d) {
-                        var wg = 1 - d / WIN_HALF_MS;
-                        return wg > 0 ? wg * wg : 0;
-                    };
+                var prevValidT = null;
+                var slo = 0, shi = 0;
+                for (var i = 0; i < arr.length; i++) {
+                    // 窗口指针只向前推进（segs 已按时间升序）
+                    while (slo < segs.length && segs[slo].m < arr[i].t - WIN_HALF_MS) slo++;
+                    while (shi < segs.length && segs[shi].m <= arr[i].t + WIN_HALF_MS) shi++;
+                    if (shi < slo) shi = slo;
 
-                    var prevValidT = null;
-                    var slo = 0, shi = 0;
-                    for (var i = 0; i < arr.length; i++) {
-                        // 窗口指针只向前推进（segs 已按时间升序）
-                        while (slo < segs.length && segs[slo].m < arr[i].t - WIN_HALF_MS) slo++;
-                        while (shi < segs.length && segs[shi].m <= arr[i].t + WIN_HALF_MS) shi++;
-                        if (shi < slo) shi = slo;
+                    if (arr[i].v == null) { out[i] = null; continue; }
+                    // ★ 数据缺口 > 3 小时：缺口后第一个增速值被稀释（增量摊到整段缺口上），
+                    //   置空不画，改由虚线直接跨接缺口两端
+                    if (prevValidT != null && arr[i].t - prevValidT > CONFIG.DASH_GAP_MS) {
+                        out[i] = null;
+                        prevValidT = arr[i].t;
+                        continue;
+                    }
 
-                        var _pointSeg = _segOf(arr[i].t);
-                        arr[i].dcSeg = _pointSeg;
-                        if (arr[i].v == null) { out[i] = null; continue; }
-                        // ★ 数据缺口 > 3 小时：缺口后第一个增速值被稀释（增量摊到整段缺口上），
-                        //   置空不画，改由虚线直接跨接缺口两端
-                        if (prevValidT != null && arr[i].t - prevValidT > CONFIG.DASH_GAP_MS) {
+                    if (arr[i].t > tLast - RAW_RECENT_MS) {
+                        // —— 最新 1 小时（近一小时放大）：始终用未经平滑/容差/补分压缩的原始相邻差值 ——
+                        var pv = (i > 0) ? arr[i - 1].v : null;
+                        var cv = arr[i].v;
+                        var dtMinR = (i > 0) ? (arr[i].t - arr[i - 1].t) / 60000 : 0;
+                        if (pv == null || cv == null || !(dtMinR > 0)) {
                             out[i] = null;
                             prevValidT = arr[i].t;
                             continue;
                         }
-
-                        if (arr[i].t > tLast - RAW_RECENT_MS) {
-                            // —— 最新 1 小时：原始值，不做加权 ——
-                            if (badStep[i]) { out[i] = null; prevValidT = arr[i].t; continue; }
-                            var pv = (i > 0) ? valsUse[i - 1] : null;
-                            var cv = valsUse[i];
-                            var dtMinR = (i > 0) ? (arr[i].t - arr[i - 1].t) / 60000 : 0;
-                            if (pv == null || cv == null || !(dtMinR > 0)) {
-                                out[i] = null;
-                                prevValidT = arr[i].t;
-                                continue;
-                            }
-                            out[i] = (cv - pv) / dtMinR;
-                            if (!(out[i] > 0)) out[i] = null;
-                            // 孤立尖峰已由 badStep 剔除；连续高速保留（方便看出 4000+/分的行情）
-                        } else {
-                            // —— 更早的点：前后 N 小时加权平均；引擎隔离模式只取同一段 ——
-                            var num = 0, den = 0;
-                            for (var s = slo; s < shi; s++) {
-                                if (segs[s].seg !== _pointSeg) continue;
-                                var wSeg = wAt(Math.abs(segs[s].m - arr[i].t));
-                                if (wSeg <= 0) continue;
-                                num += segs[s].r * wSeg;
-                                den += wSeg;
-                            }
-                            out[i] = den > 0 ? (num / den) : null;
+                        out[i] = (cv - pv) / dtMinR;
+                        if (!(out[i] > 0)) out[i] = null;
+                    } else {
+                        // —— 更早的点：前后 2 小时加权平均 ——
+                        var num = 0, den = 0;
+                        for (var s = slo; s < shi; s++) {
+                            var wSeg = wAt(Math.abs(segs[s].m - arr[i].t));
+                            if (wSeg <= 0) continue;
+                            num += segs[s].r * wSeg;
+                            den += wSeg;
                         }
-                        prevValidT = arr[i].t;
+                        out[i] = den > 0 ? (num / den) : null;
                     }
+                    // ★ 极值兜底：超过该用户中位增速 10 倍、且绝对值 >5000 的单点 → 置空
+                    // ★ dc: 孤立尖峰已由 badStep 剔除；不再按中位增速倍数砍持续高速，避免 4000+/分被抹掉
+                    prevValidT = arr[i].t;
                 }
 
                 for (var j = 0; j < arr.length; j++) {
@@ -2469,7 +2575,12 @@ function dcApplyAliases(history) {
         ids.forEach(function (id) {
             people[id].pts.forEach(function (p) {
                 if (p.v == null) return;
-                if (p.t < curViewT0 || p.t > curViewT1) return;
+                if (dcEcgOn) {
+                    if (p.dt == null) return;
+                    // 前一天的曲线只保留最新数据右侧还没被覆盖的部分
+                    if (p.dcLayer === 'prev' && p.dt <= tEcgNow) return;
+                    if (p.dt < curViewT0 || p.dt > curViewT1) return;
+                } else if (p.t < curViewT0 || p.t > curViewT1) return;
                 allVals.push(p.v);
             });
         });
@@ -2509,7 +2620,7 @@ function dcApplyAliases(history) {
             rateUseComp = rateDataMax > RATE_COMPTOP;
             rateLogTopH = rateUseLog
                 ? plotH * Math.min(0.16, Math.max(0.06, dcNeed * 0.45)) : 0;   // dc: 对数段收紧，别把顶端拉开
-            rateSubH = plotH - rateLogTopH; window.__dcRateAxis = { max: Math.round(rateDataMax), log: rateUseLog, logTopH: Math.round(rateLogTopH), plotH: Math.round(plotH) };   // dc: 调试
+            rateSubH = plotH - rateLogTopH;
             rateCompH = rateUseComp ? rateSubH * RATE_COMP_PCT : rateSubH;
         } else {
             minV = Math.min.apply(null, allVals);
@@ -2546,8 +2657,7 @@ function dcApplyAliases(history) {
         // ★ 纯数据层平滑（局部中位数 + 全平台均值抹平）
         ids.forEach(function (id) {
             var arr = people[id].pts;
-            var _rateCfg2 = dcRateSettings();
-            if (!RATE_SMOOTH_ENABLED || viewMode !== 'rate' || _rateCfg2.mode === 'off') {
+            if (!RATE_SMOOTH_ENABLED || viewMode !== 'rate') {
                 arr.forEach(function(p) { p.smoothKeep = true; p.smoothVal = p.v; });
                 return;
             }
@@ -2579,10 +2689,6 @@ function dcApplyAliases(history) {
             //      本点本身也在带外、中点也在带外 → 才是真的换平台。
             //   于是抖动会成段被抹平，而缓坡累积超过带宽后仍会自然开新平台、不会被吞成一条横线。
             for (var i = 0; i < n; i++) {
-                // 引擎隔离：段边界处强制换平台，前后引擎的数据不互相抹平
-                if (_rateCfg2.mode === 'engine' && i > 0 && arr[i].dcSeg !== arr[i - 1].dcSeg) {
-                    currentPid = -1;
-                }
                 var v = arr[i].v;
                 if (v == null) {
                     currentPid = -1;
@@ -2666,30 +2772,6 @@ function dcApplyAliases(history) {
             }
         });
 
-        // ★ 采样点展示间隔：只控制画点密度，平滑仍按完整采样序列计算
-        var _sampleCfg = dcRateSettings();
-        if (viewMode === 'rate') {
-            ids.forEach(function (id) {
-                var arr = people[id].pts;
-                if (!(_sampleCfg.sampleMs > 0)) {
-                    for (var z = 0; z < arr.length; z++) arr[z].dcRateShow = true;
-                    return;
-                }
-                var lastBucket = null;
-                for (var si = 0; si < arr.length; si++) {
-                    var sp = arr[si];
-                    sp.dcRateShow = true;
-                    if (sp.t == null) { lastBucket = null; continue; }
-                    var sb = Math.floor(sp.t / _sampleCfg.sampleMs);
-                    if (si > 0 && si < arr.length - 1 && sb === lastBucket) sp.dcRateShow = false;
-                    if (si === 0) sp.dcRateShow = true;
-                    if (si > 0 && _sampleCfg.mode === 'engine' && sp.dcSeg !== arr[si - 1].dcSeg) sp.dcRateShow = true;
-                    if (sp.dcRateShow) lastBucket = sb;
-                }
-                if (arr.length) arr[arr.length - 1].dcRateShow = true;
-            });
-        }
-
         // ★ 纵轴：与分差模式共用同一套逻辑
         // 增速模式：分度值只有 .2k / .1k 两档，横线间距一致；1k 以下显示 0.xk；
         // 数据范围小到几十时统一改用整数刻度
@@ -2746,7 +2828,7 @@ function dcApplyAliases(history) {
             var yPeak = yAt(rateDataMax);
             var peakTxt = rateFmt(rateDataMax);
             ctx.save();
-            ctx.strokeStyle = 'rgba(74,158,255,.22)';
+            ctx.strokeStyle = dcCv('accent-22');
             ctx.lineWidth = 1;
             ctx.setLineDash([3, 3]);
             ctx.beginPath();
@@ -2754,7 +2836,7 @@ function dcApplyAliases(history) {
             ctx.lineTo(padL + plotW, yPeak);
             ctx.stroke();
             ctx.setLineDash([]);
-            ctx.strokeStyle = '#4a9eff';
+            ctx.strokeStyle = dcCv('accent');
             ctx.lineWidth = 1.5;
             ctx.beginPath();
             ctx.moveTo(padL - 3, yPeak);
@@ -2765,7 +2847,7 @@ function dcApplyAliases(history) {
             ctx.font = 'bold 10px system-ui, sans-serif';
             ctx.textAlign = 'right';
             ctx.textBaseline = 'middle';
-            ctx.fillStyle = '#4a9eff';
+            ctx.fillStyle = dcCv('accent');
             ctx.fillText(peakTxt, padL - 6, Math.max(8, padT - 12));
             ctx.textAlign = 'left';
             ctx.restore();
@@ -2775,9 +2857,20 @@ function dcApplyAliases(history) {
             var color = people[id].color || COLOR_A[0];
             var pts = people[id].pts;
 
+            var dcLayers = dcEcgOn ? ['prev', 'cur'] : [null];
+            dcLayers.forEach(function (layerName) {
+
             var firstIn = -1, lastIn = -1;
             for (var fi = 0; fi < pts.length; fi++) {
-                if (pts[fi].t >= curViewT0 && pts[fi].t <= curViewT1) {
+                var pfi = pts[fi];
+                if (dcEcgOn) {
+                    if (pfi.dcLayer !== layerName || pfi.dt == null) continue;
+                    if (layerName === 'prev' && pfi.dt <= tEcgNow) continue;
+                    if (pfi.dt >= curViewT0 && pfi.dt <= curViewT1) {
+                        if (firstIn < 0) firstIn = fi;
+                        lastIn = fi;
+                    }
+                } else if (pfi.t >= curViewT0 && pfi.t <= curViewT1) {
                     if (firstIn < 0) firstIn = fi;
                     lastIn = fi;
                 }
@@ -2786,6 +2879,12 @@ function dcApplyAliases(history) {
 
             var drawFrom = Math.max(0, firstIn - 1);
             var drawTo = Math.min(pts.length - 1, lastIn + 1);
+            if (dcEcgOn) {
+                while (drawFrom < firstIn && (pts[drawFrom].dcLayer !== layerName || pts[drawFrom].dt == null ||
+                        (layerName === 'prev' && pts[drawFrom].dt <= tEcgNow))) drawFrom++;
+                while (drawTo > lastIn && (pts[drawTo].dcLayer !== layerName || pts[drawTo].dt == null ||
+                        (layerName === 'prev' && pts[drawTo].dt <= tEcgNow))) drawTo--;
+            }
 
             // 画线
             ctx.save();
@@ -2799,8 +2898,8 @@ function dcApplyAliases(history) {
 
             var lastValid = null;   // { t, x, y } 上一个有效绘制点
             for (var i = drawFrom; i <= drawTo; i++) {
+                if (dcEcgOn && pts[i].dcLayer !== layerName) continue;
                 // ★ 手动清除/缺失的数据：跳过但不打断，前后正常点直接连起来
-                if (viewMode === 'rate' && pts[i].dcRateShow === false) continue;
                 if (pts[i].v == null) continue;
 
                 // ★ 断线判定
@@ -2809,6 +2908,7 @@ function dcApplyAliases(history) {
                     // 增速视图：只有「总分真的掉了」才断（清榜不动总分 → 曲线连续）
                     var prevPv = null;
                     for (var bk = i - 1; bk >= drawFrom; bk--) {
+                        if (dcEcgOn && pts[bk].dcLayer !== layerName) continue;
                         if (pts[bk].pv != null) { prevPv = pts[bk].pv; break; }
                     }
                     brk = !!(pts[i].x && prevPv != null && pts[i].pv != null && pts[i].pv < prevPv * 0.5);
@@ -2817,7 +2917,7 @@ function dcApplyAliases(history) {
                     brk = isBreakAt(pts[i], viewMode, scopeMode) ||
                           isCrossDayBreak(pts[i], anonSet[id]);
                 }
-                var x = xAt(pts[i].t);
+                var x = xAt(dcEcgOn ? pts[i].dt : pts[i].t);
                 var y = yAt(pts[i].smoothVal !== null ? pts[i].smoothVal : pts[i].v);
                 if (brk) {
                     // ★ 只在「上一点 → 本点」这一段断开：本点仍然要画出来，
@@ -2848,13 +2948,13 @@ function dcApplyAliases(history) {
             ctx.beginPath();
             var dots = 0;
             for (var j = firstIn; j <= lastIn; j++) {
+                if (dcEcgOn && pts[j].dcLayer !== layerName) continue;
                 if (!pts[j].smoothKeep) continue;
-                if (viewMode === 'rate' && pts[j].dcRateShow === false) continue;
                 if (pts[j].v == null) continue;
                 // ★ 断点/跨天断点不画圆点，避免留下孤立点
                 if (isBreakAt(pts[j], viewMode, scopeMode)) continue;
                 if (isCrossDayBreak(pts[j], anonSet[id])) continue;
-                var px = xAt(pts[j].t);
+                var px = xAt(dcEcgOn ? pts[j].dt : pts[j].t);
                 var py = yAt(pts[j].smoothVal !== null ? pts[j].smoothVal : pts[j].v);
                 ctx.moveTo(px + 1.8, py);
                 ctx.arc(px, py, 1.8, 0, Math.PI * 2);
@@ -2863,6 +2963,7 @@ function dcApplyAliases(history) {
             if (dots) ctx.fill();
 
             ctx.restore();
+            });
         });
     }
 
@@ -2876,7 +2977,7 @@ function dcApplyAliases(history) {
         var arr = [];
         for (var k = 0; k < src.length && k < entry.i.length; k++) {
             if (src[k] == null) continue;
-            arr.push({ v: src[k], id: entry.i[k], name: lastNames[k] });
+            arr.push({ v: src[k], id: entry.i[k], name: dcNameForId(entry.i[k], lastNames[k]) });
         }
         arr.sort(function (x, y) { return y.v - x.v; });
         return arr[rank - 1] || null;
@@ -2888,7 +2989,7 @@ function dcApplyAliases(history) {
         var h = lastRenderHistory || [];
         var lastE = h.length ? h[h.length - 1] : null;
         var hit = scopeRankedEntry(lastE, rank);
-        var nm = hit ? (hit.name || ('第' + rank + '名')) : (lastNames[rank - 1] || ('第' + rank + '名'));
+        var nm = hit ? dcNameForId(hit.id, hit.name) : (dcShowName(lastNames[rank - 1]) || ('第' + rank + '名'));
         if (hit && hit.id != null) {
             var r = loadRemarks()[hit.id];
             if (r && r.text) return { name: r.text, isRemark: true };
@@ -2902,15 +3003,49 @@ function dcApplyAliases(history) {
     function displayNameHtml(rank) {
         var info = displayNameInfo(rank);
         if (info.isRemark) {
-            return '<i style="font-style:italic;color:#e8c37a;">' + info.name + '</i>';
+            return '<i style="font-style:italic;color:var(--gold,#e8c37a);">' + info.name + '</i>';
         }
         return info.name;
+    }
+
+    // dc: 「查看当前UTC日」心电图共用：前一天点映射到当天 24 小时窗口，当天数据覆盖前一天
+    function dcEcgCtx(history) {
+        var day = 86400000;
+        var today = Math.floor(Date.now() / day) * day;
+        var prev = today - day;
+        var c = {
+            on: !!dcUtcDayView,
+            day: day,
+            today: today,
+            prev: prev,
+            tNow: history.length ? history[history.length - 1].t : 0
+        };
+        c.dt = function (t) {
+            if (!c.on) return t;
+            if (t >= c.today && t < c.today + day) return t;
+            if (t >= c.prev && t < c.today) return t + day;
+            return null;
+        };
+        c.layer = function (t) {
+            if (!c.on) return '';
+            if (t >= c.today) return 'cur';
+            if (t >= c.prev) return 'prev';
+            return '';
+        };
+        c.visible = function (t) {
+            var d = c.dt(t);
+            if (d == null) return false;
+            if (c.layer(t) === 'prev' && d <= c.tNow) return false;
+            return d >= curViewT0 && d <= curViewT1;
+        };
+        return c;
     }
 
     // ---------- 模式：分差 ----------
     function drawOneDiff(ctx, history, which, padL, padR, padT, padB, plotW, plotH, W, H, xAt) {
         var a = Math.min(diffFrom, diffTo);
         var b = Math.max(diffFrom, diffTo);
+        var dcEcg = dcEcgCtx(history);
 
         // ★ 分差改为「按 id 锚定」：先在最新一条快照里按当前榜单排序，取第 a / 第 b 位是谁，
         //   然后沿历史追这两个人的积分相减。这样中途名次交叉、互相反超时，
@@ -2953,7 +3088,7 @@ function dcApplyAliases(history) {
 
         // ★ 两个锚点就是同一个人（a、b 都超出当前榜单长度时常见）→ 直线 0，没有意义
         if (idA != null && idB != null && idA === idB) {
-            ctx.fillStyle = '#8b93a3';
+            ctx.fillStyle = dcCv('muted');
             ctx.font = '11px system-ui, sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
@@ -2979,25 +3114,33 @@ function dcApplyAliases(history) {
         lastDiffAnchor = { a: a, b: b, idA: idA, idB: idB };
 
         // ★ 计算图例统计数据（只基于当前窗口内的点）
+        // dc: 「查看当前UTC日」心电图：前一天映射到当天窗口，只统计可见部分；
+        //     「当前值 / 1小时前」优先取当天这一层，避免被前一天末尾段干扰
         var validVals = [];
+        var dcCurVals = [];
         for (var k = 0; k < vals.length; k++) {
             if (vals[k] === null) continue;
-            if (history[k].t < curViewT0 || history[k].t > curViewT1) continue; // 加这行
-            validVals.push({ t: history[k].t, v: vals[k] });
+            if (!dcEcg.visible(history[k].t)) continue;
+            var dk = dcEcg.dt(history[k].t);
+            validVals.push({ t: dk, v: vals[k] });
+            if (dcEcg.layer(history[k].t) === 'cur') dcCurVals.push({ t: dk, v: vals[k] });
         }
+        var statVals = (dcEcg.on && dcCurVals.length) ? dcCurVals : validVals;
 
 
 
-        // ★ Y 轴和最大最小值基于当前窗口内的点
+        // ★ Y 轴和最大最小值基于当前窗口内的点（UTC日心电图只取可见部分）
         var inWin = [];
         for (var wi = 0; wi < vals.length; wi++) {
             if (vals[wi] == null) continue;
-            if (history[wi].t < curViewT0 || history[wi].t > curViewT1) continue;
+            if (dcEcg.on) {
+                if (!dcEcg.visible(history[wi].t)) continue;
+            } else if (history[wi].t < curViewT0 || history[wi].t > curViewT1) continue;
             inWin.push(vals[wi]);
         }
         var all = inWin.length ? inWin : vals.filter(function (v) { return v !== null; });
         if (!all.length) {
-            ctx.fillStyle = '#8b93a3';
+            ctx.fillStyle = dcCv('muted');
             ctx.font = '11px system-ui, sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
@@ -3009,16 +3152,16 @@ function dcApplyAliases(history) {
         var rawMin = Math.min.apply(null, all);
 
         // ★ 图例统计（此时 rawMax / rawMin 已就绪）
-        if (validVals.length > 0) {
-            var currentDiff = validVals[validVals.length - 1].v;
+        if (statVals.length > 0) {
+            var currentDiff = statVals[statVals.length - 1].v;
 
-            var t1v = validVals[validVals.length - 1].t;
+            var t1v = statVals[statVals.length - 1].t;
             var oneHourAgo = t1v - 3600000;
             var pastDiff = null;
-            for (var k2 = validVals.length - 1; k2 >= 0; k2--) {
-                if (validVals[k2].t <= oneHourAgo) { pastDiff = validVals[k2].v; break; }
+            for (var k2 = statVals.length - 1; k2 >= 0; k2--) {
+                if (statVals[k2].t <= oneHourAgo) { pastDiff = statVals[k2].v; break; }
             }
-            if (pastDiff === null && validVals.length > 0) pastDiff = validVals[0].v;
+            if (pastDiff === null && statVals.length > 0) pastDiff = statVals[0].v;
 
             lastDiffStats = {
                 current: currentDiff,
@@ -3053,7 +3196,7 @@ function dcApplyAliases(history) {
         var tx2 = padL + 2;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'bottom';
-        ctx.fillStyle = '#a6adbb';
+        ctx.fillStyle = dcCv('text-2');
 
         function drawTitlePart(text, italic, color) {
             ctx.font = (italic ? 'italic ' : '') + '11px system-ui, sans-serif';
@@ -3061,55 +3204,71 @@ function dcApplyAliases(history) {
             ctx.fillText(text, tx2, ty2);
             tx2 += ctx.measureText(text).width;
         }
-        drawTitlePart('第 ' + a + ' 名 ', false, '#a6adbb');
-        drawTitlePart(infoA2.name, infoA2.isRemark, infoA2.isRemark ? '#e8c37a' : '#a6adbb');
-        drawTitlePart(' − 第 ' + b + ' 名 ', false, '#a6adbb');
-        drawTitlePart(infoB2.name, infoB2.isRemark, infoB2.isRemark ? '#e8c37a' : '#a6adbb');
+        drawTitlePart('第 ' + a + ' 名 ', false, dcCv('text-2'));
+        drawTitlePart(infoA2.name, infoA2.isRemark, infoA2.isRemark ? dcCv('gold') : dcCv('text-2'));
+        drawTitlePart(' − 第 ' + b + ' 名 ', false, dcCv('text-2'));
+        drawTitlePart(infoB2.name, infoB2.isRemark, infoB2.isRemark ? dcCv('gold') : dcCv('text-2'));
 
         // ★ 纵轴：与积分模式共用同一套逻辑；0 线金色高亮
         drawYAxisShared(ctx, padL, padT, plotW, plotH, minV, maxV, { highlightZero: true });
 
         var color = COLOR_UP;
         var xs = new Array(history.length);
-        for (var xi = 0; xi < history.length; xi++) xs[xi] = xAt(history[xi].t);
+        for (var xi = 0; xi < history.length; xi++) {
+            var dtx = dcEcg.dt(history[xi].t);
+            xs[xi] = xAt(dtx != null ? dtx : history[xi].t);
+        }
 
         // ★ 窗口内首尾索引，前后各多画一个窗口外点
-        var firstIn = -1, lastIn = -1;
-        for (var fi = 0; fi < history.length; fi++) {
-            if (history[fi].t >= curViewT0 && history[fi].t <= curViewT1) {
+        // dc: 「查看当前UTC日」心电图：前一天点映射到当天同位置，当天数据覆盖前一天；
+        //     分层画线，前一天只画尚未被当天覆盖的末尾段（dt > 当前时刻）
+        var diffAnon = false;
+        (function () {
+            var snap = history[history.length - 1];
+            if (!snap || !snap.i) return;
+            var infoA = displayNameInfo(a), infoB = displayNameInfo(b);
+            diffAnon = isAnonName(infoA.name) || isAnonName(infoB.name);
+        })();
+        var dcLayers = dcEcg.on ? ['prev', 'cur'] : [null];
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(padL, padT, plotW, plotH);
+        ctx.clip();
+
+        dcLayers.forEach(function (layerName) {
+            var firstIn = -1, lastIn = -1;
+            for (var fi = 0; fi < history.length; fi++) {
+                if (dcEcg.on) {
+                    if (dcEcg.layer(history[fi].t) !== layerName) continue;
+                    var dfi = dcEcg.dt(history[fi].t);
+                    if (dfi == null) continue;
+                    if (layerName === 'prev' && dfi <= dcEcg.tNow) continue;
+                    if (dfi < curViewT0 || dfi > curViewT1) continue;
+                } else if (history[fi].t < curViewT0 || history[fi].t > curViewT1) continue;
                 if (firstIn < 0) firstIn = fi;
                 lastIn = fi;
             }
-        }
+            if (firstIn < 0) return;
 
-        if (firstIn >= 0) {
             var drawFrom = Math.max(0, firstIn - 1);
             var drawTo = Math.min(history.length - 1, lastIn + 1);
-
-            // ★ 开启裁剪，限制线条在绘图区内
-            ctx.save();
-            ctx.beginPath();
-            ctx.rect(padL, padT, plotW, plotH);
-            ctx.clip();
 
             // --- 画线 ---
             ctx.strokeStyle = color;
             ctx.lineWidth = 2;
             ctx.beginPath();
-            // ★ 分差的双一方：任一方是匿名用户，跨天就要断（key 每天轮换）
-            var diffAnon = false;
-            (function () {
-                var snap = history[history.length - 1];
-                if (!snap || !snap.i) return;
-                var infoA = displayNameInfo(a), infoB = displayNameInfo(b);
-                diffAnon = isAnonName(infoA.name) || isAnonName(infoB.name);
-            })();
-
             var lastValid = null;
             for (var i = drawFrom; i <= drawTo; i++) {
                 var val = vals[i];
                 // ★ 缺失/被清除的数据：跳过但不打断，前后正常点直接连起来
                 if (val === null) continue;
+                if (dcEcg.on) {
+                    if (dcEcg.layer(history[i].t) !== layerName) continue;
+                    var dti = dcEcg.dt(history[i].t);
+                    if (dti == null) continue;
+                    if (layerName === 'prev' && dti <= dcEcg.tNow) continue;
+                }
                 // ★ 断点：真实异常 / 周月清榜 / 匿名跨天
                 var y = yAt(val);
                 // ★ 只在「上一点 → 本点」这一段断开（清榜 / 匿名跨天）：本点照样画出来，
@@ -3140,8 +3299,7 @@ function dcApplyAliases(history) {
             ctx.fillStyle = color;
             ctx.beginPath();
             var dots = 0;
-            for (var j = 0; j < history.length; j++) {
-                if (history[j].t < curViewT0 || history[j].t > curViewT1) continue;
+            for (var j = firstIn; j <= lastIn; j++) {
                 var v2 = vals[j];
                 if (v2 === null) continue;
                 if (isBreakAt(history[j], 'diff', scopeMode)) continue;
@@ -3153,16 +3311,14 @@ function dcApplyAliases(history) {
                 dots++;
             }
             if (dots) ctx.fill();
-
-            // ★ 恢复画布状态，保证后续内容不受影响
-            ctx.restore();
-        }
+        });
+        ctx.restore();
     }
 
     // ---------- 模式：相对增速 ----------
     function drawRatioChart(ctx, history, padL, padR, padT, padB, plotW, plotH, W, H, xAt) {
         if (history.length < 2) {
-            ctx.fillStyle = '#8b93a3';
+            ctx.fillStyle = dcCv('muted');
             ctx.font = '12px system-ui, sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
@@ -3172,6 +3328,7 @@ function dcApplyAliases(history) {
 
         var people = {};
         var lastSnap = history[history.length - 1];
+        var dcEcg = dcEcgCtx(history);
 
         history.forEach(function (entry) {
             if (!entry.i || !entry.p) return;
@@ -3319,12 +3476,18 @@ function dcApplyAliases(history) {
             }
         }
 
+        // dc: 「查看当前UTC日」心电图：Y 轴只统计可见部分（当天层 + 前一天未覆盖的末尾段）
         var allVals = [];
         series.forEach(function (s) {
-            s.forEach(function (v) { if (v != null) allVals.push(v); });
+            for (var si = 0; si < s.length; si++) {
+                var v = s[si];
+                if (v == null) continue;
+                if (dcEcg.on && !dcEcg.visible(history[si].t)) continue;
+                allVals.push(v);
+            }
         });
         if (!allVals.length) {
-            ctx.fillStyle = '#8b93a3';
+            ctx.fillStyle = dcCv('muted');
             ctx.font = '11px system-ui, sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
@@ -3453,7 +3616,7 @@ function dcApplyAliases(history) {
 
             return { keepFlags: keepFlags, flattenedVals: flattenedVals };
         });
-        ctx.fillStyle = '#8b93a3';
+        ctx.fillStyle = dcCv('muted');
         ctx.font = '10px system-ui, sans-serif';
         ctx.textAlign = 'right';
         ctx.textBaseline = 'middle';
@@ -3468,7 +3631,7 @@ function dcApplyAliases(history) {
 
         ticks.forEach(function (v) {
             var y = yAt(v);
-            ctx.strokeStyle = 'rgba(255,255,255,.08)';
+            ctx.strokeStyle = dcCv('grid');
             ctx.beginPath();
             ctx.moveTo(padL, y);
             ctx.lineTo(padL + plotW, y);
@@ -3485,80 +3648,95 @@ function dcApplyAliases(history) {
         // ★ 匿名用户集合：跨天时这些人要断线
         var anonSet2 = buildAnonNameSet(ids, nameById);
 
+        // dc: 「查看当前UTC日」心电图：前一天映射到当天窗口，当天数据覆盖前一天；分层绘制
+        var dcLayers = dcEcg.on ? ['prev', 'cur'] : [null];
         ids.forEach(function (id, idx) {
             var color = people[id].color || COLOR_A[idx % COLOR_A.length];
             var smooth = smoothedSeries[idx];
             var vals = series[idx];
 
-            var firstIn = -1, lastIn = -1;
-            for (var fi = 0; fi < history.length; fi++) {
-                if (history[fi].t >= curViewT0 && history[fi].t <= curViewT1) {
+            dcLayers.forEach(function (layerName) {
+                var firstIn = -1, lastIn = -1;
+                for (var fi = 0; fi < history.length; fi++) {
+                    if (dcEcg.on) {
+                        if (dcEcg.layer(history[fi].t) !== layerName) continue;
+                        var dfi = dcEcg.dt(history[fi].t);
+                        if (dfi == null) continue;
+                        if (layerName === 'prev' && dfi <= dcEcg.tNow) continue;
+                        if (dfi < curViewT0 || dfi > curViewT1) continue;
+                    } else if (history[fi].t < curViewT0 || history[fi].t > curViewT1) continue;
                     if (firstIn < 0) firstIn = fi;
                     lastIn = fi;
                 }
-            }
-            if (firstIn < 0) return;
+                if (firstIn < 0) return;
 
-            var drawFrom = Math.max(0, firstIn - 1);
-            var drawTo = Math.min(history.length - 1, lastIn + 1);
+                var drawFrom = Math.max(0, firstIn - 1);
+                var drawTo = Math.min(history.length - 1, lastIn + 1);
 
-            ctx.save();
-            ctx.beginPath();
-            ctx.rect(padL, padT, plotW, plotH);
-            ctx.clip();
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(padL, padT, plotW, plotH);
+                ctx.clip();
 
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 2;
-            ctx.beginPath();
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 2;
+                ctx.beginPath();
 
-            var lastValid = null;   // { t, x, y } 上一个有效绘制点
-            for (var i = drawFrom; i <= drawTo; i++) {
-                var v = vals[i];
-                // ★ 缺失/被手动清除的数据：跳过但不打断，前后正常点直接连起来
-                if (v == null) continue;
-                // ★ 断线：真实异常 + 匿名用户跨天
-                var x = xAt(history[i].t);
-                var y = yAt(smooth.flattenedVals[i] !== null ? smooth.flattenedVals[i] : v);
-                if (isBreakAt(history[i], 'ratio', scopeMode) ||
-                    isCrossDayBreak(history[i], anonSet2[id])) {
-                    // ★ 只断这一段，本点照画（避免 30 分钟采样时少一个点、看起来断了 1 小时）
-                    ctx.moveTo(x, y);
+                var lastValid = null;   // { t, x, y } 上一个有效绘制点
+                for (var i = drawFrom; i <= drawTo; i++) {
+                    var v = vals[i];
+                    // ★ 缺失/被手动清除的数据：跳过但不打断，前后正常点直接连起来
+                    if (v == null) continue;
+                    if (dcEcg.on) {
+                        if (dcEcg.layer(history[i].t) !== layerName) continue;
+                        var dti = dcEcg.dt(history[i].t);
+                        if (dti == null) continue;
+                        if (layerName === 'prev' && dti <= dcEcg.tNow) continue;
+                    }
+                    // ★ 断线：真实异常 + 匿名用户跨天
+                    var x = xAt(dcEcg.on ? dcEcg.dt(history[i].t) : history[i].t);
+                    var y = yAt(smooth.flattenedVals[i] !== null ? smooth.flattenedVals[i] : v);
+                    if (isBreakAt(history[i], 'ratio', scopeMode) ||
+                        isCrossDayBreak(history[i], anonSet2[id])) {
+                        // ★ 只断这一段，本点照画（避免 30 分钟采样时少一个点、看起来断了 1 小时）
+                        ctx.moveTo(x, y);
+                        lastValid = { t: history[i].t, x: x, y: y };
+                        continue;
+                    }
+                    if (lastValid == null) {
+                        ctx.moveTo(x, y);
+                    } else if (history[i].t - lastValid.t > CONFIG.DASH_GAP_MS) {
+                        // ★ 数据间隔 > 3 小时：虚线跨接
+                        ctx.save();
+                        ctx.setLineDash([4, 2]);
+                        ctx.moveTo(lastValid.x, lastValid.y);
+                        ctx.lineTo(x, y);
+                        ctx.restore();
+                    } else {
+                        ctx.lineTo(x, y);
+                    }
                     lastValid = { t: history[i].t, x: x, y: y };
-                    continue;
                 }
-                if (lastValid == null) {
-                    ctx.moveTo(x, y);
-                } else if (history[i].t - lastValid.t > CONFIG.DASH_GAP_MS) {
-                    // ★ 数据间隔 > 3 小时：虚线跨接
-                    ctx.save();
-                    ctx.setLineDash([4, 2]);
-                    ctx.moveTo(lastValid.x, lastValid.y);
-                    ctx.lineTo(x, y);
-                    ctx.restore();
-                } else {
-                    ctx.lineTo(x, y);
+                ctx.stroke();
+
+                ctx.fillStyle = color;
+                ctx.beginPath();
+                var dots = 0;
+                for (var j = firstIn; j <= lastIn; j++) {
+                    if (vals[j] == null) continue;
+                    if (!smooth.keepFlags[j]) continue;
+                    if (isBreakAt(history[j], 'ratio', scopeMode)) continue;
+                    if (isCrossDayBreak(history[j], anonSet2[id])) continue;
+                    var px = xAt(dcEcg.on ? dcEcg.dt(history[j].t) : history[j].t);
+                    var py = yAt(smooth.flattenedVals[j] !== null ? smooth.flattenedVals[j] : vals[j]);
+                    ctx.moveTo(px + 1.8, py);
+                    ctx.arc(px, py, 1.8, 0, Math.PI * 2);
+                    dots++;
                 }
-                lastValid = { t: history[i].t, x: x, y: y };
-            }
-            ctx.stroke();
+                if (dots) ctx.fill();
 
-            ctx.fillStyle = color;
-            ctx.beginPath();
-            var dots = 0;
-            for (var j = firstIn; j <= lastIn; j++) {
-                if (vals[j] == null) continue;
-                if (!smooth.keepFlags[j]) continue;
-                if (isBreakAt(history[j], 'ratio', scopeMode)) continue;
-                if (isCrossDayBreak(history[j], anonSet2[id])) continue;
-                var px = xAt(history[j].t);
-                var py = yAt(smooth.flattenedVals[j] !== null ? smooth.flattenedVals[j] : vals[j]);
-                ctx.moveTo(px + 1.8, py);
-                ctx.arc(px, py, 1.8, 0, Math.PI * 2);
-                dots++;
-            }
-            if (dots) ctx.fill();
-
-            ctx.restore();
+                ctx.restore();
+            });
         });
 
         // ★ 颜色已在绘制前按用户 id 固定分配（这里不再覆盖）
@@ -3573,8 +3751,8 @@ function dcApplyAliases(history) {
         // ★ 相对增速异常警告（最后画，保证在最上层可见）
         if (ratioOverflow) {
             ctx.save();
-            ctx.fillStyle = 'rgba(224,86,86,.85)';
-            ctx.strokeStyle = '#e05656';
+            ctx.fillStyle = dcCv('danger-bg');
+            ctx.strokeStyle = dcCv('danger');
             ctx.lineWidth = 1;
             var warnText = '⚠ 相对增速异常：出现超过 100% 的值（分母可能缺失或异常）';
             ctx.font = 'bold 11px system-ui, sans-serif';
@@ -3585,7 +3763,7 @@ function dcApplyAliases(history) {
             ctx.rect(wx - tw / 2 - 8, wy - 10, tw + 16, 20);
             ctx.fill();
             ctx.stroke();
-            ctx.fillStyle = '#ffb4b4';
+            ctx.fillStyle = dcCv('danger-text');
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             ctx.fillText(warnText, wx, wy);
@@ -3600,7 +3778,7 @@ function dcApplyAliases(history) {
     var distPick = null;        // { idx } 当前选中的柱子（名次）
     var distHoverRank = null;   // 鼠标悬停的柱子
     var globalSyncDistUI = null;
-    var globalSetDist = null;   // dc: 给积分分布设名次范围（__dcSetView 用）
+    var globalSetDist = null;   // dc: 给积分分布设名次范围
 
     // 区间柱模式：每个榜单独立的时间窗口 { end, span, touched }
     var barsView = {};
@@ -3632,7 +3810,7 @@ function dcApplyAliases(history) {
             else if (scopeMode === 'month') val = u.recent;
             else val = u.pts;
             if (val == null || val <= 0) continue;
-            items.push({ id: null, name: u.name, value: val });
+            items.push({ id: null, name: dcShowName(u.name) || '匿名', value: val });
         }
         items.sort(function (a, b) { return b.value - a.value; });
         for (var k = 0; k < items.length; k++) items[k].rank = k + 1;
@@ -3657,18 +3835,18 @@ function dcApplyAliases(history) {
         function esc(t) {
             return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         }
-        var ESC = '<span style="color:#5d5443;">|</span>';
+        var ESC = '<span style="color:var(--muted-dim,#5d5443);">|</span>';
 
         var html = '<div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' +
             '选区前 ' + f(s.p1) + ' ' + ESC + ' 选区内 ' + f(s.p2) + ' ' + ESC + ' 选区后 ' + f(s.p3) +
             '</div>';
 
         if (!s.pick) {
-            html += '<div style="color:#6f6653;">' + esc(s.hint || '点击任一数据柱查看详情') + '</div>';
+            html += '<div style="color:var(--muted-dim,#6f6653);">' + esc(s.hint || '点击任一数据柱查看详情') + '</div>';
         } else {
             var pk = s.pick;
             var nm = pk.isRemark
-                ? '<i style="font-style:italic;color:#e8c37a;">' + esc(pk.name) + '</i>'
+                ? '<i style="font-style:italic;color:var(--gold,#e8c37a);">' + esc(pk.name) + '</i>'
                 : esc(pk.name);
             html += '<div style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' +
                 '第' + pk.rank + '名 ' + nm + ' ' + esc(pk.valueStr) +
@@ -3686,7 +3864,7 @@ function dcApplyAliases(history) {
         distBars = [];
         var items = buildDistItems();
         if (!items.length) {
-            ctx.fillStyle = '#8b93a3';
+            ctx.fillStyle = dcCv('muted');
             ctx.font = '12px system-ui, sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
@@ -3702,11 +3880,12 @@ function dcApplyAliases(history) {
         for (var rk in remarks) {
             var rmm = remarks[rk];
             if (!rmm || !rmm.text) continue;
-            if (rmm.name) remarkByName[rmm.name] = rmm.text;
+            // dc: 匿名归一成「匿名」后不再唯一，不能按名字套给所有匿名用户
+            if (rmm.name && !isAnonName(rmm.name)) remarkByName[rmm.name] = rmm.text;
             if (lastE && lastE.i) {
                 var idn = parseInt(rk, 10);
                 var pos = lastE.i.indexOf(idn);
-                if (pos >= 0 && lastNames[pos]) remarkByName[lastNames[pos]] = rmm.text;
+                if (pos >= 0 && lastNames[pos] && !isAnonName(lastNames[pos])) remarkByName[lastNames[pos]] = rmm.text;
             }
         }
 
@@ -3754,8 +3933,8 @@ function dcApplyAliases(history) {
 
         // 刻度
         ctx.font = '9px system-ui, sans-serif';
-        ctx.strokeStyle = 'rgba(255,255,255,.06)';
-        ctx.fillStyle = '#8b93a3';
+        ctx.strokeStyle = dcCv('grid-2');
+        ctx.fillStyle = dcCv('muted');
         function drawDistTick(tv) {
             var ty = yAtVal(tv);
             if (ty < padT - 0.5 || ty > baseY + 0.5) return;
@@ -3810,10 +3989,10 @@ function dcApplyAliases(history) {
 
             // 悬停提示：很淡的矩形
             if (isHover && !isPicked) {
-                ctx.fillStyle = 'rgba(255,255,255,.06)';
+                ctx.fillStyle = dcCv('fill-06');
                 ctx.fillRect(cx0, padT, slot, plotH);
             }
-            ctx.fillStyle = isPicked ? '#e8eaee' : '#4a9eff';
+            ctx.fillStyle = isPicked ? dcCv('text') : dcCv('accent');
             ctx.fillRect(x0, y0, barW, Math.max(1, baseY - y0));
             distBars.push({
                 x0: cx0, x1: cx0 + slot, rank: gRank, name: it2.name, value: it2.value
@@ -3880,7 +4059,7 @@ function dcApplyAliases(history) {
 
         var ids = Object.keys(people).map(Number);
         if (!ids.length) {
-            ctx.fillStyle = '#8b93a3';
+            ctx.fillStyle = dcCv('muted');
             ctx.font = '11px system-ui, sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
@@ -3896,7 +4075,7 @@ function dcApplyAliases(history) {
             return r >= loR && r <= hiR;
         });
         if (!ids.length) {
-            ctx.fillStyle = '#8b93a3';
+            ctx.fillStyle = dcCv('muted');
             ctx.font = '11px system-ui, sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
@@ -3957,7 +4136,7 @@ function dcApplyAliases(history) {
             var rm = remarks[id];
             stats.push({
                 id: id, rank: people[id].lastRank,
-                name: (rm && rm.text) ? rm.text : dcNameForId(id, nameById[id]),
+                name: (rm && rm.text) ? rm.text : (dcNameForId(id, nameById[id])),
                 isRemark: !!(rm && rm.text),
                 start: start, end: end,
                 arr: arr
@@ -3978,9 +4157,9 @@ function dcApplyAliases(history) {
         var FLOOR2 = useCompress2 ? 1000 : (ptsBarLog ? Math.max(1, axisMin * 0.85) : axisMin);
         var TOP2 = axisMax * 1.05;
         if (TOP2 <= FLOOR2) TOP2 = FLOOR2 * 1.2;
-        // ★ 对数模式下把横轴限制在最多 2 个数量级内：
+        // ★ 对数模式下把横轴限制在最多 3 个数量级内：
         //   否则某个用户从 0 爬起来会把整条轴拉到 7 个数量级，所有人都挤成一条竖线
-        var AXIS_DECADES = 2;
+        var AXIS_DECADES = 3;
         if (ptsBarLog && FLOOR2 > 0 && TOP2 / FLOOR2 > Math.pow(10, AXIS_DECADES)) {
             FLOOR2 = TOP2 / Math.pow(10, AXIS_DECADES);
         }
@@ -4005,8 +4184,8 @@ function dcApplyAliases(history) {
 
         // 纵向刻度（积分）
         ctx.font = '9px system-ui, sans-serif';
-        ctx.strokeStyle = 'rgba(255,255,255,.06)';
-        ctx.fillStyle = '#8b93a3';
+        ctx.strokeStyle = dcCv('grid-2');
+        ctx.fillStyle = dcCv('muted');
         function drawXTick(tv) {
             var tx = xAtVal(tv);
             if (tx < barL - 0.5 || tx > barR + 0.5) return;
@@ -4045,8 +4224,8 @@ function dcApplyAliases(history) {
             var isHover = ptsHoverRank === s.rank;
 
             // 整行悬停/选中的淡色矩形（有效点击范围 = 整行左右到底）
-            if (isPicked) ctx.fillStyle = 'rgba(232,234,238,.06)';
-            else if (isHover) ctx.fillStyle = 'rgba(255,255,255,.0)';
+            if (isPicked) ctx.fillStyle = dcCv('cell-picked');
+            else if (isHover) ctx.fillStyle = dcCv('cell-hover');
             if (isPicked || isHover) ctx.fillRect(padL, padT + r * rowH, plotW, rowH);
 
             var barH = Math.max(2, Math.min(rowH - 3, rowH * 0.5));
@@ -4077,19 +4256,19 @@ function dcApplyAliases(history) {
             // 左标签
             var label = '#' + s.rank + ' ' + s.name;
             ctx.font = (s.isRemark ? 'italic ' : '') + '9px system-ui, sans-serif';
-            ctx.fillStyle = s.isRemark ? '#e8c37a' : '#8b93a3';
+            ctx.fillStyle = s.isRemark ? dcCv('gold') : dcCv('muted');
             ctx.textAlign = 'right';
             ctx.textBaseline = 'middle';
             if (label.length > 16) label = label.slice(0, 15) + '…';
             ctx.fillText(label, barL - 6, cy);
 
             // 区间柱
-            ctx.fillStyle = isPicked ? '#e8eaee' : 'rgba(74,158,255,.55)';
+            ctx.fillStyle = isPicked ? dcCv('text') : dcCv('accent-55');
             ctx.fillRect(left, cy - barH / 2, w, barH);
 
             // 被截断的左端画一个小三角，提示「实际起点比这更靠左」
             if (clipped) {
-                ctx.fillStyle = isPicked ? '#e8eaee' : 'rgba(74,158,255,.9)';
+                ctx.fillStyle = isPicked ? dcCv('text') : dcCv('accent-90');
                 ctx.beginPath();
                 ctx.moveTo(left - 4.5, cy);
                 ctx.lineTo(left + 1, cy - 3.5);
@@ -4099,7 +4278,7 @@ function dcApplyAliases(history) {
             }
 
             // 柱内采样线（该时刻积分的横向位置）
-            ctx.strokeStyle = isPicked ? 'rgba(255,255,255,.85)' : 'rgba(255,255,255,.35)';
+            ctx.strokeStyle = isPicked ? dcCv('stroke-100') : dcCv('stroke-soft');
             ctx.lineWidth = 1;
             for (var si = 0; si < samples.length; si++) {
                 var sv = valAt(s.arr, samples[si]);
@@ -4114,7 +4293,7 @@ function dcApplyAliases(history) {
 
             // 右端数值
             ctx.font = '9px system-ui, sans-serif';
-            ctx.fillStyle = '#a6adbb';
+            ctx.fillStyle = dcCv('text-2');
             ctx.textAlign = 'left';
             var delta = s.end - s.start;
             ctx.fillText('+' + fmtAxis(delta), padL + plotW - 52, cy);
@@ -4253,7 +4432,7 @@ function dcApplyAliases(history) {
 
         var ids = Object.keys(people).map(Number);
         if (!ids.length) {
-            ctx.fillStyle = '#8b93a3';
+            ctx.fillStyle = dcCv('muted');
             ctx.font = '11px system-ui, sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
@@ -4270,7 +4449,7 @@ function dcApplyAliases(history) {
             return r >= lo && r <= hi;
         });
         if (!ids.length) {
-            ctx.fillStyle = '#8b93a3';
+            ctx.fillStyle = dcCv('muted');
             ctx.font = '11px system-ui, sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
@@ -4350,7 +4529,7 @@ function dcApplyAliases(history) {
             var track = {
                 id: id,
                 rank: people[id].lastRank,
-                name: (rm && rm.text) ? rm.text : dcNameForId(id, nameById[id]),
+                name: (rm && rm.text) ? rm.text : (dcNameForId(id, nameById[id])),
                 isRemark: !!(rm && rm.text),
                 color: null,
                 windowMs: ACT_WINDOW_MS,
@@ -4435,7 +4614,7 @@ function dcApplyAliases(history) {
         });
 
         if (!tracks.length) {
-            ctx.fillStyle = '#8b93a3';
+            ctx.fillStyle = dcCv('muted');
             ctx.font = '11px system-ui, sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
@@ -4464,8 +4643,8 @@ function dcApplyAliases(history) {
         }
 
         ctx.font = '9px system-ui, sans-serif';
-        ctx.strokeStyle = 'rgba(255,255,255,.06)';
-        ctx.fillStyle = '#8b93a3';
+        ctx.strokeStyle = dcCv('grid-2');
+        ctx.fillStyle = dcCv('muted');
         ctx.lineWidth = 1;
 
         function drawActXTick(v) {
@@ -4506,7 +4685,7 @@ function dcApplyAliases(history) {
         }
 
         // 轴标题（纵轴标签横排显示，左上角）
-        ctx.fillStyle = '#8b93a3';
+        ctx.fillStyle = dcCv('muted');
         ctx.font = '10px system-ui, sans-serif';
         ctx.textAlign = 'right';
         ctx.textBaseline = 'bottom';
@@ -4655,7 +4834,7 @@ function dcApplyAliases(history) {
                 ctx.textAlign = lb.align;
                 ctx.textBaseline = 'middle';
                 ctx.lineWidth = 2.4;
-                ctx.strokeStyle = 'rgba(10,12,16,.85)';
+                ctx.strokeStyle = dcCv('tooltip-stroke');
                 ctx.strokeText(lb.text, lb.x, lb.y);
                 ctx.lineWidth = 1;
                 ctx.fillStyle = col;
@@ -4674,7 +4853,7 @@ function dcApplyAliases(history) {
         ctx.textAlign = 'right';
         ctx.textBaseline = 'middle';
         ctx.font = '10px system-ui, sans-serif';
-        ctx.fillStyle = '#6f6653';
+        ctx.fillStyle = dcCv('muted-dim');
         var drawnPts = 0;
         tracks.forEach(function (tr) { drawnPts += tr.pts.length; });
         ctx.fillText('滚动窗口 ' + (ACT_WINDOW_MS / 3600e3).toFixed(0) + '~' +
@@ -4689,6 +4868,7 @@ function dcApplyAliases(history) {
         // ★ 全站算力强制使用总榜数据（g.t）
         var isTotal = true;
         var key = 't';
+        var dcEcg = dcEcgCtx(history);
 
         // 收集带 g 的点
         var raw = [];
@@ -4698,7 +4878,7 @@ function dcApplyAliases(history) {
             raw.push({ t: e.t, v: e.g[key], x: e.x ? 1 : 0 });
         }
         if (raw.length < 2) {
-            ctx.fillStyle = '#8b93a3';
+            ctx.fillStyle = dcCv('muted');
             ctx.font = '11px system-ui, sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
@@ -4768,10 +4948,12 @@ function dcApplyAliases(history) {
             for (var r = 0; r < raw.length; r++) series.push(raw[r].v);
         }
 
-        // y 轴：窗口内
+        // y 轴：窗口内（UTC日心电图只取可见部分）
         var inWin = [];
         for (var w = 0; w < raw.length; w++) {
-            if (raw[w].t < curViewT0 || raw[w].t > curViewT1) continue;
+            if (dcEcg.on) {
+                if (!dcEcg.visible(raw[w].t)) continue;
+            } else if (raw[w].t < curViewT0 || raw[w].t > curViewT1) continue;
             if (series[w] == null) continue;
             inWin.push(series[w]);
         }
@@ -4782,7 +4964,7 @@ function dcApplyAliases(history) {
             }
         }
         if (allVals.length < 2) {
-            ctx.fillStyle = '#8b93a3';
+            ctx.fillStyle = dcCv('muted');
             ctx.font = '11px system-ui, sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
@@ -4911,7 +5093,7 @@ function dcApplyAliases(history) {
             return String(Math.round(v));
         }
 
-        ctx.fillStyle = '#8b93a3';
+        ctx.fillStyle = dcCv('muted');
         ctx.font = '10px system-ui, sans-serif';
         ctx.textAlign = 'right';
         ctx.textBaseline = 'middle';
@@ -4939,7 +5121,7 @@ function dcApplyAliases(history) {
         var lastY = -999;
         ticks.forEach(function (tv) {
             var y = yAt(tv);
-            ctx.strokeStyle = 'rgba(255,255,255,.08)';
+            ctx.strokeStyle = dcCv('grid');
             ctx.beginPath();
             ctx.moveTo(padL, y);
             ctx.lineTo(padL + plotW, y);
@@ -4951,22 +5133,31 @@ function dcApplyAliases(history) {
         });
 
         var color = COLOR_A[0];
+        // dc: 「查看当前UTC日」心电图：前一天映射到当天窗口，当天数据覆盖前一天；分层绘制
+        var dcLayers = dcEcg.on ? ['prev', 'cur'] : [null];
 
-        var firstIn = -1, lastIn = -1;
-        for (var fi = 0; fi < raw.length; fi++) {
-            if (raw[fi].t >= curViewT0 && raw[fi].t <= curViewT1) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(padL, padT, plotW, plotH);
+        ctx.clip();
+
+        dcLayers.forEach(function (layerName) {
+            var firstIn = -1, lastIn = -1;
+            for (var fi = 0; fi < raw.length; fi++) {
+                if (dcEcg.on) {
+                    if (dcEcg.layer(raw[fi].t) !== layerName) continue;
+                    var dfi = dcEcg.dt(raw[fi].t);
+                    if (dfi == null) continue;
+                    if (layerName === 'prev' && dfi <= dcEcg.tNow) continue;
+                    if (dfi < curViewT0 || dfi > curViewT1) continue;
+                } else if (raw[fi].t < curViewT0 || raw[fi].t > curViewT1) continue;
                 if (firstIn < 0) firstIn = fi;
                 lastIn = fi;
             }
-        }
+            if (firstIn < 0) return;
 
-        if (firstIn >= 0) {
             var drawFrom = Math.max(0, firstIn - 1);
             var drawTo = Math.min(raw.length - 1, lastIn + 1);
-            ctx.save();
-            ctx.beginPath();
-            ctx.rect(padL, padT, plotW, plotH);
-            ctx.clip();
             ctx.strokeStyle = color;
             ctx.lineWidth = 2;
             ctx.beginPath();
@@ -4975,7 +5166,13 @@ function dcApplyAliases(history) {
                 var v = series[a];
                 // ★ 缺失数据：跳过但不打断；全站曲线不存在匿名用户问题，跨天不断
                 if (v == null) continue;
-                var x = xAt(raw[a].t);
+                if (dcEcg.on) {
+                    if (dcEcg.layer(raw[a].t) !== layerName) continue;
+                    var dta = dcEcg.dt(raw[a].t);
+                    if (dta == null) continue;
+                    if (layerName === 'prev' && dta <= dcEcg.tNow) continue;
+                }
+                var x = xAt(dcEcg.on ? dcEcg.dt(raw[a].t) : raw[a].t);
                 var y = yAt(resSmooth.flattenedVals[a] !== null ? resSmooth.flattenedVals[a] : v);
                 if (isBreakAt(raw[a], 'global', scopeMode)) {
                     // ★ 只在「上一点 → 本点」这一段断开，本点照画（否则会凭空少一个采样点）
@@ -5007,19 +5204,19 @@ function dcApplyAliases(history) {
                 if (series[b] == null) continue;
                 if (!resSmooth.keepFlags[b]) continue;
 
-                var px = xAt(raw[b].t);
+                var px = xAt(dcEcg.on ? dcEcg.dt(raw[b].t) : raw[b].t);
                 var py = yAt(resSmooth.flattenedVals[b] !== null ? resSmooth.flattenedVals[b] : series[b]);
                 ctx.moveTo(px + 1.8, py);
                 ctx.arc(px, py, 1.8, 0, Math.PI * 2);
                 dots++;
             }
             if (dots) ctx.fill();
-            ctx.restore();
-        }
+        });
+        ctx.restore();
 
         // 标题：绘图区上移后已没有留白，标题改画在图表内部右上角
         var scopeName = scopeMode === 'week' ? '周榜' : scopeMode === 'month' ? '月榜' : '总榜';
-        ctx.fillStyle = 'rgba(166,173,187,.75)';
+        ctx.fillStyle = dcCv('muted-75');
         ctx.font = '10px system-ui, sans-serif';
         ctx.textAlign = 'right';
         ctx.textBaseline = 'top';
@@ -5039,7 +5236,7 @@ function dcApplyAliases(history) {
             'top:' + (ui.top != null ? ui.top : 12) + 'px;' +
             'width:' + (ui.w || 560) + 'px;' +
             'height:' + (ui.h || 380) + 'px;' +
-            'background:#12151b;color:#e8eaee;border:1px solid #4a9eff;border-radius:10px;' +
+            'background:var(--panel3,#12151b);color:var(--text,#e8eaee);border:1px solid var(--accent,#4a9eff);border-radius:10px;' +
             'font:13px/1.5 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.4);' +
             'display:flex;flex-direction:column;overflow:hidden';
 
@@ -5047,7 +5244,7 @@ function dcApplyAliases(history) {
         bar.id = PANEL_ID + '-bar';
         bar.style.cssText =
             'display:flex;align-items:center;gap:8px;padding:8px 10px;cursor:move;' +
-            'background:#1a1e26;border-bottom:1px solid #252a33;user-select:none;flex:0 0 auto;flex-wrap:wrap';
+            'background:var(--panel-head,#1a1e26);border-bottom:1px solid var(--line,#252a33);user-select:none;flex:0 0 auto;flex-wrap:wrap';
         bar.innerHTML =
             '<span style="font-weight:600">积分变化图</span>' +
             '<span style="display:inline-flex;gap:4px">' +
@@ -5088,54 +5285,54 @@ function dcApplyAliases(history) {
         // ★ 面板第一行：当前榜单前 6 名（只显示名字）
         var topNamesEl = document.createElement('div');
         topNamesEl.id = PANEL_ID + '-topnames';
-        topNamesEl.style.cssText = 'font-size:11px;line-height:1.5;color:#a6adbb;flex:0 0 auto;' +
+        topNamesEl.style.cssText = 'font-size:11px;line-height:1.5;color:var(--text-2,#a6adbb);flex:0 0 auto;' +
             'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:4px;';
         leftCol.appendChild(topNamesEl);
 
         var head = document.createElement('div');
         head.id = PANEL_ID + '-head';
-        head.style.cssText = 'font-size:11px;color:#e8eaee;word-break:break-all;flex:0 0 auto;max-height:48px;overflow:auto';
+        head.style.cssText = 'font-size:11px;color:var(--text,#e8eaee);word-break:break-all;flex:0 0 auto;max-height:48px;overflow:auto';
         leftCol.appendChild(head);
 
         var diffLine = document.createElement('div');
         diffLine.id = PANEL_ID + '-diff';
-        diffLine.style.cssText = 'font-size:11px;color:#a6adbb;margin-top:2px;flex:0 0 auto';
+        diffLine.style.cssText = 'font-size:11px;color:var(--text-2,#a6adbb);margin-top:2px;flex:0 0 auto';
         leftCol.appendChild(diffLine);
 
         var legend = document.createElement('div');
         legend.id = PANEL_ID + '-legend';
-        legend.style.cssText = 'margin-top:6px;font-size:11px;color:#a6adbb;display:flex;gap:12px;flex-wrap:wrap;flex:0 0 auto;max-height:150px;overflow:auto';
+        legend.style.cssText = 'margin-top:6px;font-size:11px;color:var(--text-2,#a6adbb);display:flex;gap:12px;flex-wrap:wrap;flex:0 0 auto;max-height:150px;overflow:auto';
         leftCol.appendChild(legend);
 
         var rangeRow = document.createElement('div');
         rangeRow.id = PANEL_ID + '-range';
-        rangeRow.style.cssText = 'margin-top:6px;font-size:11px;color:#a6adbb;display:flex;align-items:center;gap:8px;flex:0 0 auto;flex-wrap:wrap';
+        rangeRow.style.cssText = 'margin-top:6px;font-size:11px;color:var(--text-2,#a6adbb);display:flex;align-items:center;gap:8px;flex:0 0 auto;flex-wrap:wrap';
         rangeRow.innerHTML =
             '<span>展示第</span>' +
             '<input id="' + PANEL_ID + '-from" type="range" min="1" max="' + TOP_N  + '" value="' + showFrom + '" style="width:150px">' +
-            '<b id="' + PANEL_ID + '-fromv" style="color:#e8eaee">' + showFrom + '</b>' +
+            '<b id="' + PANEL_ID + '-fromv" style="color:var(--text,#e8eaee)">' + showFrom + '</b>' +
             '<span>到</span>' +
             '<input id="' + PANEL_ID + '-to" type="range" min="1" max="' + TOP_N  + '" value="' + showTo + '" style="width:150px">' +
-            '<b id="' + PANEL_ID + '-tov" style="color:#e8eaee">' + showTo + '</b>' +
+            '<b id="' + PANEL_ID + '-tov" style="color:var(--text,#e8eaee)">' + showTo + '</b>' +
             '<span>名</span>' +
             // ★ 右侧：积分柱状开关 + 坐标轴模式
             '<span style="flex:1"></span>' +
             '<span id="' + PANEL_ID + '-ptsbarwrap" style="display:none;align-items:center;gap:6px;">' +
-            '<span style="color:#8b93a3;">坐标轴模式：</span>' +
+            '<span style="color:var(--muted,#8b93a3);">坐标轴模式：</span>' +
             '<button id="' + PANEL_ID + '-ptsaxis" class="wfsim-tab" title="坐标轴 对数/线性">对数</button>' +
             '</span>';
         leftCol.appendChild(rangeRow);
 
         var pickRow = document.createElement('div');
         pickRow.id = PANEL_ID + '-pickrow';
-        pickRow.style.cssText = 'margin-top:6px;font-size:11px;color:#a6adbb;display:none;align-items:center;gap:8px;flex:0 0 auto;flex-wrap:wrap';
+        pickRow.style.cssText = 'margin-top:6px;font-size:11px;color:var(--text-2,#a6adbb);display:none;align-items:center;gap:8px;flex:0 0 auto;flex-wrap:wrap';
         pickRow.innerHTML =
             '<span>展示第</span>' +
             '<input id="' + PANEL_ID + '-diffFrom" type="range" min="1" max="' + TOP_N  + '" value="' + diffFrom + '" style="width:150px">' +
-            '<b id="' + PANEL_ID + '-diffFromv" style="color:#e8eaee">' + diffFrom + '</b>' +
+            '<b id="' + PANEL_ID + '-diffFromv" style="color:var(--text,#e8eaee)">' + diffFrom + '</b>' +
             '<span>到</span>' +
             '<input id="' + PANEL_ID + '-diffTo" type="range" min="1" max="' + TOP_N  + '" value="' + diffTo + '" style="width:150px">' +
-            '<b id="' + PANEL_ID + '-diffTov" style="color:#e8eaee">' + diffTo + '</b>' +
+            '<b id="' + PANEL_ID + '-diffTov" style="color:var(--text,#e8eaee)">' + diffTo + '</b>' +
             '<span>名</span>';
         leftCol.appendChild(pickRow);
 
@@ -5303,7 +5500,7 @@ function dcApplyAliases(history) {
         var statsEl = document.createElement('div');
         statsEl.id = PANEL_ID + '-statstext';
         statsEl.style.cssText = 'position:absolute;left:6px;right:6px;top:0;height:44px;z-index:4;' +
-            'font:11px/1.45 system-ui,sans-serif;color:#a6adbb;user-select:text;-webkit-user-select:text;' +
+            'font:11px/1.45 system-ui,sans-serif;color:var(--text-2,#a6adbb);user-select:text;-webkit-user-select:text;' +
             'cursor:text;display:none;padding:2px 175px 0 2px;pointer-events:auto;';
         wrap.appendChild(statsEl);
 
@@ -5312,7 +5509,7 @@ function dcApplyAliases(history) {
         distCtrl.id = PANEL_ID + '-distctrl';
         distCtrl.style.cssText = 'position:absolute;top:2px;right:4px;display:none;gap:4px;z-index:5;align-items:center;';
         distCtrl.innerHTML =
-            '<span style="color:#8b93a3;font-size:10px;">坐标轴模式：</span>' +
+            '<span style="color:var(--muted,#8b93a3);font-size:10px;">坐标轴模式：</span>' +
             '<button id="' + PANEL_ID + '-distlog" class="wfsim-tab" title="坐标轴 对数/线性">对数</button>';
         wrap.appendChild(distCtrl);
 
@@ -5362,7 +5559,7 @@ function dcApplyAliases(history) {
         body.appendChild(wrap);
 
         var foot = document.createElement('div');
-        foot.style.cssText = 'margin-top:6px;font-size:10px;color:#8b93a3;display:flex;justify-content:space-between;align-items:center;flex:0 0 auto;gap:6px;flex-wrap:nowrap;white-space:nowrap';
+        foot.style.cssText = 'margin-top:6px;font-size:10px;color:var(--muted,#8b93a3);display:flex;justify-content:space-between;align-items:center;flex:0 0 auto;gap:6px;flex-wrap:nowrap;white-space:nowrap';
 
         // ★ 左侧：滑块容器
         var sliderWrap = document.createElement('div');
@@ -5382,7 +5579,7 @@ function dcApplyAliases(history) {
             wrap.innerHTML =
                 '<span>' + label + '</span>' +
                 '<input type="range" id="' + PANEL_ID + '-' + id + '-input" min="' + SLIDER_MIN + '" max="' + maxVal + '" value="' + initialVal + '" style="width:75px">' +
-                '<b id="' + PANEL_ID + '-' + id + '-val" style="color:#e8eaee">' + initialVal + '</b>';
+                '<b id="' + PANEL_ID + '-' + id + '-val" style="color:var(--text,#e8eaee)">' + initialVal + '</b>';
             return wrap;
         }
         function pctInit(v) {
@@ -5402,27 +5599,30 @@ function dcApplyAliases(history) {
         //   位置就沿用原来「匿名备注(n)」那一格。
         var remarkRow = document.createElement('div');
         remarkRow.id = PANEL_ID + '-remarkrow';
-        remarkRow.style.cssText = 'position:relative;display:inline-flex;align-items:center;flex:0 0 auto;font-size:10px;color:#8b93a3;';
+        remarkRow.style.cssText = 'position:relative;display:inline-flex;align-items:center;flex:0 0 auto;font-size:10px;color:var(--muted,#8b93a3);';
         remarkRow.innerHTML =
-            '<div id="' + PANEL_ID + '-remarkhead" title="数据菜单：用户备注 / 绕缓存 / 加速豁免" ' +
-            'style="cursor:pointer;user-select:none;color:#a6adbb;white-space:nowrap;">' +
+            '<div id="' + PANEL_ID + '-remarkhead" title="数据菜单：用户备注 / 绕缓存 / 加速豁免 / 导出" ' +
+            'style="cursor:pointer;user-select:none;color:var(--text-2,#a6adbb);white-space:nowrap;">' +
             '数据 ▾</div>' +
             // 二级菜单（默认隐藏，点按钮展开，点外面/按 Esc 收起）
             '<div id="' + PANEL_ID + '-datamenu" style="display:none;position:absolute;left:0;bottom:20px;' +
-            'min-width:168px;background:#221b0d;border:1px solid #2c323d;border-radius:6px;' +
+            'min-width:168px;background:var(--surface,#221b0d);border:1px solid var(--line-strong,#2c323d);border-radius:6px;' +
             'padding:4px;z-index:9999;box-shadow:0 6px 18px rgba(0,0,0,.45);">' +
             // 绕缓存
             '<div class="' + PANEL_ID + '-mi" data-mi="bust" style="padding:4px 8px;border-radius:4px;' +
             'cursor:pointer;white-space:nowrap;user-select:none;">绕缓存:关</div>' +
             // 加速豁免
             '<div class="' + PANEL_ID + '-mi" data-mi="exempt" style="padding:4px 8px;border-radius:4px;' +
-            'cursor:pointer;color:#a6adbb;white-space:nowrap;user-select:none;">加速豁免' +
-            '<span id="' + PANEL_ID + '-exemptn" style="color:#8b93a3"></span></div>' +
+            'cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;">加速豁免' +
+            '<span id="' + PANEL_ID + '-exemptn" style="color:var(--muted,#8b93a3)"></span></div>' +
             // 采样间隔
             '<div class="' + PANEL_ID + '-mi" data-mi="tiers" style="padding:4px 8px;border-radius:4px;' +
-            'cursor:pointer;color:#a6adbb;white-space:nowrap;user-select:none;">采样间隔…</div>' +
+            'cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;">采样间隔…</div>' +
             '<div class="' + PANEL_ID + '-mi" data-mi="logline" style="padding:4px 8px;border-radius:4px;' +
-            'cursor:pointer;color:#a6adbb;white-space:nowrap;user-select:none;">纵轴分界 ' + dcLogLineLabel() + '…</div>' +
+            'cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;">纵轴分界 ' + dcLogLineLabel() + '…</div>' +
+            // 主题（深色 / 浅色）
+            '<div class="' + PANEL_ID + '-mi" data-mi="theme" style="padding:4px 8px;border-radius:4px;' +
+            'cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;">主题：深色</div>' +
             '</div>';
         sliderWrap.appendChild(remarkRow);
 
@@ -5431,7 +5631,7 @@ function dcApplyAliases(history) {
 
         function openDataMenu(open) {
             dataMenuEl.style.display = open ? 'block' : 'none';
-            remarkHeadEl.style.color = open ? '#e8eaee' : '#a6adbb';
+            remarkHeadEl.style.color = open ? 'var(--text,#e8eaee)' : 'var(--text-2,#a6adbb)';
         }
         function toggleDataMenu() {
             openDataMenu(dataMenuEl.style.display !== 'block');
@@ -5452,15 +5652,26 @@ function dcApplyAliases(history) {
 
         // 菜单项悬停高亮（用 class 切换，不写内联背景，避免和"开/关"着色打架）
         Array.prototype.forEach.call(dataMenuEl.querySelectorAll('.' + PANEL_ID + '-mi'), function (mi) {
-            mi.addEventListener('mouseenter', function () { mi.style.background = '#262b35'; });
+            mi.addEventListener('mouseenter', function () { mi.style.background = 'var(--hover,#262b35)'; });
             mi.addEventListener('mouseleave', function () { mi.style.background = 'transparent'; });
         });
+
+        // ---- 菜单项：深色 / 浅色主题 ----
+        var themeMi = dataMenuEl.querySelector('[data-mi="theme"]');
+        if (themeMi) {
+            themeMi.addEventListener('click', function (ev) {
+                ev.stopPropagation();
+                dcApplyTheme(dcIsLight() ? 'dark' : 'light', true);
+                dcSyncThemeMenu();
+            });
+            dcSyncThemeMenu();
+        }
 
         // ---- 菜单项：绕缓存 ----
         var bustMi = dataMenuEl.querySelector('[data-mi="bust"]');
         function refreshBustMi() {
             bustMi.textContent = bustCache ? '绕缓存:开' : '绕缓存:关';
-            bustMi.style.color = bustCache ? '#e8eaee' : '#a6adbb';
+            bustMi.style.color = bustCache ? 'var(--text,#e8eaee)' : 'var(--text-2,#a6adbb)';
             bustMi.title = '绕开服务端 60 秒缓存，让数据更新更快。代价是服务端每次都要重算，' +
                            '而且只能快到「上一个 isolate 的 60 秒窗口」，不是真正的实时';
         }
@@ -5548,7 +5759,7 @@ function dcApplyAliases(history) {
             b.textContent = text;
             b.title = title;
             b.style.cssText =
-                'background:none;border:1px solid #2c323d;color:#a6adbb;border-radius:5px;' +
+                'background:none;border:1px solid var(--line-strong,#2c323d);color:var(--text-2,#a6adbb);border-radius:5px;' +
                 'padding:1px 5px;font-size:10px;line-height:1.4;cursor:pointer;white-space:nowrap';
             b.addEventListener('click', fn);
             return b;
@@ -5577,6 +5788,7 @@ function dcApplyAliases(history) {
             // ★ 每次按下就用「当前左把手所在时刻」覆盖，不做二次确认
             var t = (curViewT0 != null) ? curViewT0 : (h.length ? h[0].t : null);
             if (t == null) { presetToast('还没有数据'); return; }
+            dcUtcDayView = false;
             setLeftMark(viewMode, scopeMode, t);
             leftMarkClearedTab = null;
             delete leftMarkTemp[leftMarkSlotNow()];   // 落盘了就不再需要临时值
@@ -5600,6 +5812,7 @@ function dcApplyAliases(history) {
             ev.preventDefault();
             if (viewMode === 'bars' || viewMode === 'pie') return;
             if (loadLeftMark(viewMode, scopeMode) == null) return;
+            dcUtcDayView = false;
             clearLeftMark(viewMode, scopeMode);
             leftMarkClearedTab = leftMarkSlotNow();
             delete leftMarkTemp[leftMarkSlotNow()];
@@ -5617,34 +5830,60 @@ function dcApplyAliases(history) {
         defLeftBtn = defLeftBtnObj;
         refreshDefLeftBtn();
 
+        // dc: 「查看当前UTC日」按钮，放在记录点按钮右侧（眼睛图标）
+        var defUtcDayBtnObj = mkBtn('', '查看当前UTC日', function () {
+            if (viewMode === 'bars' || viewMode === 'pie') { presetToast('该模式不使用时间轴'); return; }
+            var h = lastRenderHistory || [];
+            if (!h.length) { presetToast('还没有数据'); return; }
+            var tMax = h[h.length - 1].t;
+            var todayStart = Math.floor(Date.now() / 86400000) * 86400000;
+            if (tMax < todayStart) { presetToast('当前 UTC 日还没有数据'); return; }
+            dcUtcDayView = true;
+            followLatest = true;
+            viewEndT = null;
+            viewSpanMs = 86400000;
+            refreshDefLeftBtn();
+            presetToast('时间轴已切到当前 UTC 日');
+            render(lastRenderHistory);
+        });
+        defUtcDayBtnObj.style.flex = '0 0 auto';
+        defUtcDayBtnObj.style.display = 'inline-flex';
+        defUtcDayBtnObj.style.alignItems = 'center';
+        defUtcDayBtnObj.style.justifyContent = 'center';
+        defUtcDayBtnObj.innerHTML = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:block;pointer-events:none"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+        defUtcDayBtnObj.setAttribute('aria-label', '查看当前UTC日');
+        tools.appendChild(defUtcDayBtnObj);
+        defUtcDayBtn = defUtcDayBtnObj;
+        refreshDefLeftBtn();
+
         var scrollRow = document.createElement('div');
         scrollRow.id = PANEL_ID + '-scrollrow';   // dc: 积分分布模式要隐藏时间滑块
-        scrollRow.style.cssText = 'margin-top:8px;flex:0 0 auto;font-size:10px;color:#8b93a3;width:100%;position:relative;padding-bottom:8px;';
+        scrollRow.style.cssText = 'margin-top:8px;flex:0 0 auto;font-size:10px;color:var(--muted,#8b93a3);width:100%;position:relative;padding-bottom:8px;';
 
         scrollRow.innerHTML =
             '<div style="display:flex;justify-content:center;margin-bottom:4px">' +
-            '<span id="' + PANEL_ID + '-scrollLblSpan" style="color:#e8eaee;white-space:nowrap">--</span>' +
+            '<span id="' + PANEL_ID + '-scrollLblSpan" style="color:var(--text,#e8eaee);white-space:nowrap">--</span>' +
             '</div>' +
             // 容器：留出高度放滑块
             '<div style="position:relative;height:16px;margin:0 6px;display:flex;align-items:center;">' +
 
             // 时间轴
-            '<div id="' + PANEL_ID + '-track" style="position:relative;width:100%;height:8px;background:#1e222b;border-radius:2px;user-select:none;cursor:pointer;border:1px solid #252a33;">' +
+            '<div id="' + PANEL_ID + '-track" style="position:relative;width:100%;height:8px;background:var(--panel2,#1e222b);border-radius:2px;user-select:none;cursor:pointer;border:1px solid var(--line,#252a33);">' +
             // 底层渐变
-            '<div style="position:absolute;top:0;left:0;right:0;bottom:0;border-radius:2px;background:linear-gradient(to right, rgba(74,158,255,0.05) 0%, rgba(74,158,255,0.05) 40%, rgba(74,158,255,0.35) 100%);pointer-events:none;"></div>' +
+            '<div style="position:absolute;top:0;left:0;right:0;bottom:0;border-radius:2px;background:linear-gradient(to right, rgba(var(--accent-rgb,74,158,255),0.05) 0%, rgba(var(--accent-rgb,74,158,255),0.05) 40%, rgba(var(--accent-rgb,74,158,255),0.35) 100%);pointer-events:none;"></div>' +
             // 非线性分界线
-            '<div style="position:absolute;top:0;bottom:0;left:60%;width:2px;background:rgba(255,255,255,0.2);pointer-events:none;box-shadow: -1px 0 3px rgba(0,0,0,0.5);"></div>' +
+            '<div style="position:absolute;top:0;bottom:0;left:60%;width:2px;background:var(--line-strong,rgba(255,255,255,0.2));pointer-events:none;box-shadow: -1px 0 3px rgba(0,0,0,0.5);"></div>' +
             // 选区背景
-            '<div id="' + PANEL_ID + '-sel" style="position:absolute;top:0;bottom:0;background:rgba(74,158,255,0.4);border-radius:2px;pointer-events:auto;cursor:grab;"></div>' +
+            '<div id="' + PANEL_ID + '-sel" style="position:absolute;top:0;bottom:0;background:rgba(var(--accent-rgb,74,158,255),0.4);border-radius:2px;pointer-events:auto;cursor:grab;"></div>' +
             '</div>' +
 
             // 左滑块：12x12px，左半圆 (z-index更高，显示在右滑块之上)
-            '<div id="' + PANEL_ID + '-hL" style="position:absolute;width:12px;height:12px;margin-left:-6px;background:#4a9eff;border-radius:6px 0 0 6px;cursor:ew-resize;z-index:10;box-shadow:2px 0 6px rgba(0,0,0,0.6);">' +
+            '<div id="' + PANEL_ID + '-hL" style="position:absolute;width:12px;height:12px;margin-left:-6px;background:var(--accent,#4a9eff);border-radius:6px 0 0 6px;cursor:ew-resize;z-index:10;box-shadow:2px 0 6px rgba(0,0,0,0.6);">' +
             '<div style="position:absolute;top:0;bottom:0;left:-6px;right:0;"></div>' +
             '</div>' +
 
             // 右滑块：12x12px，右半圆 (z-index较低)
-            '<div id="' + PANEL_ID + '-hR" style="position:absolute;width:12px;height:12px;margin-left:-6px;background:#4a9eff;border-radius:0 6px 6px 0;cursor:ew-resize;z-index:5;box-shadow:-2px 0 6px rgba(0,0,0,0.6);">' +
+            '<div id="' + PANEL_ID + '-hR" style="position:absolute;width:12px;height:12px;margin-left:-6px;background:var(--accent,#4a9eff);border-radius:0 6px 6px 0;cursor:ew-resize;z-index:5;box-shadow:-2px 0 6px rgba(0,0,0,0.6);">' +
             '<div style="position:absolute;top:0;bottom:0;left:0;right:-6px;"></div>' +
             '</div>' +
             '</div>';
@@ -5655,17 +5894,17 @@ function dcApplyAliases(history) {
         // ★ 积分分布专用：用户选区滑块（复用时间选区的样式）
         var distRow = document.createElement('div');
         distRow.id = PANEL_ID + '-distrow';
-        distRow.style.cssText = 'margin-top:8px;flex:0 0 auto;font-size:10px;color:#8b93a3;width:100%;position:relative;padding-bottom:8px;display:none;';
+        distRow.style.cssText = 'margin-top:8px;flex:0 0 auto;font-size:10px;color:var(--muted,#8b93a3);width:100%;position:relative;padding-bottom:8px;display:none;';
         distRow.innerHTML =
             '<div style="display:flex;justify-content:center;margin-bottom:4px">' +
-            '<span id="' + PANEL_ID + '-distlbl" style="color:#e8eaee;white-space:nowrap">--</span>' +
+            '<span id="' + PANEL_ID + '-distlbl" style="color:var(--text,#e8eaee);white-space:nowrap">--</span>' +
             '</div>' +
             '<div id="' + PANEL_ID + '-distwrap" style="position:relative;height:16px;margin:0 6px;">' +
-            '<div id="' + PANEL_ID + '-disttrack" style="position:absolute;left:0;right:0;top:4px;height:8px;background:#1e222b;border-radius:2px;user-select:none;cursor:pointer;border:1px solid #252a33;">' +
-            '<div id="' + PANEL_ID + '-distsel" style="position:absolute;top:0;bottom:0;background:rgba(74,158,255,0.4);border-radius:2px;pointer-events:auto;cursor:grab;"></div>' +
+            '<div id="' + PANEL_ID + '-disttrack" style="position:absolute;left:0;right:0;top:4px;height:8px;background:var(--panel2,#1e222b);border-radius:2px;user-select:none;cursor:pointer;border:1px solid var(--line,#252a33);">' +
+            '<div id="' + PANEL_ID + '-distsel" style="position:absolute;top:0;bottom:0;background:rgba(var(--accent-rgb,74,158,255),0.4);border-radius:2px;pointer-events:auto;cursor:grab;"></div>' +
             '</div>' +
-            '<div id="' + PANEL_ID + '-disthL" style="position:absolute;top:2px;left:0;width:12px;height:12px;margin-left:-6px;background:#4a9eff;border-radius:6px 0 0 6px;cursor:ew-resize;z-index:10;box-shadow:2px 0 6px rgba(0,0,0,0.6);"></div>' +
-            '<div id="' + PANEL_ID + '-disthR" style="position:absolute;top:2px;left:100%;width:12px;height:12px;margin-left:-6px;background:#4a9eff;border-radius:0 6px 6px 0;cursor:ew-resize;z-index:5;box-shadow:-2px 0 6px rgba(0,0,0,0.6);"></div>' +
+            '<div id="' + PANEL_ID + '-disthL" style="position:absolute;top:2px;left:0;width:12px;height:12px;margin-left:-6px;background:var(--accent,#4a9eff);border-radius:6px 0 0 6px;cursor:ew-resize;z-index:10;box-shadow:2px 0 6px rgba(0,0,0,0.6);"></div>' +
+            '<div id="' + PANEL_ID + '-disthR" style="position:absolute;top:2px;left:100%;width:12px;height:12px;margin-left:-6px;background:var(--accent,#4a9eff);border-radius:0 6px 6px 0;cursor:ew-resize;z-index:5;box-shadow:-2px 0 6px rgba(0,0,0,0.6);"></div>' +
             '</div>';
         body.appendChild(distRow);
 
@@ -5825,6 +6064,8 @@ function dcApplyAliases(history) {
         var total = tMax - tMin;
         if (total <= 0) return;
 
+        dcUtcDayView = false;   // dc: 手动拖动时间轴即退出「查看当前UTC日」视图
+
         var RECENT_SPAN = 3 * 86400e3;
         var RECENT_PCT = 0.4;
         var recentStart = Math.max(tMin, tMax - RECENT_SPAN);
@@ -5919,6 +6160,7 @@ function dcApplyAliases(history) {
     //   带初始化会把它重新清成 null，按钮就永远不刷新文字。
     var defLeftBtn;
     var defLeftBtnOnClick;
+    var defUtcDayBtn;
 
     function refreshDefLeftBtn() {
         if (!defLeftBtn) return;
@@ -5930,7 +6172,7 @@ function dcApplyAliases(history) {
 
         if (stored != null) {
             defLeftBtn.textContent = '记录点已设置';
-            defLeftBtn.style.color = '#e8eaee';
+            defLeftBtn.style.color = 'var(--text,#e8eaee)';
             defLeftBtn.title =
                 '时间轴记录点已设（' + groupName + ' 组共用）。\n' +
                 '每次打开网页，时间轴的左端都从这个时刻开始，右端跟随最新数据。\n' +
@@ -5939,15 +6181,32 @@ function dcApplyAliases(history) {
                 '区间柱、积分分布不受影响。';
         } else if (!tickable) {
             defLeftBtn.textContent = '记录点不可用';
-            defLeftBtn.style.color = '#5c5546';
+            defLeftBtn.style.color = 'var(--muted-dim,#5c5546)';
             defLeftBtn.title = '区间柱/积分分布模式不使用时间轴记录点。';
         } else {
             defLeftBtn.textContent = '记录点未设置';
-            defLeftBtn.style.color = '#a6adbb';
+            defLeftBtn.style.color = 'var(--text-2,#a6adbb)';
             defLeftBtn.title =
                 '单击 = 把当前时间选区的左端记为时间轴记录点（' + groupName + ' 组共用）。\n' +
                 '之后每次打开网页都从这个时刻开始显示，右端跟随最新数据。\n' +
                 '再按一次覆盖，右键取消。区间柱、积分分布不受影响。';
+        }
+        if (defUtcDayBtn) {
+            var utcable = tickable;
+            var dayActive = !!dcUtcDayView && utcable;
+            defUtcDayBtn.style.background = dayActive ? 'var(--accent)' : 'transparent';
+            defUtcDayBtn.style.color = !utcable ? 'var(--muted-dim)' : (dayActive ? 'var(--accent-ink)' : 'var(--text-2)');
+            defUtcDayBtn.style.borderColor = dayActive ? 'var(--accent)' : 'var(--line-strong)';
+            defUtcDayBtn.style.boxShadow = dayActive ? '0 0 12px var(--glow)' : 'none';
+            defUtcDayBtn.style.fontWeight = dayActive ? '700' : '400';
+            defUtcDayBtn.style.opacity = utcable ? '1' : '.55';
+            defUtcDayBtn.setAttribute('aria-pressed', dayActive ? 'true' : 'false');
+            defUtcDayBtn.title = utcable
+                ? '查看当前UTC日：时间轴固定为当前 UTC 日（本地 08:00 至次日 08:00）。\n' +
+                  '新一天的数据会覆盖前一天同位置的数据，并在最新数据末尾画一条竖线。\n' +
+                  '匿名用户只保留当日的记录，跨天后不再显示前一天的数据。\n' +
+                  '拖动时间轴或点记录点会退出这个视图。'
+                : '区间柱/积分分布模式不使用时间轴。';
         }
     }
 
@@ -6140,7 +6399,7 @@ function dcApplyAliases(history) {
         grip.id = PANEL_ID + '-grip';
         grip.style.cssText =
             'position:absolute;right:2px;bottom:2px;width:16px;height:16px;cursor:nwse-resize;' +
-            'background:linear-gradient(135deg,transparent 50%,#4a9eff 50%,#4a9eff 60%,transparent 60%,transparent 70%,#4a9eff 70%,#4a9eff 80%,transparent 80%);' +
+            'background:linear-gradient(135deg,transparent 50%,var(--accent,#4a9eff) 50%,var(--accent,#4a9eff) 60%,transparent 60%,transparent 70%,var(--accent,#4a9eff) 70%,var(--accent,#4a9eff) 80%,transparent 80%);' +
             'opacity:.7';
         panel.appendChild(grip);
 
@@ -6194,13 +6453,13 @@ function dcApplyAliases(history) {
             var st = document.createElement('style');
             st.id = 'wfsim-hb-style';
             st.textContent =
-                '.wfsim-hb{background:transparent;border:1px solid var(--line,#2c323d);color:var(--text-2,#a6adbb);' +
+                '.wfsim-hb{background:transparent;border:1px solid var(--line);color:var(--text-2);' +
                 'border-radius:8px;padding:2px 8px;font:inherit;font-size:12px;cursor:pointer}' +
-                '.wfsim-hb:hover{background:var(--panel3,#12151b);color:var(--text,#e8eaee)}' +
-                '.wfsim-tab,.seg{background:var(--panel2,#1e222b);border:1px solid var(--line,#2c323d);color:var(--text-2,#a6adbb);' +
+                '.wfsim-hb:hover{background:var(--panel3);color:var(--text)}' +
+                '.wfsim-tab,.seg{background:var(--panel2);border:1px solid var(--line);color:var(--text-2);' +
                 'border-radius:999px;padding:3px 11px;font:inherit;font-size:12px;line-height:1.5;cursor:pointer}' +
-                '.wfsim-tab:hover,.seg:hover{background:var(--panel3,#12151b);color:var(--text,#e8eaee)}' +
-                '.wfsim-tab.on,.seg.on{background:var(--accent,#4a9eff);color:#fff;border-color:var(--accent,#4a9eff);font-weight:600}';
+                '.wfsim-tab:hover,.seg:hover{background:var(--panel3);color:var(--text)}' +
+                '.wfsim-tab.on,.seg.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}';
             document.head.appendChild(st);
         }
 
@@ -6498,7 +6757,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         b.textContent = '📈 积分变化图';
         b.style.cssText =
             'position:fixed;right:14px;bottom:14px;z-index:99999;' +
-            'background:#12151b;color:#e8eaee;border:1px solid #4a9eff;border-radius:8px;' +
+            'background:var(--panel3,#12151b);color:var(--text,#e8eaee);border:1px solid var(--accent,#4a9eff);border-radius:8px;' +
             'padding:6px 12px;font:12px system-ui,sans-serif;cursor:pointer;box-shadow:0 3px 10px rgba(0,0,0,.4)';
         b.addEventListener('click', function () {
             var p = document.getElementById(PANEL_ID);
@@ -6605,7 +6864,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             if (!dcE || !dcE.i) return;
             lastNames = dcE.i.map(function (id) {
                 var v = (id == null) ? null : (dcN[id] || dcN[String(id)]);
-                return v || '';
+                return dcShowName(v || '');
             });
         })();
         var panel = document.getElementById(PANEL_ID) || buildPanel();
@@ -6661,15 +6920,15 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             var hit = scopeRankedEntry(lastE, r);
             if (!hit) break;
             var dcNmMap = loadIdNames();
-            var name = (hit.id != null && (dcNmMap[hit.id] || dcNmMap[String(hit.id)])) || hit.name || ('#' + (hit.id != null ? hit.id : r));
+            var name = dcNameForId(hit.id, hit.name || dcNmMap[hit.id] || dcNmMap[String(hit.id)]);
             var rmk = (hit.id != null) ? loadRemarks()[hit.id] : null;
             var shown = (rmk && rmk.text)
-                ? '<i style="font-style:italic;color:#e8c37a;">' + esc(rmk.text) + '</i>'
+                ? '<i style="font-style:italic;color:var(--gold,#e8c37a);">' + esc(rmk.text) + '</i>'
                 : esc(name);
-            parts.push('<span style="color:#6f6653;">' + r + '.</span>' + shown);
+            parts.push('<span style="color:var(--muted-dim,#6f6653);">' + r + '.</span>' + shown);
         }
         if (!parts.length) { el.style.display = 'none'; return; }
-        el.innerHTML = '<span style="color:#4a9eff;font-weight:600;">' + scopeName + '</span>　' + parts.join('&nbsp;&nbsp;');
+        el.innerHTML = '<span style="color:var(--accent,#4a9eff);font-weight:600;">' + scopeName + '</span>　' + parts.join('&nbsp;&nbsp;');
         el.style.display = '';
     }
 
@@ -6683,34 +6942,34 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         st.textContent =
             '#' + PANEL_ID + '-remarkpanel .wfsim-rscroll{' +
             'overflow-y:auto;overflow-x:hidden;' +
-            'scrollbar-width:thin;scrollbar-color:#2c323d #1a1e26;}' +
+            'scrollbar-width:thin;scrollbar-color:var(--line-strong,#2c323d) var(--panel-head,#1a1e26);}' +
             '#' + PANEL_ID + '-remarkpanel .wfsim-rscroll::-webkit-scrollbar{width:9px;height:0;}' +
             '#' + PANEL_ID + '-remarkpanel .wfsim-rscroll::-webkit-scrollbar-track{' +
-            'background:#1a1e26;border-radius:5px;}' +
+            'background:var(--panel-head,#1a1e26);border-radius:5px;}' +
             '#' + PANEL_ID + '-remarkpanel .wfsim-rscroll::-webkit-scrollbar-thumb{' +
-            'background:#2c323d;border-radius:5px;border:1px solid #1a1e26;}' +
+            'background:var(--line-strong,#2c323d);border-radius:5px;border:1px solid var(--panel-head,#1a1e26);}' +
             '#' + PANEL_ID + '-remarkpanel .wfsim-rscroll::-webkit-scrollbar-thumb:hover{' +
-            'background:#4a9eff;}' +
+            'background:var(--accent,#4a9eff);}' +
             '#' + PANEL_ID + '-remarkpanel .wfsim-rscroll::-webkit-scrollbar-corner{background:transparent;}' +
             '#' + PANEL_ID + '-remarkpanel .wfsim-rinput{min-width:0;width:100%;' +
-            'background:#1e222b;border:1px solid #2c323d;color:#a6adbb;border-radius:4px;' +
+            'background:var(--panel2,#1e222b);border:1px solid var(--line-strong,#2c323d);color:var(--text-2,#a6adbb);border-radius:4px;' +
             'padding:2px 6px;font:italic 11px system-ui,sans-serif;outline:none;box-sizing:border-box;}' +
-            '#' + PANEL_ID + '-remarkpanel .wfsim-rinput:focus{border-color:#4a9eff;}' +
+            '#' + PANEL_ID + '-remarkpanel .wfsim-rinput:focus{border-color:var(--accent,#4a9eff);}' +
             // ★ 加速豁免窗口复用同一套滚动条样式
             '#' + PANEL_ID + '-exemptpanel .wfsim-rscroll{' +
             'overflow-y:auto;overflow-x:hidden;' +
-            'scrollbar-width:thin;scrollbar-color:#2c323d #1a1e26;}' +
+            'scrollbar-width:thin;scrollbar-color:var(--line-strong,#2c323d) var(--panel-head,#1a1e26);}' +
             '#' + PANEL_ID + '-exemptpanel .wfsim-rscroll::-webkit-scrollbar{width:9px;height:0;}' +
             '#' + PANEL_ID + '-exemptpanel .wfsim-rscroll::-webkit-scrollbar-track{' +
-            'background:#1a1e26;border-radius:5px;}' +
+            'background:var(--panel-head,#1a1e26);border-radius:5px;}' +
             '#' + PANEL_ID + '-exemptpanel .wfsim-rscroll::-webkit-scrollbar-thumb{' +
-            'background:#2c323d;border-radius:5px;border:1px solid #1a1e26;}' +
+            'background:var(--line-strong,#2c323d);border-radius:5px;border:1px solid var(--panel-head,#1a1e26);}' +
             '#' + PANEL_ID + '-exemptpanel .wfsim-rscroll::-webkit-scrollbar-thumb:hover{' +
-            'background:#4a9eff;}' +
+            'background:var(--accent,#4a9eff);}' +
             '#' + PANEL_ID + '-exemptpanel .wfsim-xinput{' +
-            'background:#1e222b;border:1px solid #2c323d;color:#a6adbb;border-radius:4px;' +
+            'background:var(--panel2,#1e222b);border:1px solid var(--line-strong,#2c323d);color:var(--text-2,#a6adbb);border-radius:4px;' +
             'padding:2px 6px;font:11px system-ui,sans-serif;outline:none;box-sizing:border-box;min-width:0;}' +
-            '#' + PANEL_ID + '-exemptpanel .wfsim-xinput:focus{border-color:#4a9eff;}';
+            '#' + PANEL_ID + '-exemptpanel .wfsim-xinput:focus{border-color:var(--accent,#4a9eff);}';
         (document.head || document.documentElement).appendChild(st);
     }
 
@@ -6726,21 +6985,21 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             'width:' + (ui.rw || 360) + 'px;height:' + (ui.rh || 380) + 'px;' +
             'left:' + (ui.rl != null ? ui.rl : Math.max(10, Math.round(window.innerWidth / 2 - 180))) + 'px;' +
             'top:' + (ui.rt != null ? ui.rt : 90) + 'px;' +
-            'background:#12151b;color:#e8eaee;border:1px solid #4a9eff;border-radius:10px;' +
+            'background:var(--panel3,#12151b);color:var(--text,#e8eaee);border:1px solid var(--accent,#4a9eff);border-radius:10px;' +
             'box-shadow:0 8px 26px rgba(0,0,0,.65);font:12px/1.5 system-ui,sans-serif;overflow:hidden;';
 
         p.innerHTML =
             '<div id="' + PANEL_ID + '-rhead" style="display:flex;align-items:center;gap:8px;' +
-            'padding:7px 10px;background:#1a1e26;border-bottom:1px solid #252a33;cursor:move;user-select:none;flex:0 0 auto;">' +
-            '><span style="color:#e8eaee;font-weight:600;">用户备注</span>' +
-            '<span id="' + PANEL_ID + '-rcount" style="color:#8b93a3;font-size:11px;"></span>' +
+            'padding:7px 10px;background:var(--panel-head,#1a1e26);border-bottom:1px solid var(--line,#252a33);cursor:move;user-select:none;flex:0 0 auto;">' +
+            '><span style="color:var(--text,#e8eaee);font-weight:600;">用户备注</span>' +
+            '<span id="' + PANEL_ID + '-rcount" style="color:var(--muted,#8b93a3);font-size:11px;"></span>' +
             '<span style="flex:1"></span>' +
             '<button id="' + PANEL_ID + '-rclose" title="关闭" style="background:none;border:none;' +
-            'color:#8b93a3;font-size:14px;line-height:1;cursor:pointer;padding:0 2px;">✕</button>' +
+            'color:var(--muted,#8b93a3);font-size:14px;line-height:1;cursor:pointer;padding:0 2px;">✕</button>' +
             '</div>' +
             '<div id="' + PANEL_ID + '-rlist" class="wfsim-rscroll" style="flex:1 1 auto;min-height:0;padding:6px 8px;"></div>' +
-            '<div style="flex:0 0 auto;padding:6px 10px;border-top:1px solid #252a33;' +
-            'color:#8b93a3;font-size:10px;">备注会覆盖图表里的名字并自动跟随该用户</div>';
+            '<div style="flex:0 0 auto;padding:6px 10px;border-top:1px solid var(--line,#252a33);' +
+            'color:var(--muted,#8b93a3);font-size:10px;">备注会覆盖图表里的名字并自动跟随该用户</div>';
 
         document.documentElement.appendChild(p);
         remarkPanelEl = p;
@@ -6815,7 +7074,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
     }
     function exemptNameOf(id) {
         var m = loadIdNames();
-        return m[id] || m[String(id)] || '';
+        return dcShowName(m[id] || m[String(id)] || '');
     }
     function setExemptId(id, on) {
         var cfg = loadExemptCfg();
@@ -6883,46 +7142,46 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             'width:' + (ui.xw || 420) + 'px;height:' + (ui.xh || 470) + 'px;' +
             'left:' + (ui.xl != null ? ui.xl : Math.max(10, Math.round(window.innerWidth / 2 - 210))) + 'px;' +
             'top:' + (ui.xt != null ? ui.xt : 80) + 'px;' +
-            'background:#12151b;color:#e8eaee;border:1px solid #4a9eff;border-radius:10px;' +
+            'background:var(--panel3,#12151b);color:var(--text,#e8eaee);border:1px solid var(--accent,#4a9eff);border-radius:10px;' +
             'box-shadow:0 8px 26px rgba(0,0,0,.65);font:12px/1.5 system-ui,sans-serif;overflow:hidden;';
 
         p.innerHTML =
             '<div id="' + PANEL_ID + '-xhead" style="display:flex;align-items:center;gap:8px;' +
-            'padding:7px 10px;background:#1a1e26;border-bottom:1px solid #252a33;cursor:move;user-select:none;flex:0 0 auto;">' +
-            '<span style="color:#e8eaee;font-weight:600;">加速豁免</span>' +
-            '<span id="' + PANEL_ID + '-xcount" style="color:#8b93a3;font-size:11px;"></span>' +
+            'padding:7px 10px;background:var(--panel-head,#1a1e26);border-bottom:1px solid var(--line,#252a33);cursor:move;user-select:none;flex:0 0 auto;">' +
+            '<span style="color:var(--text,#e8eaee);font-weight:600;">加速豁免</span>' +
+            '<span id="' + PANEL_ID + '-xcount" style="color:var(--muted,#8b93a3);font-size:11px;"></span>' +
             '<span style="flex:1"></span>' +
             '<button id="' + PANEL_ID + '-xclose" title="关闭" style="background:none;border:none;' +
-            'color:#8b93a3;font-size:14px;line-height:1;cursor:pointer;padding:0 2px;">✕</button>' +
+            'color:var(--muted,#8b93a3);font-size:14px;line-height:1;cursor:pointer;padding:0 2px;">✕</button>' +
             '</div>' +
             // 说明
-            '<div style="flex:0 0 auto;padding:7px 10px 5px;color:#8b93a3;font-size:10px;line-height:1.55;">' +
-            '增速 / 相对增速会把「单段增量折成每分钟超过 <b style="color:#e8eaee">2000 分</b>」的跳变' +
+            '<div style="flex:0 0 auto;padding:7px 10px 5px;color:var(--muted,#8b93a3);font-size:10px;line-height:1.55;">' +
+            '增速 / 相对增速会把「单段增量折成每分钟超过 <b style="color:var(--text,#e8eaee)">2000 分</b>」的跳变' +
             '判成故障补分或跨天错配并丢弃。榜首这种人本来就可能跑得更快，' +
             '现在所有人默认豁免，这条上限不再区别对待任何用户。' +
             '</div>' +
             // 工具行
             '<div style="flex:0 0 auto;display:flex;gap:6px;padding:0 10px 6px;align-items:center;">' +
-            '<button id="' + PANEL_ID + '-xauto" style="background:none;border:1px solid #2c323d;color:#a6adbb;' +
+            '<button id="' + PANEL_ID + '-xauto" style="background:none;border:1px solid var(--line-strong,#2c323d);color:var(--text-2,#a6adbb);' +
             'border-radius:5px;padding:1px 6px;font-size:10px;cursor:pointer;white-space:nowrap;"></button>' +
             '<button id="' + PANEL_ID + '-xcopysnip" title="复制一段控制台代码，用名字查出数据库 ID" ' +
-            'style="background:none;border:1px solid #2c323d;color:#a6adbb;border-radius:5px;' +
+            'style="background:none;border:1px solid var(--line-strong,#2c323d);color:var(--text-2,#a6adbb);border-radius:5px;' +
             'padding:1px 6px;font-size:10px;cursor:pointer;white-space:nowrap;">复制识别代码</button>' +
             '</div>' +
             // 输入行
             '<div style="flex:0 0 auto;display:flex;gap:6px;padding:0 10px 7px;align-items:center;">' +
             '<input id="' + PANEL_ID + '-xinput" class="wfsim-xinput" style="flex:1 1 auto;" ' +
             'placeholder="+123 添加 / -123 取消，可一次多个">' +
-            '<button id="' + PANEL_ID + '-xapply" style="background:#262b35;border:1px solid #4a9eff;' +
-            'color:#e8eaee;border-radius:5px;padding:2px 10px;font-size:11px;cursor:pointer;white-space:nowrap;">确定</button>' +
+            '<button id="' + PANEL_ID + '-xapply" style="background:var(--hover,#262b35);border:1px solid var(--accent,#4a9eff);' +
+            'color:var(--text,#e8eaee);border-radius:5px;padding:2px 10px;font-size:11px;cursor:pointer;white-space:nowrap;">确定</button>' +
             '</div>' +
             // 两个列表：当前豁免 / 图中用户
-            '<div style="flex:1 1 auto;min-height:0;display:flex;flex-direction:column;border-top:1px solid #252a33;">' +
-            '<div style="flex:0 0 auto;padding:4px 10px;color:#8b93a3;font-size:10px;">当前豁免名单' +
-            '<span style="color:#5c5546">（点 ✕ 移除）</span></div>' +
+            '<div style="flex:1 1 auto;min-height:0;display:flex;flex-direction:column;border-top:1px solid var(--line,#252a33);">' +
+            '<div style="flex:0 0 auto;padding:4px 10px;color:var(--muted,#8b93a3);font-size:10px;">当前豁免名单' +
+            '<span style="color:var(--muted-dim,#5c5546)">（点 ✕ 移除）</span></div>' +
             '<div id="' + PANEL_ID + '-xlist" class="wfsim-rscroll" style="flex:1 1 0;min-height:0;overflow-y:auto;padding:0 8px 4px;"></div>' +
-            '<div style="flex:0 0 auto;padding:4px 10px;border-top:1px solid #252a33;color:#8b93a3;font-size:10px;">' +
-            '图中用户<span style="color:#5c5546">（点 ＋ 直接加入）</span></div>' +
+            '<div style="flex:0 0 auto;padding:4px 10px;border-top:1px solid var(--line,#252a33);color:var(--muted,#8b93a3);font-size:10px;">' +
+            '图中用户<span style="color:var(--muted-dim,#5c5546)">（点 ＋ 直接加入）</span></div>' +
             '<div id="' + PANEL_ID + '-xusers" class="wfsim-rscroll" style="flex:1 1 0;min-height:0;overflow-y:auto;padding:0 8px 6px;"></div>' +
             '</div>';
 
@@ -7001,7 +7260,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         var autoBtn = p.querySelector('#' + PANEL_ID + '-xauto');
         if (autoBtn) {
             autoBtn.textContent = '自动豁免榜首:' + (cfg.auto ? '开' : '关');
-            autoBtn.style.color = cfg.auto ? '#e8eaee' : '#a6adbb';
+            autoBtn.style.color = cfg.auto ? 'var(--text,#e8eaee)' : 'var(--text-2,#a6adbb)';
         }
         if (exemptMenuCountFn) exemptMenuCountFn();
 
@@ -7009,7 +7268,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         var listEl = p.querySelector('#' + PANEL_ID + '-xlist');
         if (listEl) {
             if (!ids.length) {
-                listEl.innerHTML = '<div style="color:#5c5546;padding:2px 2px 6px;">还没有手动豁免的人' +
+                listEl.innerHTML = '<div style="color:var(--muted-dim,#5c5546);padding:2px 2px 6px;">还没有手动豁免的人' +
                     (cfg.auto ? '（榜首已自动豁免）' : '') + '</div>';
             } else {
                 var html = [];
@@ -7017,10 +7276,10 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                     var nm = exemptNameOf(id) || '（未知用户）';
                     html.push('<div style="display:flex;align-items:center;gap:6px;min-width:0;padding:1px 0;">' +
                         '<span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;' +
-                        'white-space:nowrap;color:#a6adbb;">' + nm + '</span>' +
-                        '<span style="color:#5c5546;font-size:10px;flex:0 0 auto;">#' + id + '</span>' +
+                        'white-space:nowrap;color:var(--text-2,#a6adbb);">' + nm + '</span>' +
+                        '<span style="color:var(--muted-dim,#5c5546);font-size:10px;flex:0 0 auto;">#' + id + '</span>' +
                         '<button data-xdel="' + id + '" title="取消豁免" style="background:none;border:none;' +
-                        'color:#8b93a3;cursor:pointer;font-size:12px;line-height:1;padding:0 2px;flex:0 0 auto;">✕</button>' +
+                        'color:var(--muted,#8b93a3);cursor:pointer;font-size:12px;line-height:1;padding:0 2px;flex:0 0 auto;">✕</button>' +
                         '</div>');
                 });
                 listEl.innerHTML = html.join('');
@@ -7039,20 +7298,20 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         if (usersEl) {
             var lst = (lastPeopleList || []).slice(0, 30);
             if (!lst.length) {
-                usersEl.innerHTML = '<div style="color:#5c5546;padding:2px 2px 6px;">还没有数据</div>';
+                usersEl.innerHTML = '<div style="color:var(--muted-dim,#5c5546);padding:2px 2px 6px;">还没有数据</div>';
             } else {
                 var uh = [];
                 lst.forEach(function (u) {
                     var on = !!cfg.ids[String(u.id)];
-                    var nm = u.name || ('#' + u.id);
+                    var nm = dcNameForId(u.id, u.name);
                     uh.push('<div style="display:flex;align-items:center;gap:6px;min-width:0;padding:1px 0;">' +
-                        '<span style="color:#5c5546;font-size:10px;flex:0 0 auto;">' + (u.rank || '') + '</span>' +
+                        '<span style="color:var(--muted-dim,#5c5546);font-size:10px;flex:0 0 auto;">' + (u.rank || '') + '</span>' +
                         '<span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;' +
-                        'white-space:nowrap;color:' + (on ? '#e8eaee' : '#a6adbb') + ';' +
+                        'white-space:nowrap;color:' + (on ? 'var(--text,#e8eaee)' : 'var(--text-2,#a6adbb)') + ';' +
                         (u.isRemark ? 'font-style:italic;' : '') + '">' + nm + '</span>' +
-                        '<span style="color:#5c5546;font-size:10px;flex:0 0 auto;">#' + u.id + '</span>' +
+                        '<span style="color:var(--muted-dim,#5c5546);font-size:10px;flex:0 0 auto;">#' + u.id + '</span>' +
                         '<button data-xadd="' + u.id + '" title="' + (on ? '已在名单里' : '加入豁免') + '" ' +
-                        'style="background:none;border:none;color:' + (on ? '#e8eaee' : '#8b93a3') + ';' +
+                        'style="background:none;border:none;color:' + (on ? 'var(--text,#e8eaee)' : 'var(--muted,#8b93a3)') + ';' +
                         'cursor:pointer;font-size:12px;line-height:1;padding:0 2px;flex:0 0 auto;">' +
                         (on ? '✓' : '＋') + '</button>' +
                         '</div>');
@@ -7103,36 +7362,36 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             'width:430px;max-height:80vh;' +
             'left:' + (ui.xl2 != null ? ui.xl2 : Math.max(10, Math.round(window.innerWidth / 2 - 215))) + 'px;' +
             'top:' + (ui.xt2 != null ? ui.xt2 : 110) + 'px;' +
-            'background:#12151b;color:#e8eaee;border:1px solid #4a9eff;border-radius:10px;' +
+            'background:var(--panel3,#12151b);color:var(--text,#e8eaee);border:1px solid var(--accent,#4a9eff);border-radius:10px;' +
             'box-shadow:0 8px 26px rgba(0,0,0,.65);font:12px/1.5 system-ui,sans-serif;overflow:hidden;';
 
         p.innerHTML =
             '<div id="' + PANEL_ID + '-thead" style="display:flex;align-items:center;gap:8px;' +
-            'padding:7px 10px;background:#1a1e26;border-bottom:1px solid #252a33;cursor:move;user-select:none;flex:0 0 auto;">' +
-            '<span style="color:#e8eaee;font-weight:600;">采样间隔</span>' +
+            'padding:7px 10px;background:var(--panel-head,#1a1e26);border-bottom:1px solid var(--line,#252a33);cursor:move;user-select:none;flex:0 0 auto;">' +
+            '<span style="color:var(--text,#e8eaee);font-weight:600;">采样间隔</span>' +
             '<span style="flex:1"></span>' +
             '<button id="' + PANEL_ID + '-tclose" title="关闭" style="background:none;border:none;' +
-            'color:#8b93a3;font-size:14px;line-height:1;cursor:pointer;padding:0 2px;">✕</button>' +
+            'color:var(--muted,#8b93a3);font-size:14px;line-height:1;cursor:pointer;padding:0 2px;">✕</button>' +
             '</div>' +
-            '<div style="flex:0 0 auto;padding:7px 10px 4px;color:#8b93a3;font-size:10px;line-height:1.6;">' +
-            '历史超过上限时会自动分桶压缩。每一行写 <b style="color:#e8eaee">小时,分钟</b>：' +
-            '比该小时数更早的数据，采样间隔劣化成该分钟数。用 <b style="color:#e8eaee">;</b> 分隔多行，' +
-            '小时可以写 <b style="color:#e8eaee">3*24</b> 这样的算式。第一行之前的数据原样保留。' +
+            '<div style="flex:0 0 auto;padding:7px 10px 4px;color:var(--muted,#8b93a3);font-size:10px;line-height:1.6;">' +
+            '历史超过上限时会自动分桶压缩。每一行写 <b style="color:var(--text,#e8eaee)">小时,分钟</b>：' +
+            '比该小时数更早的数据，采样间隔劣化成该分钟数。用 <b style="color:var(--text,#e8eaee)">;</b> 分隔多行，' +
+            '小时可以写 <b style="color:var(--text,#e8eaee)">3*24</b> 这样的算式。第一行之前的数据原样保留。' +
             '</div>' +
             '<div style="flex:0 0 auto;padding:0 10px 6px;">' +
             '<textarea id="' + PANEL_ID + '-ttext" spellcheck="false" style="width:100%;box-sizing:border-box;' +
-            'height:52px;resize:vertical;background:#1a1e26;border:1px solid #2c323d;border-radius:6px;' +
-            'color:#e8eaee;font:11px/1.5 ui-monospace,Consolas,monospace;padding:5px 7px;outline:none;"></textarea>' +
+            'height:52px;resize:vertical;background:var(--panel-head,#1a1e26);border:1px solid var(--line-strong,#2c323d);border-radius:6px;' +
+            'color:var(--text,#e8eaee);font:11px/1.5 ui-monospace,Consolas,monospace;padding:5px 7px;outline:none;"></textarea>' +
             '</div>' +
-            '<div style="flex:0 0 auto;padding:0 10px 6px;color:#8b93a3;font-size:10px;">解析结果</div>' +
+            '<div style="flex:0 0 auto;padding:0 10px 6px;color:var(--muted,#8b93a3);font-size:10px;">解析结果</div>' +
             '<div id="' + PANEL_ID + '-tprev" class="wfsim-rscroll" style="flex:1 1 auto;min-height:60px;' +
             'overflow-y:auto;padding:0 10px 6px;"></div>' +
-            '<div style="flex:0 0 auto;display:flex;gap:6px;padding:7px 10px;border-top:1px solid #252a33;align-items:center;">' +
-            '<button id="' + PANEL_ID + '-tsave" style="background:#262b35;border:1px solid #4a9eff;color:#e8eaee;' +
+            '<div style="flex:0 0 auto;display:flex;gap:6px;padding:7px 10px;border-top:1px solid var(--line,#252a33);align-items:center;">' +
+            '<button id="' + PANEL_ID + '-tsave" style="background:var(--hover,#262b35);border:1px solid var(--accent,#4a9eff);color:var(--text,#e8eaee);' +
             'border-radius:5px;padding:2px 12px;font-size:11px;cursor:pointer;">保存</button>' +
-            '<button id="' + PANEL_ID + '-treset" style="background:none;border:1px solid #2c323d;color:#a6adbb;' +
+            '<button id="' + PANEL_ID + '-treset" style="background:none;border:1px solid var(--line-strong,#2c323d);color:var(--text-2,#a6adbb);' +
             'border-radius:5px;padding:2px 10px;font-size:11px;cursor:pointer;">恢复默认</button>' +
-            '<span id="' + PANEL_ID + '-tmsg" style="color:#8b93a3;font-size:10px;"></span>' +
+            '<span id="' + PANEL_ID + '-tmsg" style="color:var(--muted,#8b93a3);font-size:10px;"></span>' +
             '</div>';
 
         document.documentElement.appendChild(p);
@@ -7145,11 +7404,11 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             var prev = p.querySelector('#' + PANEL_ID + '-tprev');
             var list = parseTierStr(ta.value);
             if (!list.length) {
-                prev.innerHTML = '<div style="color:#e05656;padding:4px 0;">没有解析出有效行，保存会被忽略</div>';
+                prev.innerHTML = '<div style="color:var(--critical,#e05656);padding:4px 0;">没有解析出有效行，保存会被忽略</div>';
                 return;
             }
-            var html = '<table style="width:100%;border-collapse:collapse;font-size:11px;color:#a6adbb;">' +
-                '<tr style="color:#8b93a3;"><th style="text-align:left;font-weight:400;padding:2px 0;">时间范围</th>' +
+            var html = '<table style="width:100%;border-collapse:collapse;font-size:11px;color:var(--text-2,#a6adbb);">' +
+                '<tr style="color:var(--muted,#8b93a3);"><th style="text-align:left;font-weight:400;padding:2px 0;">时间范围</th>' +
                 '<th style="text-align:right;font-weight:400;">间隔</th>' +
                 '<th style="text-align:right;font-weight:400;">约合</th></tr>';
             for (var i = 0; i < list.length; i++) {
@@ -7157,10 +7416,10 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                 var to = (i + 1 < list.length) ? list[i + 1].fromMs : null;
                 var rangeTxt = fmtDur(from) + ' 以前' + (to != null ? '，到 ' + fmtDur(to) : '');
                 var stepMin = list[i].step / 60e3;
-                html += '<tr style="border-top:1px solid rgba(255,255,255,.06);">' +
+                html += '<tr style="border-top:1px solid var(--line,rgba(255,255,255,.06));">' +
                     '<td style="padding:3px 0;">' + rangeTxt + '</td>' +
-                    '<td style="text-align:right;color:#e8eaee;">' + stepMin + ' 分钟</td>' +
-                    '<td style="text-align:right;color:#8b93a3;">' + fmtDur(list[i].step) + '</td></tr>';
+                    '<td style="text-align:right;color:var(--text,#e8eaee);">' + stepMin + ' 分钟</td>' +
+                    '<td style="text-align:right;color:var(--muted,#8b93a3);">' + fmtDur(list[i].step) + '</td></tr>';
             }
             prev.innerHTML = html + '</table>';
         }
@@ -7248,7 +7507,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             for (var r = 1; r <= 20; r++) {
                 var hit = scopeRankedEntry(lastSnap, r);
                 if (!hit || hit.id == null) break;
-                var nm = dcIdsMap[hit.id] || dcIdsMap[String(hit.id)] || hit.name || lastNames[r - 1] || '';
+                var nm = dcNameForId(hit.id, hit.name || lastNames[r - 1] || '');
                 rows.push({ k: r - 1, id: hit.id, name: nm, r: remarks[hit.id] });
             }
         }
@@ -7261,19 +7520,19 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         rows.forEach(function (row) {
             var text = row.r ? row.r.text : '';
             var tag = '';
-            if (row.r && row.r.lost) tag = '<span style="color:#f08a8a;flex:0 0 auto;">未匹配</span>';
-            else if (row.r && row.r.named) tag = '<span style="color:#3ddc84;flex:0 0 auto;">已实名</span>';
-            else if (row.r && row.r.rematched) tag = '<span style="color:#e8eaee;flex:0 0 auto;">已重连</span>';
+            if (row.r && row.r.lost) tag = '<span style="color:var(--danger-soft,#f08a8a);flex:0 0 auto;">未匹配</span>';
+            else if (row.r && row.r.named) tag = '<span style="color:var(--good,#3ddc84);flex:0 0 auto;">已实名</span>';
+            else if (row.r && row.r.rematched) tag = '<span style="color:var(--text,#e8eaee);flex:0 0 auto;">已重连</span>';
             html += '<div style="display:flex;align-items:center;gap:6px;padding:3px 1px;min-width:0;' +
-                'border-bottom:1px solid rgba(255,255,255,.05);">' +
-                '<span style="flex:0 0 36px;color:#8b93a3;">#' + (row.k + 1) + '</span>' +
+                'border-bottom:1px solid var(--line-soft,rgba(255,255,255,.05));">' +
+                '<span style="flex:0 0 36px;color:var(--muted,#8b93a3);">#' + (row.k + 1) + '</span>' +
                 '<span style="flex:0 0 90px;min-width:0;overflow:hidden;text-overflow:ellipsis;' +
-                'white-space:nowrap;color:#a6adbb;" title="' + row.name + '">' + row.name + '</span>' +
+                'white-space:nowrap;color:var(--text-2,#a6adbb);" title="' + row.name + '">' + row.name + '</span>' +
                 '<input class="wfsim-rinput" type="text" data-rid="' + row.id + '" value="' +
                 String(text).replace(/"/g, '&quot;') + '" placeholder="备注…">' +
                 tag + '</div>';
         });
-        if (!rows.length) html = '<div style="color:#8b93a3;padding:8px 2px;">当前榜单前 20 名里没有用户</div>';
+        if (!rows.length) html = '<div style="color:var(--muted,#8b93a3);padding:8px 2px;">当前榜单前 20 名里没有用户</div>';
         list.innerHTML = html;
 
         list.querySelectorAll('input[data-rid]').forEach(function (inp) {
@@ -7333,7 +7592,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                     var ia = hitE.i.indexOf(anc.idA);
                     var rA = loadRemarks()[anc.idA];
                     infoA = (rA && rA.text) ? { name: rA.text, isRemark: true }
-                                           : { name: (loadIdNames()[anc.idA] || loadIdNames()[String(anc.idA)] || ('#' + anc.idA)), isRemark: false };
+                                           : { name: dcNameForId(anc.idA, ''), isRemark: false };
                 } else {
                     infoA = displayNameInfo(a);
                 }
@@ -7341,15 +7600,15 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                     var ib = hitE.i.indexOf(anc.idB);
                     var rB = loadRemarks()[anc.idB];
                     infoB = (rB && rB.text) ? { name: rB.text, isRemark: true }
-                                           : { name: (loadIdNames()[anc.idB] || loadIdNames()[String(anc.idB)] || ('#' + anc.idB)), isRemark: false };
+                                           : { name: dcNameForId(anc.idB, ''), isRemark: false };
                 } else {
                     infoB = displayNameInfo(b);
                 }
                 var nmA = infoA.isRemark
-                    ? '<i style="font-style:italic;color:#e8c37a;">' + infoA.name + '</i>'
+                    ? '<i style="font-style:italic;color:var(--gold,#e8c37a);">' + infoA.name + '</i>'
                     : infoA.name;
                 var nmB = infoB.isRemark
-                    ? '<i style="font-style:italic;color:#e8c37a;">' + infoB.name + '</i>'
+                    ? '<i style="font-style:italic;color:var(--gold,#e8c37a);">' + infoB.name + '</i>'
                     : infoB.name;
 
                 var cStr = fmtDiff(lastDiffStats.current);
@@ -7357,10 +7616,10 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                 var minStr = fmtDiff(lastDiffStats.min);
                 var changeStr = (lastDiffStats.change1h > 0 ? '+' : '') + fmtDiff(lastDiffStats.change1h);
 
-                var colorChange = lastDiffStats.change1h >= 0 ? '#3ddc84' : '#f08a8a';
+                var colorChange = lastDiffStats.change1h >= 0 ? 'var(--good,#3ddc84)' : 'var(--danger-soft,#f08a8a)';
 
                 legend.innerHTML =
-                    '<span style="font-weight:600; color:#e8eaee;">' + nmA + '（第' + a + '名） − ' + nmB + '（第' + b + '名）</span>' +
+                    '<span style="font-weight:600; color:var(--text,#e8eaee);">' + nmA + '（第' + a + '名） − ' + nmB + '（第' + b + '名）</span>' +
                     '<span>当前分差: <b>' + cStr + '</b></span>' +
                     '<span>最高: <b>' + maxStr + '</b></span>' +
                     '<span>最低: <b>' + minStr + '</b></span>' +
@@ -7388,7 +7647,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                 );
             });
             if (lastPeopleList.length > MAX_LEGEND) {
-                html.push('<span style="color:#8b93a3">… 还有 ' + (lastPeopleList.length - MAX_LEGEND) + ' 人</span>');
+                html.push('<span style="color:var(--muted,#8b93a3)">… 还有 ' + (lastPeopleList.length - MAX_LEGEND) + ' 人</span>');
             }
             legend.innerHTML = html.join('');
         }
@@ -7595,7 +7854,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             top = rec;
         }
 
-        lastNames = top.map(function (r) { return r.name; });
+        lastNames = top.map(function (r) { return dcShowName(r.name); });
         lastRecent = top.map(function (r) { return typeof r.recent === 'number' ? r.recent : null; });
         lastWeek = top.map(function (r) { return typeof r.week === 'number' ? r.week : null; });
 
@@ -7830,57 +8089,6 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                     console.log('[WFSim] 跨天：profile 接续，不再重新匹配');
                 }
             }
-// ★ dc: 匿名用户没有 profile，日界换 key 后会被当成新人（历史线断开）。
-            //   这里用和服务端 allocateIds 同一套保守规则接续：
-            //   上一条快照里有个 id 消失了、且总分几乎没变（|Δp| ≤ max(200, 0.05%)），
-            //   一对一、最佳候选明显领先才认；并列或差得多就宁可发新号（防止张冠李戴）。
-            if (last && last.i && last.p) {
-                (function () {
-                    var usedNow = {}, q;
-                    for (q = 0; q < ids.length; q++) if (ids[q] != null) usedNow[ids[q]] = 1;
-                    var vanished = [];
-                    for (q = 0; q < last.i.length; q++) {
-                        var vid = last.i[q];
-                        if (vid == null || usedNow[vid]) continue;
-                        vanished.push({
-                            id: vid,
-                            p: last.p[q],
-                            w: (last.w ? last.w[q] : 0) || 0,
-                            r: (last.r ? last.r[q] : 0) || 0
-                        });
-                    }
-                    if (!vanished.length) return;
-                    var ksC = null, touched = 0;
-                    for (q = 0; q < ids.length; q++) {
-                        var id = ids[q];
-                        if (id == null) continue;
-                        if (last.i.indexOf(id) >= 0) continue;   // 上一条快照里就有，不用接
-                        var person = top[q] || {};
-                        if (person.profile) continue;            // 实名用户走 profile
-                        var pts = Number(person.pts) || 0;
-                        var tol = Math.max(200, pts * 0.0005);
-                        var best = null, bestScore = Infinity, second = Infinity;
-                        for (var k = 0; k < vanished.length; k++) {
-                            var c = vanished[k];
-                            if (usedNow[c.id]) continue;
-                            var dp = Math.abs(c.p - pts);
-                            if (dp > tol) continue;
-                            var score = dp + 0.2 * (Math.abs(c.w - (Number(person.week) || 0)) + Math.abs(c.r - (Number(person.recent) || 0)));
-                            if (score < bestScore) { second = bestScore; bestScore = score; best = c; }
-                            else if (score < second) second = score;
-                        }
-                        if (!best || second <= bestScore * 1.5 + 1) continue;
-                        ids[q] = best.id;
-                        usedNow[best.id] = 1;
-                        if (!ksC) ksC = loadKeyState(utcDay(now));
-                        if (ksC && person.key != null) ksC.map[String(person.key)] = best.id;
-                        touched++;
-                    }
-                    if (touched && ksC) saveKeyState();
-                    if (touched) console.log('[WFSim] 匿名用户接续 ' + touched + ' 个（日界换 key）');
-                })();
-            }
-
             // ★ 强制 id 唯一：同一 id 不能占两个名次，否则曲线会出现「垂直 + 斜向」锯齿。
             //   出现重复时给后面那位分配新的 id，并把它对应 key 的映射改过来（自愈旧污染）。
             (function () {
@@ -8439,18 +8647,18 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         var dlg = document.createElement('div');
         dlg.id = IMPORT_DLG_ID;
         dlg.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);' +
-            'width:352px;padding:12px 14px 10px;background:#1b1710;border:1px solid #2c323d;' +
+            'width:352px;padding:12px 14px 10px;background:var(--panel3,#1b1710);border:1px solid var(--line-strong,#2c323d);' +
             'border-radius:8px;box-shadow:0 10px 30px rgba(0,0,0,.6);z-index:100003;' +
-            'font:11px/1.6 system-ui,sans-serif;color:#a6adbb;user-select:none;';
+            'font:11px/1.6 system-ui,sans-serif;color:var(--text-2,#a6adbb);user-select:none;';
 
-        var html = '<div style="font-size:12px;color:#e8eaee;margin-bottom:8px;">导入历史数据</div>';
+        var html = '<div style="font-size:12px;color:var(--text,#e8eaee);margin-bottom:8px;">导入历史数据</div>';
         for (var r = 0; r < rows.length; r++) {
             html += '<div style="display:flex;gap:8px;white-space:nowrap;">' +
-                '<span style="color:#8b93a3;flex:0 0 42px;">' + rows[r][0] + '</span>' +
+                '<span style="color:var(--muted,#8b93a3);flex:0 0 42px;">' + rows[r][0] + '</span>' +
                 '<span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;' +
                 'white-space:nowrap;text-align:right;">' + rows[r][1] + '</span></div>';
         }
-        html += '<div id="' + IMPORT_DLG_ID + '-msg" style="margin-top:8px;color:#8b93a3;' +
+        html += '<div id="' + IMPORT_DLG_ID + '-msg" style="margin-top:8px;color:var(--muted,#8b93a3);' +
             'font-size:10px;line-height:1.5;">合并 = 历史按时间合并（同一时刻以导入的为准）；' +
             '覆盖 = 丢弃现有历史，只留这份文件。两种方式都会把「id → 用户名」映射并进来；' +
             '当日映射只有文件日期是今天时才合并（站点 key 每天重分配，旧表合并会错配）。</div>' +
@@ -8462,9 +8670,9 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             var b = document.createElement('button');
             b.textContent = text;
             b.style.cssText = 'padding:3px 10px;font:11px system-ui,sans-serif;border-radius:4px;' +
-                'cursor:pointer;background:' + (primary ? '#2a2318' : '#221c12') + ';' +
-                'border:1px solid ' + (primary ? '#4a9eff' : '#2c323d') + ';' +
-                'color:' + (primary ? '#e8eaee' : '#a6adbb') + ';';
+                'cursor:pointer;background:' + (primary ? 'var(--hover,#2a2318)' : 'var(--card-2,#221c12)') + ';' +
+                'border:1px solid ' + (primary ? 'var(--accent,#4a9eff)' : 'var(--line-strong,#2c323d)') + ';' +
+                'color:' + (primary ? 'var(--text,#e8eaee)' : 'var(--text-2,#a6adbb)') + ';';
             return b;
         }
         var btnMerge = mkDlgBtn('合并导入', true);
@@ -8563,7 +8771,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         rows.sort(function (a, b) { return b.bytes - a.bytes; });
 
         var QUOTA = 5 * 1024 * 1024;   // Chrome 每源约 5MB（按 UTF-16 字节计）
-        console.log('%c[WFSim] localStorage 占用', 'color:#4a9eff;font-weight:600');
+        console.log('%c[WFSim] localStorage 占用', 'color:var(--accent,#4a9eff);font-weight:600');
         rows.forEach(function (r) {
             console.log('  ' + r.key.padEnd(30) +
                 String((r.bytes / 1024).toFixed(1)).padStart(9) + ' KB  (' +
@@ -8573,7 +8781,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         console.log('%c  合计 ' + (totalBytes / 1024).toFixed(1) + ' KB / ' +
             (totalBytes / QUOTA * 100).toFixed(1) + '% 配额' +
             '（' + (totalChars).toLocaleString() + ' 字符 × 2 字节）',
-            'color:#4a9eff');
+            'color:var(--accent,#4a9eff)');
 
         // 导出文件大小 vs 实存大小
         try {
@@ -8618,135 +8826,8 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         render(loadHistory());
     };
 
-    window.__dcSetView = function (opts) {
-        opts = opts || {};
-        var q = function (sel) { return document.querySelector('#' + PANEL_ID + ' ' + sel); };
-        if (opts.view) { var vb = q('[data-view="' + opts.view + '"]'); if (vb) vb.click(); }
-        if (opts.scope) { var sb = q('[data-scope="' + opts.scope + '"]'); if (sb) sb.click(); }
-        if (opts.from || opts.to) {
-            var a = opts.from ? parseInt(opts.from, 10) : showFrom;
-            var b = opts.to ? parseInt(opts.to, 10) : showTo;
-            if (!(a > 0)) a = showFrom;
-            if (!(b > 0)) b = showTo;
-            a = Math.max(1, Math.min(TOP_N, a));
-            b = Math.max(1, Math.min(TOP_N, b));
-            if (a > b) { var tp = a; a = b; b = tp; }
-            showFrom = a; showTo = b;
-            var fromEl = document.getElementById(PANEL_ID + '-from');
-            var toEl = document.getElementById(PANEL_ID + '-to');
-            if (fromEl) fromEl.value = a;
-            if (toEl) toEl.value = b;
-            var fromVEl = document.getElementById(PANEL_ID + '-fromv');
-            var toVEl = document.getElementById(PANEL_ID + '-tov');
-            if (fromVEl) fromVEl.textContent = a;
-            if (toVEl) toVEl.textContent = b;
-// dc: 分差模式比的是 diffFrom/diffTo（默认 1 vs 2），不是 showFrom/showTo ——
-            //     所以直接驱动它自己的两个滑块：派发 input 让脚本的监听器去改状态、同步 UI 并重绘。
-            if (viewMode === 'diff') {
-                var dcDFromEl = document.getElementById(PANEL_ID + '-diffFrom');
-                var dcDToEl = document.getElementById(PANEL_ID + '-diffTo');
-                if (dcDFromEl) { dcDFromEl.value = a; dcDFromEl.dispatchEvent(new Event('input', { bubbles: true })); }
-                if (dcDToEl) { dcDToEl.value = b; dcDToEl.dispatchEvent(new Event('input', { bubbles: true })); }
-            }
-        }
-        // ★ 像素容差（0~40，单位 %）：rate=增速 / ratio=相对增速 / global=全站算力
-        var pxMap = { rate: opts.ratePx, ratio: opts.ratioPx, global: opts.globalPx };
-        for (var pk in pxMap) {
-            if (pxMap[pk] == null || !isFinite(pxMap[pk])) continue;
-            var pv = Math.max(0, Math.min(40, Math.round(Number(pxMap[pk]))));
-            var pin = document.getElementById(PANEL_ID + '-slider-' + pk + '-px-input');
-            var pvl = document.getElementById(PANEL_ID + '-slider-' + pk + '-px-val');
-            var key = pk === 'rate' ? 'RATE' : (pk === 'ratio' ? 'RATIO' : 'GLOBAL');
-            if (pin) { pin.value = pv; }
-            if (pvl) { pvl.textContent = pv; }
-            if (key === 'RATE') { RATE_SMOOTH_TOLERANCE_PX = pv / 100; CONFIG.RATE_SMOOTH_TOLERANCE_PX = pv / 100; }
-            else if (key === 'RATIO') { RATIO_SMOOTH_TOLERANCE_PX = pv / 100; CONFIG.RATIO_SMOOTH_TOLERANCE_PX = pv / 100; }
-            else { GLOBAL_SMOOTH_TOLERANCE_PX = pv / 100; CONFIG.GLOBAL_SMOOTH_TOLERANCE_PX = pv / 100; }
-        }
-        var slot = leftMarkSlotNow();
-        if (opts.spanHours > 0) {
-            // 明确给了时间窗：按小时铺开，并临时屏蔽「记录点」那格
-            viewSpanMs = opts.spanHours * 3600e3;
-            viewEndT = null;
-            followLatest = true;
-            leftMarkTemp[slot] = null;
-        } else if (opts.useLeftMark !== false) {
-            // 没给时间窗：回到记录点（本机设过的那一格的时刻）
-            delete leftMarkTemp[slot];
-        }
-        // ★ 高亮某个用户：pick 支持「名次数字」或「名字片段」（子串、忽略大小写）。
-        //   名次口径与其它视图一致：当前榜单按当前榜单值（总/周/月）降序排第几。
-        function dcRankOfPick(pickText) {
-            if (pickText == null) return 0;
-            var ps = String(pickText).trim();
-            if (!ps) return 0;
-            if (/^\d+$/.test(ps)) return parseInt(ps, 10);
-            var needle = ps.toLowerCase().replace(/[\s·・.\-_()（）【】\[\]]+/g, '');
-            var lb = lastFullLeaderboard || [];
-            var arr = [];
-            for (var pi = 0; pi < lb.length; pi++) {
-                var pu = lb[pi];
-                var pv = scopeMode === 'week' ? pu.week : (scopeMode === 'month' ? pu.recent : pu.pts);
-                if (pv == null || pv <= 0) continue;
-                arr.push({ name: pu.name, value: pv });
-            }
-            arr.sort(function (a, b) { return b.value - a.value; });
-            for (var pj = 0; pj < arr.length; pj++) {
-                var hay = String(arr[pj].name || '').toLowerCase().replace(/[\s·・.\-_()（）【】\[\]]+/g, '');
-                if (hay.indexOf(needle) >= 0) return pj + 1;
-            }
-            // 还没命中就按「子序列」再找一遍：季宅 → 季·术宅（名字中间的间隔符/装饰字符允许跳过）
-            if (needle.length >= 2) {
-                for (var pk = 0; pk < arr.length; pk++) {
-                    var hay2 = String(arr[pk].name || '').toLowerCase().replace(/[\s·・.\-_()（）【】\[\]]+/g, '');
-                    var k = 0;
-                    for (var hi = 0; hi < hay2.length && k < needle.length; hi++) {
-                        if (hay2.charAt(hi) === needle.charAt(k)) k++;
-                    }
-                    if (k === needle.length) return pk + 1;
-                }
-            }
-            return 0;
-        }
-        // 区间柱：时间窗参数落到它自己的「每个榜单一份窗口」状态里（否则只认它自己的滑块）
-        if (viewMode === 'bars' && opts.spanHours > 0) {
-            barsView[scopeMode] = { end: null, span: opts.spanHours * 3600e3, touched: true };
-            barsLastScope = null;
-        }
-        // 积分分布：名次范围直接给分布图的双滑块（它自己最多能到 30+，不受增速模式 20 条线的限制）
-        if (viewMode === 'pie' && globalSetDist) {
-            var dcFrom = opts.from != null ? Math.max(1, opts.from) : distFrom;
-            var dcTo = opts.to != null ? Math.max(dcFrom, opts.to) : Math.max(dcFrom, distTo);
-            globalSetDist(dcFrom, dcTo);
-        }
-        if (opts.pick === null) {
-            distPick = null; ptsPickRank = null;
-        } else if (opts.pick !== undefined && opts.pick !== '') {
-            var pickRank = dcRankOfPick(opts.pick);
-            if (pickRank > 0) {
-                if (viewMode === 'pie') {
-                    distPick = { idx: pickRank };
-                    if (globalSetDist) globalSetDist(Math.min(distFrom, pickRank), Math.max(distTo, pickRank));
-                } else if (viewMode === 'bars') {
-                    ptsPickRank = pickRank;
-                }
-                window.__dcPick = { view: viewMode, rank: pickRank, from: distFrom, to: distTo };   // dc: 调试
-            }
-        }
-        // ★ 坐标轴模式（积分分布 / 区间柱 / 活跃画像）：'log' 对数、'linear' 线性。
-        //   这三类视图各有一个「对数 / 线性」切换按钮，点它比自己改内部变量稳（会同步按钮态并重绘）。
-        if (opts.axis && (viewMode === 'pie' || viewMode === 'bars' || viewMode === 'activity')) {
-            var dcWantLog = opts.axis !== 'linear';
-            var dcAxisBtn = (viewMode === 'pie')
-                ? document.getElementById(PANEL_ID + '-distlog')
-                : document.getElementById(PANEL_ID + '-ptsaxis');
-            if (dcAxisBtn && dcAxisBtn.classList.contains('on') !== dcWantLog) dcAxisBtn.click();
-            window.__dcAxis = { view: viewMode, log: dcWantLog, label: dcAxisBtn ? dcAxisBtn.textContent : null };   // dc: 调试
-        }
-        render(lastRenderHistory);
-    };
     console.log('%c[WFSim] 数据导出：wfsimExportRatio() 相对增速 CSV；wfsimExportHistory() 原始快照 JSON；wfsimHistory() 历史数组；wfsimStorage() 查看存储占用',
-        'color:#4a9eff');
+        'color:var(--accent,#4a9eff)');
 
     // dc: 引擎更新事件（服务端每 5 分钟检查一次；这里 10 分钟拉一次足够）
     setTimeout(loadEngineEvents, 1500);
@@ -8780,14 +8861,12 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         return kind === 'native' ? 'AVX2' : '官方';
     }
     function engineKindColor(kind, alpha) {
-        return kind === 'native'
-            ? 'rgba(74,158,255,' + alpha + ')'
-            : 'rgba(224,164,58,' + alpha + ')';
+        return dcRgba(kind === 'native' ? 'engine-native' : 'engine-upstream', alpha);
     }
     function refreshEngineStyleMenu() {
         if (!engineStyleMi) return;
         engineStyleMi.textContent = '引擎标记:' + engineStyleLabel(engineStyle);
-        engineStyleMi.style.color = engineStyle === 'off' ? '#8b93a3' : '#e8eaee';
+        engineStyleMi.style.color = engineStyle === 'off' ? 'var(--muted,#8b93a3)' : 'var(--text,#e8eaee)';
     }
     function setEngineStyle(key, persist) {
         var valid = false;
@@ -8839,7 +8918,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         }
         if (desc) {
             ctx.font = '8px system-ui, sans-serif';
-            ctx.fillStyle = 'rgba(160,170,185,0.8)';
+            ctx.fillStyle = dcCv('gray-80');
             ctx.fillText(desc, x + (style === 'line' ? 78 : 84), y);
         }
         ctx.restore();
@@ -9025,13 +9104,12 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
     function installEngineStyleMenu() {
         var menu = document.getElementById(PANEL_ID + '-datamenu');
         if (!menu || menu.querySelector('[data-mi="enginestyle"]')) return;
-        var importEl = menu.querySelector('[data-mi="import"]');
         var item = document.createElement('div');
         item.className = PANEL_ID + '-mi';
         item.setAttribute('data-mi', 'enginestyle');
-        item.style.cssText = 'padding:4px 8px;border-radius:4px;cursor:pointer;color:#e8eaee;white-space:nowrap;user-select:none;';
+        item.style.cssText = 'padding:4px 8px;border-radius:4px;cursor:pointer;color:var(--text,#e8eaee);white-space:nowrap;user-select:none;';
         item.title = '点击切换：类型背景 / 渐隐矩形 / 竖线 / 关闭';
-        item.addEventListener('mouseenter', function () { item.style.background = '#262b35'; });
+        item.addEventListener('mouseenter', function () { item.style.background = 'var(--hover,#262b35)'; });
         item.addEventListener('mouseleave', function () { item.style.background = 'transparent'; });
         item.addEventListener('click', function (ev) {
             ev.stopPropagation();
@@ -9041,9 +9119,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             }
             setEngineStyle(ENGINE_STYLE_OPTIONS[(cur + 1) % ENGINE_STYLE_OPTIONS.length].key, true);
         });
-        var before = importEl ? (importEl.previousElementSibling || importEl) : null;
-        if (before) menu.insertBefore(item, before);
-        else menu.appendChild(item);
+        menu.appendChild(item);
         engineStyleMi = item;
         refreshEngineStyleMenu();
     }
@@ -9051,77 +9127,6 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
     setTimeout(installEngineStyleMenu, 800);
     setInterval(installEngineStyleMenu, 1500);
     if (lastRenderHistory && lastRenderHistory.length) render(lastRenderHistory);
-
-    // ================= dc: 增速平滑设置菜单 =================
-    var rateModeMi = null, rateWinMi = null, rateSampleMi = null;
-    function refreshRateMenu() {
-        var s = dcRateSettings();
-        if (rateModeMi) {
-            rateModeMi.textContent = '平滑:' + dcRateModeLabel();
-            rateModeMi.style.color = s.mode === 'off' ? '#8b93a3' : '#e8eaee';
-        }
-        if (rateWinMi) rateWinMi.textContent = '窗口:' + s.windowH + 'h';
-        if (rateSampleMi) rateSampleMi.textContent = '采样:' + (s.sampleMin ? s.sampleMin + 'm' : '全部');
-    }
-    function installRateMenu() {
-        var menu = document.getElementById(PANEL_ID + '-datamenu');
-        if (!menu) return;
-        if (menu.querySelector('[data-mi="ratecfg"]')) { refreshRateMenu(); return; }
-        var importEl = menu.querySelector('[data-mi="import"]');
-        function mkItem(mi, title, onClick) {
-            var it = document.createElement('div');
-            it.className = PANEL_ID + '-mi';
-            it.setAttribute('data-mi', mi);
-            it.style.cssText = 'padding:4px 8px;border-radius:4px;cursor:pointer;color:#e8eaee;white-space:nowrap;user-select:none;';
-            it.title = title;
-            it.addEventListener('mouseenter', function () { it.style.background = '#262b35'; });
-            it.addEventListener('mouseleave', function () { it.style.background = 'transparent'; });
-            it.addEventListener('click', function (ev) { ev.stopPropagation(); onClick(); });
-            return it;
-        }
-        var modeItem = mkItem('ratecfg', '增速平滑：不平滑 / 现有 / 按引擎隔离', function () {
-            var s = dcRateSettings(), cur = 0;
-            for (var i = 0; i < DC_RATE_MODE_OPTIONS.length; i++) {
-                if (DC_RATE_MODE_OPTIONS[i].key === s.mode) cur = i;
-            }
-            var next = DC_RATE_MODE_OPTIONS[(cur + 1) % DC_RATE_MODE_OPTIONS.length];
-            dcSaveRateSettings({ mode: next.key });
-        });
-        var winItem = mkItem('ratewin', '增速平滑窗口长度（总宽度，前后各一半）', function () {
-            var s = dcRateSettings(), cur = 0;
-            for (var i = 0; i < DC_RATE_WINDOW_HOURS.length; i++) {
-                if (DC_RATE_WINDOW_HOURS[i] === s.windowH) cur = i;
-            }
-            dcSaveRateSettings({ windowH: DC_RATE_WINDOW_HOURS[(cur + 1) % DC_RATE_WINDOW_HOURS.length] });
-        });
-        var sampleItem = mkItem('ratesample', '增速图采样点展示间隔（只影响画点，不改变数据）', function () {
-            var s = dcRateSettings(), cur = 0;
-            for (var i = 0; i < DC_RATE_SAMPLE_MIN.length; i++) {
-                if (DC_RATE_SAMPLE_MIN[i] === s.sampleMin) cur = i;
-            }
-            dcSaveRateSettings({ sampleMin: DC_RATE_SAMPLE_MIN[(cur + 1) % DC_RATE_SAMPLE_MIN.length] });
-        });
-        modeItem.setAttribute('data-mi', 'ratecfg');
-        winItem.setAttribute('data-mi', 'ratewin');
-        sampleItem.setAttribute('data-mi', 'ratesample');
-        var before = importEl ? (importEl.previousElementSibling || importEl) : null;
-        if (before) {
-            menu.insertBefore(modeItem, before);
-            menu.insertBefore(winItem, before);
-            menu.insertBefore(sampleItem, before);
-        } else {
-            menu.appendChild(modeItem);
-            menu.appendChild(winItem);
-            menu.appendChild(sampleItem);
-        }
-        rateModeMi = modeItem;
-        rateWinMi = winItem;
-        rateSampleMi = sampleItem;
-        refreshRateMenu();
-    }
-    setTimeout(installRateMenu, 0);
-    setTimeout(installRateMenu, 800);
-    setInterval(installRateMenu, 1500);
 
     var rz;
     window.addEventListener('resize', function () {
