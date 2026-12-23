@@ -9,7 +9,7 @@ third-party input is WFSim's public contributor feed.
 | source | what is read | how often | notes |
 | --- | --- | --- | --- |
 | `https://cdn.wfsim.app/stats/contributors.json` | the public leaderboard: rotating `key`, optional `name`, optional `profile`, `points`, `week`, `recent` | once per sampling interval (default 1 hour) | a name shown on the public ranking is the single consent signal (WFSim #46 final policy); named rows enter personal records, anonymous rows contribute to site totals only. The service never asks WFSim for private data |
-| engine release endpoints (`wfsim.app/release.json`, simfleet releases) | release markers only | every 5 minutes when enabled | kept for the standalone build; the official `/stats/` page will not show engine markers |
+| engine release endpoints (`wfsim.app/release.json`, simfleet releases) | release markers only | disabled by default (`engineEnabled: false`, `DC_ENGINE_ENABLED=0` or `enginePollMs: 0`); when enabled, every 5 minutes | kept for the standalone build; the official page at `https://stats.wfsim.app` does not show engine markers |
 
 A row is **public** when the feed publishes a name for it. A row with only a
 `profile` (no name) is treated as anonymous.
@@ -61,7 +61,9 @@ published such a file.
   switch.
 - Offline samples in `server/tests/` cover named-is-recorded, anonymous-into-
   totals, transfer to anonymous, no cross-day anonymous stitching, an upstream
-  outage and restored naming (`published-name.test.mjs`, `stale.test.mjs`).
+  outage, restored naming, disabled engine polling (no release/GitHub outbound
+  request) and malformed URL handling (`published-name.test.mjs`,
+  `stale.test.mjs`, `deploy.test.mjs`).
 - If the feed stops refreshing, the page must not keep presenting an old
   authorisation as current. When the last successful fetch is older than
   `max(2 x sampleMs, 2 h)`, `/api/meta` reports `stale: true`; a resumed feed
@@ -79,14 +81,21 @@ published such a file.
 | `GET /api/leftmarks`, `/api/logline` | display state | public |
 | `GET /api/engine-events` | release markers | public, informational |
 
+The official deployment is `https://stats.wfsim.app/` — a root mount on its own
+browser origin, separate from `https://wfsim.app` (host-only login cookies are
+not shared). `basePath` remains available for a prefixed mount, but the official
+service uses the empty root path.
+
 Every `/api/*` write is `405`; maintenance runs locally through
 `server/tools/dc.js` while the HTTP service is stopped (a lock file prevents
-concurrent writers). CORS answers only the WFSim origins, never `*`.
+concurrent writers). CORS answers only the WFSim origins (`https://wfsim.app`,
+`https://www.wfsim.app`, `https://stats.wfsim.app`), never `*`.
 
 ## 6. Run the review demo
 
 ```
-DC_DEMO=1 DC_DATA=server/data/sample.json node server/server.js
+cd server
+DC_DEMO=1 DC_DATA=data/sample.json node server.js
 ```
 
 `sample.json` is synthetic (`server/tools/make-sample.mjs`, seeded, no real

@@ -7,7 +7,7 @@
 | 来源 | 读取内容 | 频率 | 说明 |
 | --- | --- | --- | --- |
 | `https://cdn.wfsim.app/stats/contributors.json` | 公开榜单：按天轮换的 `key`、可选 `name`、可选 `profile`、`points`、`week`、`recent` | 每个采样周期一次（默认 1 小时） | 在榜上显示名字就是同意公开统计（WFSim #46 最终口径），具名行进个人记录；匿名行只计入合计，不落个人轨迹。服务从不向 WFSim 索取任何非公开数据 |
-| 引擎版本接口（`wfsim.app/release.json`、simfleet releases） | 仅版本标记 | 启用时每 5 分钟 | 仅为独立版保留；官方 `/stats/` 页面不展示引擎标记 |
+| 引擎版本接口（`wfsim.app/release.json`、simfleet releases） | 仅版本标记 | 默认关闭（`engineEnabled: false`、`DC_ENGINE_ENABLED=0` 或 `enginePollMs: 0`）；启用时每 5 分钟 | 仅为独立版保留；官方页 `https://stats.wfsim.app` 不展示引擎标记 |
 
 feed 为某行发布 `name` 时，该行才算**公开**。只有 `profile` 没有名字的行按匿名处理。
 
@@ -35,7 +35,7 @@ feed 为某行发布 `name` 时，该行才算**公开**。只有 `profile` 没�
 - 名单消失按撤回处理：feed 是完整榜单，具名列表里没有了就不再保留其个人历史；不再贡献但仍在榜上的人继续保留到 `keepDays` 过期。
 - 重新公开署名从零开始，不补记匿名期间。
 - 采样按小时；具名即可记录，没有第二个授权开关。
-- `server/tests/` 的离线样例覆盖具名即记录、匿名只进合计、转匿名撤回、匿名不跨天、上游失联、恢复署名（`published-name.test.mjs`、`stale.test.mjs`）。
+- `server/tests/` 的离线样例覆盖具名即记录、匿名只进合计、转匿名撤回、匿名不跨天、上游失联、恢复署名、关闭引擎轮询后不发外网请求、畸形 URL 处理（`published-name.test.mjs`、`stale.test.mjs`、`deploy.test.mjs`）。
 - feed 停止刷新时，页面不能继续把旧授权当成当前状态。当最后一次成功抓取早于 `max(2 × sampleMs, 2 小时)` 时，`/api/meta` 会给出 `stale: true`；feed 恢复后自动继续记录。
 - 没有单独的删除接口：公开服务没有任何写入口。
 
@@ -50,12 +50,15 @@ feed 为某行发布 `name` 时，该行才算**公开**。只有 `profile` 没�
 | `GET /api/leftmarks`、`/api/logline` | 展示状态 | 公开 |
 | `GET /api/engine-events` | 版本标记 | 公开，仅作信息展示 |
 
-所有 `/api/*` 的写操作一律返回 `405`；维护操作在 HTTP 服务停止后于本机通过 `server/tools/dc.js` 执行（lock 文件防止并发写入）。CORS 只回应 WFSim 的固定 origin，绝不为 `*`。
+官方部署地址是 `https://stats.wfsim.app/`：独立浏览器源的根路径挂载，与 `https://wfsim.app` 隔离（主站 host-only 登录 Cookie 不跨子域共享）。`basePath` 仍可用于带前缀的挂载，但官方服务使用空根路径。
+
+所有 `/api/*` 的写操作一律返回 `405`；维护操作在 HTTP 服务停止后于本机通过 `server/tools/dc.js` 执行（lock 文件防止并发写入）。CORS 只回应 WFSim 的固定 origin（`https://wfsim.app`、`https://www.wfsim.app`、`https://stats.wfsim.app`），绝不为 `*`。
 
 ## 6. 运行评审 demo
 
 ```
-DC_DEMO=1 DC_DATA=server/data/sample.json node server/server.js
+cd server
+DC_DEMO=1 DC_DATA=data/sample.json node server.js
 ```
 
 `sample.json` 为合成数据（`server/tools/make-sample.mjs` 生成，固定种子，无真实账号，30 天 720 条小时快照）。demo 模式不抓上游、不写任何数据、也不创建 lock 文件。

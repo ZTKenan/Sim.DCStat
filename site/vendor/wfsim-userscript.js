@@ -1481,7 +1481,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
     // dc: 拉服务端汇总的引擎事件；失败就静默，不影响主图
     function loadEngineEvents() {
         try {
-            fetch('/api/engine-events', { cache: 'no-store' }).then(function (r) {
+            fetch('api/engine-events', { cache: 'no-store' }).then(function (r) {
                 if (!r.ok) throw new Error('HTTP ' + r.status);
                 return r.json();
             }).then(function (j) {

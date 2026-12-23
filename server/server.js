@@ -97,7 +97,13 @@ const MIME = {
 };
 
 function sendStatic(req, res, url) {
-    let rel = decodeURIComponent(url || '/');
+    let rel;
+    try {
+        rel = decodeURIComponent(url || '/');
+    } catch (e) {
+        res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return res.end('bad request');
+    }
     if (rel === '/' || rel === '') rel = '/index.html';
     const file = path.resolve(cfg.siteDir, '.' + rel);
     const relPath = path.relative(cfg.siteDir, file);
@@ -215,6 +221,9 @@ const server = http.createServer(async (req, res) => {
         }
 
         if (url === '/api/engine-events') {
+            if (!cfg.engineEnabled || !(cfg.enginePollMs > 0)) {
+                return sendJson(req, res, 200, { ok: true, events: [], info: null, updatedAt: null });
+            }
             // 机器睡眠/定时器停摆后，页面一打开就把引擎检查踢活；client 会在几秒后重取
             if (!core.config.demo && core.engineOlderThan(10 * 60e3)) {
                 try { core.pollEngine(); } catch (e) { /* 让下面的响应先返回旧状态 */ }
