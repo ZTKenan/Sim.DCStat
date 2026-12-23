@@ -10,8 +10,13 @@
  * 采样默认按小时。具名贡献者的快照（含逐人积分）保留 keepDays 天（默认 400），
  * 90 天以前的快照按 6 小时抽稀。
  *
- * 同源上线时 basePath 设成挂载前缀（例如 "/stats"），反向代理把 /stats/ 整段
- * 转给本服务；页面用相对路径请求，挂在根上时留空即可。
+ * 官方部署在独立子域 https://stats.wfsim.app 的根路径（basePath 留空）；
+ * basePath 仍可设成挂载前缀（例如 "/stats"），供需要前缀挂载的部署使用。
+ * 页面用相对路径请求，两种挂载方式都能工作。
+ *
+ * 后台引擎 / GitHub Releases 轮询默认关闭（engineEnabled: false，或
+ * enginePollMs: 0 / DC_ENGINE_ENABLED=0）；官方服务不展示引擎标记，也不需要
+ * GitHub token。仅独立版需要时再打开。
  *
  * 字段与默认值见 DEFAULTS；server/config.example.json 是可直接复制的一份示例。
  */
@@ -34,7 +39,8 @@ const DEFAULTS = {
     sampleMs: 60 * 60 * 1000,
     keepDays: 400,
     enginePollMs: 5 * 60 * 1000,
-    allowOrigins: ['https://wfsim.app', 'https://www.wfsim.app'],
+    engineEnabled: false,
+    allowOrigins: ['https://wfsim.app', 'https://www.wfsim.app', 'https://stats.wfsim.app'],
     demo: false
 };
 
@@ -68,9 +74,21 @@ function loadConfig(env = process.env, argv = []) {
     const demo = pick('DC_DEMO') === '1' || fromFile.demo === true;
     const dataFile = path.resolve(pick('DC_DATA') || fromFile.dataFile || DEFAULTS.dataFile);
     const siteDir = path.resolve(pick('DC_SITE') || fromFile.siteDir || DEFAULTS.siteDir);
-    const allowOrigins = Array.isArray(fromFile.allowOrigins)
-        ? fromFile.allowOrigins.map(String)
-        : DEFAULTS.allowOrigins;
+    const allowOriginsEnv = pick('DC_ALLOW_ORIGINS');
+    const allowOrigins = allowOriginsEnv
+        ? String(allowOriginsEnv).split(',').map(s => s.trim()).filter(Boolean)
+        : Array.isArray(fromFile.allowOrigins)
+            ? fromFile.allowOrigins.map(String)
+            : DEFAULTS.allowOrigins;
+
+    const enginePollMs = Math.max(0, num(
+        pick('DC_ENGINE_POLL_MS') || fromFile.enginePollMs,
+        DEFAULTS.enginePollMs
+    ));
+    const engineEnabledRaw = pick('DC_ENGINE_ENABLED');
+    const engineEnabledConfig = engineEnabledRaw != null
+        ? !/^(0|false|off|no)$/i.test(String(engineEnabledRaw).trim())
+        : (fromFile.engineEnabled != null ? fromFile.engineEnabled === true : DEFAULTS.engineEnabled);
 
     const cfg = {
         host: pick('DC_HOST') || fromFile.host || DEFAULTS.host,
@@ -78,13 +96,14 @@ function loadConfig(env = process.env, argv = []) {
         basePath: String(pick('DC_BASE_PATH') || fromFile.basePath || DEFAULTS.basePath || '').trim(),
         siteDir,
         dataFile,
-        logFile: path.resolve(fromFile.logFile || path.join(root, 'server', 'data', 'server.log')),
+        logFile: path.resolve(pick('DC_LOG') || fromFile.logFile || path.join(root, 'server', 'data', 'server.log')),
         upstream: pick('DC_UPSTREAM') || fromFile.upstream || DEFAULTS.upstream,
         engineUrl: pick('DC_ENGINE_URL') || fromFile.engineUrl || DEFAULTS.engineUrl,
         engineReleasesUrl: fromFile.engineReleasesUrl || DEFAULTS.engineReleasesUrl,
         sampleMs: Math.max(60e3, num(pick('DC_SAMPLE_MS') || fromFile.sampleMs, DEFAULTS.sampleMs)),
         keepDays: Math.max(1, num(pick('DC_KEEP_DAYS') || fromFile.keepDays, DEFAULTS.keepDays)),
-        enginePollMs: Math.max(60e3, num(pick('DC_ENGINE_POLL_MS') || fromFile.enginePollMs, DEFAULTS.enginePollMs)),
+        enginePollMs,
+        engineEnabled: enginePollMs > 0 && engineEnabledConfig,
         allowOrigins: allowOrigins.filter(o => o && o !== '*'),
         demo
     };

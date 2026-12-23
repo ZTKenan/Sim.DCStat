@@ -30,6 +30,7 @@ const cfgDefaults = {
     engineReleasesUrl: 'https://api.github.com/repos/superexboom/simfleet/releases?per_page=40',
     sampleMs: 60 * 60 * 1000,
     enginePollMs: 5 * 60 * 1000,
+    engineEnabled: false,
     demo: false
 };
 
@@ -653,6 +654,10 @@ function feedStale(now = Date.now()) {
 let engineTimer = null;
 let engineBusy = false;
 
+function engineDisabled() {
+    return cfg.engineEnabled === false || !(Number(cfg.enginePollMs) > 0);
+}
+
 function shortEngine(id) { return String(id || '').slice(0, 12); }
 
 function addEngineEvent(events, ev) {
@@ -702,7 +707,7 @@ async function fetchNativeReleases(engine) {
 }
 
 async function pollEngine() {
-    if (cfg.demo) return;
+    if (cfg.demo || engineDisabled()) return;
     if (engineBusy) return;
     engineBusy = true;
     try {
@@ -777,8 +782,10 @@ async function pollEngine() {
     } finally {
         engineBusy = false;
         clearTimeout(engineTimer);
-        engineTimer = setTimeout(pollEngine, cfg.enginePollMs);
-        if (engineTimer.unref) engineTimer.unref();
+        if (!engineDisabled()) {
+            engineTimer = setTimeout(pollEngine, cfg.enginePollMs);
+            if (engineTimer.unref) engineTimer.unref();
+        }
     }
 }
 
@@ -792,7 +799,7 @@ function start() {
     started = true;
     if (cfg.demo) return;
     tickSample();
-    pollEngine();
+    if (!engineDisabled()) pollEngine();
 }
 
 // ---------------------------------------------------------------- 清空
@@ -849,6 +856,7 @@ module.exports = {
     start,
     lastAttempt,
     pollEngine,
+    engineDisabled,
     engineOlderThan,
     resetHistory,
     setLeftmarks,
