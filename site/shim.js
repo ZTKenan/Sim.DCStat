@@ -201,6 +201,7 @@
         }
         if (!meta) { el.textContent = '正在连接服务器…'; return; }
         lastMeta = meta;
+        if (meta.sampleMs) window.__dcSampleMs = Number(meta.sampleMs);
         // 快照数量在面板底部已经有了，顶栏不再重复，只留本机标记
         var n = Number(count || meta.count || 0);
         el.innerHTML = '';
@@ -347,6 +348,7 @@
             applyServerLeftMarks(d.leftmarks);
             applyServerLogLine(d.logline);
             lastMeta = d.meta;
+            if (d.meta && d.meta.sampleMs) window.__dcSampleMs = Number(d.meta.sampleMs);
             renderStatus(d.meta, merged.length);
             return merged.length;
         });

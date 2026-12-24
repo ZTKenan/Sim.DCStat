@@ -478,6 +478,8 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
     var showTo = 5;   // dc: 增速类默认展示 1~5 名
     var diffFrom = 1;
     var diffTo = 2;
+    var DC_PIN_MAX = 8;        // dc: 个人对比最多同时展示的人数
+    var dcPinIds = [];         // dc: 个人对比选中的具名贡献者 id（刷新后清空）
     //var pieFrom = 1;
     //var pieTo = 50;
 
@@ -841,6 +843,13 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
     }
     function pollLabel() {
         var ms = pollMs();
+        if (ms >= 3600e3 && ms % 3600e3 === 0) return (ms / 3600e3) + ' 小时';
+        return Math.round(ms / 60e3) + ' 分钟';
+    }
+    // dc: 网页版用服务端下发的真实采样间隔（window.__dcSampleMs），不要误写成轮询间隔
+    function dcSampleLabel() {
+        var ms = Number(window.__dcSampleMs) || 0;
+        if (!(ms > 0)) return pollLabel();
         if (ms >= 3600e3 && ms % 3600e3 === 0) return (ms / 3600e3) + ' 小时';
         return Math.round(ms / 60e3) + ' 分钟';
     }
@@ -1622,7 +1631,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             ctx.font = '12px system-ui, sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText('再等一会儿就有曲线了（每 ' + pollLabel() + '刷新一次）', W / 2, H / 2);
+            ctx.fillText('再等一会儿就有曲线了（每 ' + dcSampleLabel() + '采样一次）', W / 2, H / 2);
             lastStatsInfo = null;
             renderStatsPanel();
             return;
@@ -2367,17 +2376,32 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
 
         var lo = Math.max(1, Math.min(showFrom, showTo));
         var hi = Math.max(showFrom, showTo);
-        ids = ids.filter(function (id) {
-            var r = people[id].lastRank;
-            return r >= lo && r <= hi;
-        });
+        var dcPinned = null;
+        if (viewMode === 'pts' && dcPinIds.length) {
+            // dc: 个人对比 —— 积分页签选了具名贡献者时按选人列表展示，不使用名次范围
+            dcPinned = {};
+            var dcPinnedIds = [];
+            for (var dcPi = 0; dcPi < dcPinIds.length; dcPi++) {
+                var dcPid = dcPinIds[dcPi];
+                if (people[dcPid] && !dcPinned[dcPid]) {
+                    dcPinned[dcPid] = 1;
+                    dcPinnedIds.push(dcPid);
+                }
+            }
+            ids = dcPinnedIds;
+        } else {
+            ids = ids.filter(function (id) {
+                var r = people[id].lastRank;
+                return r >= lo && r <= hi;
+            });
+        }
 
         if (!ids.length) {
             ctx.fillStyle = dcCv('muted');
             ctx.font = '11px system-ui, sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText('当前范围（第 ' + lo + '~' + hi + ' 名）里没有数据',
+            ctx.fillText(dcPinned ? '所选贡献者没有已记录的数据（或已撤回）' : '当前范围（第 ' + lo + '~' + hi + ' 名）里没有数据',
                          padL + plotW / 2, padT + plotH / 2);
             return;
         }
@@ -3778,6 +3802,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
     var distPick = null;        // { idx } 当前选中的柱子（名次）
     var distHoverRank = null;   // 鼠标悬停的柱子
     var globalSyncDistUI = null;
+    var globalSyncPinUI = null;
     var globalSetDist = null;   // dc: 给积分分布设名次范围
 
     // 区间柱模式：每个榜单独立的时间窗口 { end, span, touched }
@@ -5322,6 +5347,122 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             '<button id="' + PANEL_ID + '-ptsaxis" class="wfsim-tab" title="坐标轴 对数/线性">对数</button>' +
             '</span>';
         leftCol.appendChild(rangeRow);
+
+        // dc: 个人对比（积分页签）—— 输入/下拉选择具名贡献者加入对比
+        var pinRow = document.createElement('div');
+        pinRow.id = PANEL_ID + '-pinrow';
+        pinRow.style.cssText = 'margin-top:6px;font-size:11px;color:var(--text-2,#a6adbb);display:none;align-items:center;gap:8px;flex:0 0 auto;flex-wrap:wrap';
+        pinRow.innerHTML =
+            '<span>对比：</span>' +
+            '<input id="' + PANEL_ID + '-pin-input" list="' + PANEL_ID + '-pin-list" type="text" autocomplete="off" placeholder="输入具名贡献者名字，回车添加" style="width:200px;background:var(--panel2,#1e222b);color:var(--text,#e8eaee);border:1px solid var(--line,#252a33);border-radius:6px;padding:3px 8px;font:inherit;font-size:11px;">' +
+            '<datalist id="' + PANEL_ID + '-pin-list"></datalist>' +
+            '<span id="' + PANEL_ID + '-pin-chips" style="display:inline-flex;gap:4px;flex-wrap:wrap"></span>';
+        leftCol.appendChild(pinRow);
+
+        var pinInputEl = pinRow.querySelector('#' + PANEL_ID + '-pin-input');
+        var pinListEl = pinRow.querySelector('#' + PANEL_ID + '-pin-list');
+        var pinChipsEl = pinRow.querySelector('#' + PANEL_ID + '-pin-chips');
+
+        function dcPinDisplayName(id) {
+            var names = loadIdNames();
+            var nm = names[id] != null ? names[id] : names[String(id)];
+            nm = dcShowName(nm);
+            return (nm && nm !== '匿名') ? nm : '';
+        }
+        function dcFindPinIdByName(raw) {
+            var want = String(raw || '').trim();
+            if (!want) return null;
+            var names = loadIdNames();
+            for (var k in names) {
+                if (!Object.prototype.hasOwnProperty.call(names, k)) continue;
+                if (dcShowName(names[k]) === want) return Number(k);
+            }
+            return null;
+        }
+        function dcEscAttr(s) {
+            return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+        }
+        function dcRefreshPinList() {
+            var names = loadIdNames();
+            var seen = {}, html = '';
+            var keys = Object.keys(names).sort(function (a, b) { return Number(a) - Number(b); });
+            for (var i = 0; i < keys.length; i++) {
+                var nm = dcShowName(names[keys[i]]);
+                if (!nm || nm === '匿名' || seen[nm]) continue;
+                seen[nm] = 1;
+                html += '<option value="' + dcEscAttr(nm) + '"></option>';
+            }
+            pinListEl.innerHTML = html;
+        }
+        function syncPinUI() {
+            var isPts = (viewMode === 'pts');
+            var active = isPts && dcPinIds.length > 0;
+            pinRow.style.display = isPts ? 'flex' : 'none';
+            var rangeEl = document.getElementById(PANEL_ID + '-range');
+            if (rangeEl) {
+                // dc: 与模式切换/初始化保持同一规则：diff/pie/global 隐藏；积分页签选中对比时也隐藏
+                var showRange = !(viewMode === 'diff' || viewMode === 'pie' || viewMode === 'global' || active);
+                rangeEl.style.display = showRange ? 'flex' : 'none';
+            }
+            var html = [];
+            for (var i = 0; i < dcPinIds.length; i++) {
+                var id = dcPinIds[i];
+                var nm = dcPinDisplayName(id) || '贡献者';
+                html.push('<button class="wfsim-tab" data-pin-remove="' + id + '" title="点击移除">' +
+                    dcEscAttr(nm) + ' ✕</button>');
+            }
+            pinChipsEl.innerHTML = html.join('');
+            dcRefreshPinList();
+        }
+        function dcAddPinName(raw, quiet) {
+            var name = String(raw || '').trim();
+            if (!name) return;
+            var id = dcFindPinIdByName(name);
+            if (id == null) {
+                if (!quiet) presetToast('没找到这位具名贡献者（匿名贡献者没有个人曲线）');
+                return;
+            }
+            if (dcPinIds.indexOf(id) >= 0) {
+                pinInputEl.value = '';
+                return;
+            }
+            if (dcPinIds.length >= DC_PIN_MAX) {
+                presetToast('最多同时对比 ' + DC_PIN_MAX + ' 人');
+                return;
+            }
+            if (!dcPinDisplayName(id)) {
+                if (!quiet) presetToast('匿名贡献者没有个人曲线');
+                return;
+            }
+            dcPinIds.push(id);
+            pinInputEl.value = '';
+            syncPinUI();
+            render(lastRenderHistory);
+        }
+        pinInputEl.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                dcAddPinName(pinInputEl.value, false);
+            }
+        });
+        pinInputEl.addEventListener('change', function () {
+            var v = pinInputEl.value.trim();
+            if (v && dcFindPinIdByName(v) != null) dcAddPinName(v, true);
+        });
+        pinChipsEl.addEventListener('click', function (e) {
+            var t = e.target;
+            while (t && t !== pinChipsEl) {
+                if (t.getAttribute && t.getAttribute('data-pin-remove') != null) {
+                    var rid = Number(t.getAttribute('data-pin-remove'));
+                    dcPinIds = dcPinIds.filter(function (x) { return x !== rid; });
+                    syncPinUI();
+                    render(lastRenderHistory);
+                    return;
+                }
+                t = t.parentNode;
+            }
+        });
+        globalSyncPinUI = syncPinUI;
 
         var pickRow = document.createElement('div');
         pickRow.id = PANEL_ID + '-pickrow';
@@ -6874,6 +7015,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         var canvas = document.getElementById(PANEL_ID + '-canvas');
         var cnt = document.getElementById(PANEL_ID + '-count');
         if (!head || !canvas) return;
+        if (globalSyncPinUI) globalSyncPinUI();
 
         if (!history.length) {
             head.textContent = '还没有记录';

@@ -47,6 +47,11 @@ DC_DEMO=1 DC_DATA=data/sample.json node server.js
 `DC_DEMO=1` skips sampling and the lock file, so a review environment never
 writes and never talks to the live feed.
 
+The points tab (`积分`) has a compare box: type a named contributor from the
+public history and press Enter to add up to eight people to the same chart.
+Anonymous rows have no personal series and are not selectable. The selection
+lives only in the browser tab and clears on reload.
+
 ## Run the tests
 
 ```
