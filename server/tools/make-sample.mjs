@@ -43,6 +43,8 @@ const recent = new Array(NAMED).fill(0);
 
 const anonScore = Array.from({ length: ANON }, () => 300_000 + rnd() * 60_000_000);
 const anonRate = Array.from({ length: ANON }, () => Math.round(150 + 1200 * rnd()));
+const anonWeek = new Array(ANON).fill(0);
+const anonRecent = new Array(ANON).fill(0);
 
 const entries = [];
 for (let n = 0; n < SNAPSHOTS; n += 1) {
@@ -54,15 +56,38 @@ for (let n = 0; n < SNAPSHOTS; n += 1) {
     week[id] += gain;
     recent[id] += gain;
   }
-  for (let id = 0; id < ANON; id += 1) anonScore[id] += Math.round(anonRate[id] * (0.6 + rnd() * 0.8));
+  for (let id = 0; id < ANON; id += 1) {
+    const gain = Math.round(anonRate[id] * (0.6 + rnd() * 0.8));
+    anonScore[id] += gain;
+    anonWeek[id] += gain;
+    anonRecent[id] += gain;
+  }
 
   const order = [...score.keys()].sort((a, b) => score[b] - score[a] || a - b);
+  const pv = score.map(Math.round), wv = week.map(Math.round), rv = recent.map(Math.round);
+  const apv = anonScore.map(Math.round), awv = anonWeek.map(Math.round), arv = anonRecent.map(Math.round);
+  // Actual leaderboard ranks include the anonymous rows, so named rows leave gaps.
+  const rankByName = (namedVals, anonVals) => {
+    const all = [];
+    for (let id = 0; id < NAMED; id += 1) all.push({ m: namedVals[id], p: pv[id], tie: id, named: id });
+    for (let id = 0; id < ANON; id += 1) all.push({ m: anonVals[id], p: apv[id], tie: NAMED + id, named: -1 });
+    all.sort((a, b) => b.m - a.m || b.p - a.p || a.tie - b.tie);
+    const map = new Array(NAMED).fill(null);
+    all.forEach((x, k) => { if (x.named >= 0) map[x.named] = k + 1; });
+    return map;
+  };
+  const ra = rankByName(pv, apv);
+  const rw = rankByName(wv, awv);
+  const rm = rankByName(rv, arv);
   entries.push({
     t,
     p: order.map((id) => Math.round(score[id])),
     w: order.map((id) => Math.round(week[id])),
     r: order.map((id) => Math.round(recent[id])),
     i: order,
+    ra: order.map((id) => ra[id]),
+    rw: order.map((id) => rw[id]),
+    rm: order.map((id) => rm[id]),
     g: {
       t: Math.round(score.reduce((s, v) => s + v, 0) + anonScore.reduce((s, v) => s + v, 0)),
       w: Math.round(week.reduce((s, v) => s + v, 0)),

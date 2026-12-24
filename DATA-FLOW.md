@@ -20,7 +20,7 @@ One JSON file (`dataFile`), rewritten atomically after each sample.
 
 | record | shape | retention |
 | --- | --- | --- |
-| snapshot `entries[]` | `{t, p, w, r, i, g?}` — named contributors only, `points`/week/month arrays in the same order plus stable integer ids; `g` is the site totals over everyone | `keepDays` (default 400 days), rolling; six-hourly thinning after 90 days |
+| snapshot `entries[]` | `{t, p, w, r, i, g?, ra?, rw?, rm?}` — named contributors only, `points`/week/month arrays in the same order plus stable integer ids; `ra`/`rw`/`rm` hold each named row's actual leaderboard rank (all / week / recent, anonymous positions included, so ranks can have gaps); `g` is the site totals over everyone | `keepDays` (default 400 days), rolling; six-hourly thinning after 90 days |
 | local view state `leftmarks`, `logline` | `leftmarks` are the timeline record points (the chart's left edge) keyed by slot; `logline` is the linear/log split of the growth axis | until reset |
 
 There is no deeper archive or export: per-person records older than `keepDays`

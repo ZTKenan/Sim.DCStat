@@ -478,8 +478,6 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
     var showTo = 5;   // dc: 增速类默认展示 1~5 名
     var diffFrom = 1;
     var diffTo = 2;
-    var DC_PIN_MAX = 8;        // dc: 个人对比最多同时展示的人数
-    var dcPinIds = [];         // dc: 个人对比选中的具名贡献者 id（刷新后清空）
     //var pieFrom = 1;
     //var pieTo = 50;
 
@@ -2269,6 +2267,21 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
     // 接口只返回一个按总积分排序的列表，周榜/月榜的先后必须自己按对应字段排。
     function rankByCurrentScope(ids, people, lastSnap) {
         if (!lastSnap || !lastSnap.i) return;
+        // 优先使用服务端记录的真实名次（含匿名位置）：匿名用户不落个人轨迹，
+        // 但名次会留出空缺，滑块覆盖到空缺时只是不画线，不会把后面的人顶上来。
+        var rankArr = (scopeMode === 'week') ? lastSnap.rw
+                    : (scopeMode === 'month') ? lastSnap.rm
+                    : lastSnap.ra;
+        if (Array.isArray(rankArr) && rankArr.length === lastSnap.i.length) {
+            var rankOf = {};
+            for (var rk = 0; rk < lastSnap.i.length; rk++) {
+                if (lastSnap.i[rk] != null) rankOf[lastSnap.i[rk]] = rankArr[rk];
+            }
+            ids.forEach(function (id) {
+                people[id].lastRank = rankOf[id] != null ? rankOf[id] : 999999;
+            });
+            return;
+        }
         var valOf = {};
         var iArr = lastSnap.i, pArr = lastSnap.p || [];
         for (var k = 0; k < iArr.length && k < pArr.length; k++) {
@@ -2376,32 +2389,17 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
 
         var lo = Math.max(1, Math.min(showFrom, showTo));
         var hi = Math.max(showFrom, showTo);
-        var dcPinned = null;
-        if (viewMode === 'pts' && dcPinIds.length) {
-            // dc: 个人对比 —— 积分页签选了具名贡献者时按选人列表展示，不使用名次范围
-            dcPinned = {};
-            var dcPinnedIds = [];
-            for (var dcPi = 0; dcPi < dcPinIds.length; dcPi++) {
-                var dcPid = dcPinIds[dcPi];
-                if (people[dcPid] && !dcPinned[dcPid]) {
-                    dcPinned[dcPid] = 1;
-                    dcPinnedIds.push(dcPid);
-                }
-            }
-            ids = dcPinnedIds;
-        } else {
-            ids = ids.filter(function (id) {
-                var r = people[id].lastRank;
-                return r >= lo && r <= hi;
-            });
-        }
+        ids = ids.filter(function (id) {
+            var r = people[id].lastRank;
+            return r >= lo && r <= hi;
+        });
 
         if (!ids.length) {
             ctx.fillStyle = dcCv('muted');
             ctx.font = '11px system-ui, sans-serif';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText(dcPinned ? '所选贡献者没有已记录的数据（或已撤回）' : '当前范围（第 ' + lo + '~' + hi + ' 名）里没有数据',
+            ctx.fillText('当前范围（第 ' + lo + '~' + hi + ' 名）里没有数据',
                          padL + plotW / 2, padT + plotH / 2);
             return;
         }
@@ -3084,6 +3082,17 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         function rankInEntry(entry, rank) {
             var src = scopeSrcOf(entry);
             if (!src || !entry.i) return null;
+            var rankArr = (scopeMode === 'week') ? entry.rw
+                        : (scopeMode === 'month') ? entry.rm
+                        : entry.ra;
+            if (Array.isArray(rankArr) && rankArr.length === entry.i.length) {
+                for (var rk = 0; rk < entry.i.length; rk++) {
+                    if (rankArr[rk] === rank && entry.i[rk] != null) {
+                        return { v: src[rk], id: entry.i[rk] };
+                    }
+                }
+                return null;
+            }
             var arr = [];
             var lim = Math.min(src.length, entry.i.length);
             for (var k = 0; k < lim; k++) {
@@ -3802,7 +3811,6 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
     var distPick = null;        // { idx } 当前选中的柱子（名次）
     var distHoverRank = null;   // 鼠标悬停的柱子
     var globalSyncDistUI = null;
-    var globalSyncPinUI = null;
     var globalSetDist = null;   // dc: 给积分分布设名次范围
 
     // 区间柱模式：每个榜单独立的时间窗口 { end, span, touched }
@@ -5348,134 +5356,97 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             '</span>';
         leftCol.appendChild(rangeRow);
 
-        // dc: 个人对比（积分页签）—— 输入/下拉选择具名贡献者加入对比
-        var pinRow = document.createElement('div');
-        pinRow.id = PANEL_ID + '-pinrow';
-        pinRow.style.cssText = 'margin-top:6px;font-size:11px;color:var(--text-2,#a6adbb);display:none;align-items:center;gap:8px;flex:0 0 auto;flex-wrap:wrap';
-        pinRow.innerHTML =
-            '<span>对比：</span>' +
-            '<input id="' + PANEL_ID + '-pin-input" list="' + PANEL_ID + '-pin-list" type="text" autocomplete="off" placeholder="输入具名贡献者名字，回车添加" style="width:200px;background:var(--panel2,#1e222b);color:var(--text,#e8eaee);border:1px solid var(--line,#252a33);border-radius:6px;padding:3px 8px;font:inherit;font-size:11px;">' +
-            '<datalist id="' + PANEL_ID + '-pin-list"></datalist>' +
-            '<span id="' + PANEL_ID + '-pin-chips" style="display:inline-flex;gap:4px;flex-wrap:wrap"></span>';
-        leftCol.appendChild(pinRow);
-
-        var pinInputEl = pinRow.querySelector('#' + PANEL_ID + '-pin-input');
-        var pinListEl = pinRow.querySelector('#' + PANEL_ID + '-pin-list');
-        var pinChipsEl = pinRow.querySelector('#' + PANEL_ID + '-pin-chips');
-
-        function dcPinDisplayName(id) {
-            var names = loadIdNames();
-            var nm = names[id] != null ? names[id] : names[String(id)];
-            nm = dcShowName(nm);
-            return (nm && nm !== '匿名') ? nm : '';
-        }
-        function dcFindPinIdByName(raw) {
-            var want = String(raw || '').trim();
-            if (!want) return null;
-            var names = loadIdNames();
-            for (var k in names) {
-                if (!Object.prototype.hasOwnProperty.call(names, k)) continue;
-                if (dcShowName(names[k]) === want) return Number(k);
-            }
-            return null;
-        }
-        function dcEscAttr(s) {
-            return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-        }
-        function dcRefreshPinList() {
-            var names = loadIdNames();
-            var seen = {}, html = '';
-            var keys = Object.keys(names).sort(function (a, b) { return Number(a) - Number(b); });
-            for (var i = 0; i < keys.length; i++) {
-                var nm = dcShowName(names[keys[i]]);
-                if (!nm || nm === '匿名' || seen[nm]) continue;
-                seen[nm] = 1;
-                html += '<option value="' + dcEscAttr(nm) + '"></option>';
-            }
-            pinListEl.innerHTML = html;
-        }
-        function syncPinUI() {
-            var isPts = (viewMode === 'pts');
-            var active = isPts && dcPinIds.length > 0;
-            pinRow.style.display = isPts ? 'flex' : 'none';
-            var rangeEl = document.getElementById(PANEL_ID + '-range');
-            if (rangeEl) {
-                // dc: 与模式切换/初始化保持同一规则：diff/pie/global 隐藏；积分页签选中对比时也隐藏
-                var showRange = !(viewMode === 'diff' || viewMode === 'pie' || viewMode === 'global' || active);
-                rangeEl.style.display = showRange ? 'flex' : 'none';
-            }
-            var html = [];
-            for (var i = 0; i < dcPinIds.length; i++) {
-                var id = dcPinIds[i];
-                var nm = dcPinDisplayName(id) || '贡献者';
-                html.push('<button class="wfsim-tab" data-pin-remove="' + id + '" title="点击移除">' +
-                    dcEscAttr(nm) + ' ✕</button>');
-            }
-            pinChipsEl.innerHTML = html.join('');
-            dcRefreshPinList();
-        }
-        function dcAddPinName(raw, quiet) {
-            var name = String(raw || '').trim();
-            if (!name) return;
-            var id = dcFindPinIdByName(name);
-            if (id == null) {
-                if (!quiet) presetToast('没找到这位具名贡献者（匿名贡献者没有个人曲线）');
-                return;
-            }
-            if (dcPinIds.indexOf(id) >= 0) {
-                pinInputEl.value = '';
-                return;
-            }
-            if (dcPinIds.length >= DC_PIN_MAX) {
-                presetToast('最多同时对比 ' + DC_PIN_MAX + ' 人');
-                return;
-            }
-            if (!dcPinDisplayName(id)) {
-                if (!quiet) presetToast('匿名贡献者没有个人曲线');
-                return;
-            }
-            dcPinIds.push(id);
-            pinInputEl.value = '';
-            syncPinUI();
-            render(lastRenderHistory);
-        }
-        pinInputEl.addEventListener('keydown', function (e) {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                dcAddPinName(pinInputEl.value, false);
-            }
-        });
-        pinInputEl.addEventListener('change', function () {
-            var v = pinInputEl.value.trim();
-            if (v && dcFindPinIdByName(v) != null) dcAddPinName(v, true);
-        });
-        pinChipsEl.addEventListener('click', function (e) {
-            var t = e.target;
-            while (t && t !== pinChipsEl) {
-                if (t.getAttribute && t.getAttribute('data-pin-remove') != null) {
-                    var rid = Number(t.getAttribute('data-pin-remove'));
-                    dcPinIds = dcPinIds.filter(function (x) { return x !== rid; });
-                    syncPinUI();
-                    render(lastRenderHistory);
-                    return;
-                }
-                t = t.parentNode;
-            }
-        });
-        globalSyncPinUI = syncPinUI;
-
         var pickRow = document.createElement('div');
         pickRow.id = PANEL_ID + '-pickrow';
         pickRow.style.cssText = 'margin-top:6px;font-size:11px;color:var(--text-2,#a6adbb);display:none;align-items:center;gap:8px;flex:0 0 auto;flex-wrap:wrap';
         pickRow.innerHTML =
-            '<span>展示第</span>' +
-            '<input id="' + PANEL_ID + '-diffFrom" type="range" min="1" max="' + TOP_N  + '" value="' + diffFrom + '" style="width:150px">' +
-            '<b id="' + PANEL_ID + '-diffFromv" style="color:var(--text,#e8eaee)">' + diffFrom + '</b>' +
-            '<span>到</span>' +
-            '<input id="' + PANEL_ID + '-diffTo" type="range" min="1" max="' + TOP_N  + '" value="' + diffTo + '" style="width:150px">' +
-            '<b id="' + PANEL_ID + '-diffTov" style="color:var(--text,#e8eaee)">' + diffTo + '</b>' +
+            '<span>第</span>' +
+            '<span id="' + PANEL_ID + '-diffFromWrap" style="position:relative;display:inline-block"></span>' +
+            '<span>名 与 第</span>' +
+            '<span id="' + PANEL_ID + '-diffToWrap" style="position:relative;display:inline-block"></span>' +
             '<span>名</span>';
         leftCol.appendChild(pickRow);
+
+        // dc: 分差名次用两个下拉框；菜单高度限制在卡片内部（放不下时向上展开）
+        var diffPickers = [];
+        function closeDiffMenus() {
+            diffPickers.forEach(function (p) { p.menu.style.display = 'none'; });
+        }
+        function makeDiffPicker(wrapId, getVal, setVal) {
+            var wrapEl2 = pickRow.querySelector('#' + wrapId);
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'wfsim-tab';
+            btn.style.cssText = 'padding:1px 8px;min-width:40px;font-size:11px;line-height:1.4;';
+            var menu = document.createElement('div');
+            menu.style.cssText = 'position:absolute;left:0;margin-top:2px;z-index:60;display:none;min-width:56px;overflow-y:auto;padding:2px;background:var(--panel2,#1e222b);border:1px solid var(--line,#252a33);border-radius:6px;box-shadow:0 4px 14px rgba(0,0,0,.4)';
+            var html = '';
+            for (var rk = 1; rk <= TOP_N; rk++) {
+                html += '<div data-diff-rank="' + rk + '" style="padding:2px 8px;border-radius:4px;font-size:11px;cursor:pointer;white-space:nowrap">' + rk + '</div>';
+            }
+            menu.innerHTML = html;
+            wrapEl2.appendChild(btn);
+            wrapEl2.appendChild(menu);
+            var picker = { btn: btn, menu: menu, get: getVal, set: setVal };
+            btn.addEventListener('click', function (e) {
+                e.stopPropagation();
+                var open = menu.style.display !== 'none';
+                closeDiffMenus();
+                if (open) return;
+                var pr = panel.getBoundingClientRect();
+                var br = btn.getBoundingClientRect();
+                var below = pr.bottom - br.bottom - 8;
+                var above = br.top - pr.top - 8;
+                var up = below < 90 && above > below;
+                menu.style.top = up ? 'auto' : '100%';
+                menu.style.bottom = up ? '100%' : 'auto';
+                menu.style.marginTop = up ? '0' : '2px';
+                menu.style.marginBottom = up ? '2px' : '0';
+                menu.style.maxHeight = Math.max(48, Math.min(220, up ? above : below)) + 'px';
+                menu.style.display = 'block';
+            });
+            menu.addEventListener('click', function (e) {
+                e.stopPropagation();
+                var t = e.target;
+                while (t && t !== menu) {
+                    var rk = t.getAttribute && t.getAttribute('data-diff-rank');
+                    if (rk) {
+                        picker.set(parseInt(rk, 10));
+                        closeDiffMenus();
+                        return;
+                    }
+                    t = t.parentNode;
+                }
+            });
+            diffPickers.push(picker);
+            return picker;
+        }
+        var diffFromPicker = makeDiffPicker(PANEL_ID + '-diffFromWrap', function () { return diffFrom; }, function (v) {
+            diffFrom = v;
+            if (diffFrom > diffTo) diffTo = diffFrom;
+            syncDiffRange();
+            render(lastRenderHistory);
+        });
+        var diffToPicker = makeDiffPicker(PANEL_ID + '-diffToWrap', function () { return diffTo; }, function (v) {
+            diffTo = v;
+            if (diffTo < diffFrom) diffFrom = diffTo;
+            syncDiffRange();
+            render(lastRenderHistory);
+        });
+        function syncDiffPickers() {
+            diffPickers.forEach(function (p) {
+                p.btn.innerHTML = p.get() + ' <span style="font-size:9px;opacity:.7">▾</span>';
+                var items = p.menu.children;
+                for (var i = 0; i < items.length; i++) {
+                    var on = Number(items[i].getAttribute('data-diff-rank')) === p.get();
+                    items[i].style.background = on ? 'var(--accent)' : '';
+                    items[i].style.color = on ? 'var(--accent-ink)' : '';
+                }
+            });
+        }
+        document.addEventListener('click', function (e) {
+            if (!pickRow.contains(e.target)) closeDiffMenus();
+        });
 
         var rightFlex = document.createElement('div');
         rightFlex.style.cssText = 'display:flex; flex-direction:column; align-items:flex-end; gap:8px;';
@@ -5531,8 +5502,8 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
 
         function syncTriHighlight() {
             var btns = triBox.querySelectorAll('button');
-            var lo = (viewMode === 'diff') ? Math.min(diffFrom, diffTo) : Math.min(showFrom, showTo);
-            var hi = (viewMode === 'diff') ? Math.max(diffFrom, diffTo) : Math.max(showFrom, showTo);
+            var lo = Math.min(showFrom, showTo);
+            var hi = Math.max(showFrom, showTo);
             Array.prototype.forEach.call(btns, function (x) {
                 var a = parseInt(x.getAttribute('data-pick-a'), 10);
                 var b = parseInt(x.getAttribute('data-pick-b'), 10);
@@ -6704,15 +6675,16 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                 Array.prototype.forEach.call(viewBtns, function (b) { b.classList.toggle('on', b === btn); });
 
                 // 积分/增速/相对增速/饼图 都显示左侧范围滑块；分差显示 pickrow
+                closeDiffMenus();
                 document.getElementById(PANEL_ID + '-range').style.display =
                     (viewMode === 'diff' || viewMode === 'pie' || viewMode === 'global') ? 'none' : 'flex';
 
                 document.getElementById(PANEL_ID + '-pickrow').style.display =
                     (viewMode === 'diff') ? 'flex' : 'none';
 
-                // ★ 倒三角：积分、增速、分差显示；相对增速、饼图不显示
+                // ★ 倒三角：积分、增速、相对增速显示；分差改用两个下拉框
                 document.getElementById(PANEL_ID + '-tribox').style.display =
-                    (viewMode === 'pts' || viewMode === 'rate' || viewMode === 'diff' || viewMode === 'ratio' || viewMode === 'activity') ? 'block' : 'none';
+                    (viewMode === 'pts' || viewMode === 'rate' || viewMode === 'ratio' || viewMode === 'activity') ? 'block' : 'none';
 
                 // ★ 榜单切换：只有积分、分差、积分分布才显示
                 document.getElementById(PANEL_ID + '-scopebox').style.display =
@@ -6756,7 +6728,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             toEl.value = showTo;
             fromV.textContent = showFrom;
             toV.textContent = showTo;
-            if (viewMode !== 'diff') syncTriHighlight();
+            syncTriHighlight();
         }
         fromEl.addEventListener('input', function () {
             var v = parseInt(this.value, 10);
@@ -6779,38 +6751,13 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             render(lastRenderHistory);
         });
 
-        // 范围滑块（分差）
-        var diffFromEl = document.getElementById(PANEL_ID + '-diffFrom');
-        var diffToEl = document.getElementById(PANEL_ID + '-diffTo');
-        var diffFromV = document.getElementById(PANEL_ID + '-diffFromv');
-        var diffToV = document.getElementById(PANEL_ID + '-diffTov');
-
+        // 分差名次（两个下拉框）
         function syncDiffRange() {
             if (diffFrom > diffTo) {
                 var tmp = diffFrom; diffFrom = diffTo; diffTo = tmp;
             }
-            diffFromEl.value = diffFrom;
-            diffToEl.value = diffTo;
-            diffFromV.textContent = diffFrom;
-            diffToV.textContent = diffTo;
-            if (viewMode === 'diff') syncTriHighlight();
+            syncDiffPickers();
         }
-        diffFromEl.addEventListener('input', function () {
-            var v = parseInt(this.value, 10);
-            if (isNaN(v)) return;
-            diffFrom = v;
-            if (diffFrom > diffTo) diffTo = diffFrom;
-            syncDiffRange();
-            render(lastRenderHistory);
-        });
-        diffToEl.addEventListener('input', function () {
-            var v = parseInt(this.value, 10);
-            if (isNaN(v)) return;
-            diffTo = v;
-            if (diffTo < diffFrom) diffFrom = diffTo;
-            syncDiffRange();
-            render(lastRenderHistory);
-        });
 
         var scrollRowEl = document.getElementById(PANEL_ID + '-scrollrow');
         if (scrollRowEl) {
@@ -6823,17 +6770,9 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             b.addEventListener('click', function () {
                 var a = parseInt(this.getAttribute('data-pick-a'), 10);
                 var bb = parseInt(this.getAttribute('data-pick-b'), 10);
-
-                if (viewMode === 'diff') {
-                    diffFrom = a;
-                    diffTo = bb;
-                    syncDiffRange();
-                } else {
-                    showFrom = a;
-                    showTo = bb;
-                    syncRange();
-                }
-                // syncRange/syncDiffRange 内部已调用 syncTriHighlight，这里不必再手动 toggle
+                showFrom = a;
+                showTo = bb;
+                syncRange();
                 render(lastRenderHistory);
             });
         });
@@ -6871,7 +6810,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         document.getElementById(PANEL_ID + '-pickrow').style.display =
             (viewMode === 'diff') ? 'flex' : 'none';
         document.getElementById(PANEL_ID + '-tribox').style.display =
-            (viewMode === 'pts' || viewMode === 'rate' || viewMode === 'diff' || viewMode === 'ratio' || viewMode === 'activity') ? 'block' : 'none';
+            (viewMode === 'pts' || viewMode === 'rate' || viewMode === 'ratio' || viewMode === 'activity') ? 'block' : 'none';
         document.getElementById(PANEL_ID + '-scopebox').style.display =
             (viewMode === 'pts' || viewMode === 'diff' || viewMode === 'pie' || viewMode === 'bars' || viewMode === 'rate' || viewMode === 'ratio' || viewMode === 'activity') ? 'inline-flex' : 'none';
         var distRowInit = document.getElementById(PANEL_ID + '-distrow');
@@ -7015,8 +6954,6 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         var canvas = document.getElementById(PANEL_ID + '-canvas');
         var cnt = document.getElementById(PANEL_ID + '-count');
         if (!head || !canvas) return;
-        if (globalSyncPinUI) globalSyncPinUI();
-
         if (!history.length) {
             head.textContent = '还没有记录';
             diffLine.textContent = '';
@@ -7722,7 +7659,9 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         if ( viewMode === 'pie') {
             legend.innerHTML ='';
         } else if (viewMode === 'diff') {
-            if (lastDiffStats) {
+            if (!lastDiffStats) {
+                legend.innerHTML = '';
+            } else {
                 var a = Math.min(diffFrom, diffTo);
                 var b = Math.max(diffFrom, diffTo);
                 // ★ 名字按「锚定的那个用户 id」取，不再按名次重新查一遍：

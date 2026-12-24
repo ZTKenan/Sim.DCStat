@@ -74,6 +74,30 @@ test("a snapshot of anonymous rows only still records the site total", () => {
     assert.deepEqual(core.state.idMap, {});
 });
 
+test("named rows store their actual leaderboard ranks, including anonymous positions", () => {
+    clock += 3600e3;
+    const snap = core.buildSnapshot({
+        at: new Date(clock).toISOString(),
+        day: "2026-12-14",
+        rankings: {
+            all: [row("a", 900, { name: "Alice" }), row("b", 800), row("c", 700, { name: "Carol" })],
+            week: [row("c", 60, { name: "Carol" }), row("a", 20, { name: "Alice" }), row("d", 10)],
+            recent: [row("b", 50), row("a", 40, { name: "Alice" }), row("c", 30, { name: "Carol" })]
+        }
+    });
+    core.recordSnapshot(snap, { t: clock, forceNew: true });
+    const entry = core.state.entries.at(-1);
+    const idOf = name => Number(Object.keys(core.state.names).find(k => core.state.names[k] === name));
+    const kA = entry.i.indexOf(idOf("Alice"));
+    const kC = entry.i.indexOf(idOf("Carol"));
+    assert.equal(entry.ra[kA], 1);
+    assert.equal(entry.ra[kC], 3, "the anonymous second place leaves a rank gap");
+    assert.equal(entry.rw[kA], 2);
+    assert.equal(entry.rw[kC], 1);
+    assert.equal(entry.rm[kA], 2);
+    assert.equal(entry.rm[kC], 3);
+});
+
 test("switching back to anonymous drops the stored history", () => {
     sample([row("k1", 100, { name: "Ann", profile: "p1" })]);
     sample([row("k1", 140, { name: "Ann", profile: "p1" })]);
@@ -83,6 +107,11 @@ test("switching back to anonymous drops the stored history", () => {
     assert.ok(core.state.entries.every(e => !e.i || e.i.length === 0), "per-person points are purged from history");
     assert.deepEqual(core.state.names, {}, "the stored name is purged");
     assert.deepEqual(core.state.profiles, {}, "the profile claim is purged");
+    for (const e of core.state.entries) {
+        for (const f of ["ra", "rw", "rm"]) {
+            if (e[f]) assert.equal(e[f].length, e.i.length, "rank arrays follow the retired rows");
+        }
+    }
 });
 
 test("a named row missing from the next fetch is withdrawn and purged", () => {
