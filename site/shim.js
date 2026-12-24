@@ -21,7 +21,7 @@
     var LOG_LINE_KEY = 'wfsim-hist-logline-v1';     // 增速纵轴「线性/对数」分界（分/分钟），0 = 不用对数段
     var PANEL_ID = 'wfsim-hist-panel';
     // 脚本本体换过一次（apply-patch 重新生成）时改这个号，让浏览器别用缓存里的旧 vendor 脚本
-    var SCRIPT_VER = '20261223a';   // 主站主题（浅/深）+ 当前 UTC 日眼睛视图 + 匿名/#ID 显示修复 + 去掉区间柱/活跃画像
+    var SCRIPT_VER = '20261225c';   // 主站主题（浅/深）+ 当前 UTC 日眼睛视图 + 匿名/#ID 显示修复 + 去掉区间柱/活跃画像
     var VENDOR_SRC = 'vendor/wfsim-userscript.js?v=' + SCRIPT_VER;
     var TOP_BAR_H = 0;   // dc: 网页顶栏已隐藏，面板从窗口顶部开始
     // 首屏默认只载入服务端最近 30 天；图表「数据 ▾」里可以切到全部历史（记在本机）
@@ -566,20 +566,16 @@
                     break;
                 }
             }
-            head.title = '面板菜单：说明 / 刷新 / 重置 / 主题';
+            head.title = '面板菜单：说明 / 重置 / 主题';
         }
         var items = [
             menuItem('hint', '说明…', function () {
                 var h = $('hint');
                 if (h) h.classList.toggle('show');
             }),
-            menuItem('refresh', '刷新数据', function () { doRefresh(); }),
             menuItem('resetUI', '重置面板位置', function () {
                 try { localStorage.removeItem(UI_KEY); } catch (e) {}
                 location.reload();
-            }),
-            menuItem('server', '服务器只读：写操作走服务端 CLI', function () {
-                toast('改数据：node server/tools/dc.js（sample / import / reset / marks / logline）', 5200);
             })
         ];
         for (var j = items.length - 1; j >= 0; j--) dm.insertBefore(items[j], dm.firstChild);

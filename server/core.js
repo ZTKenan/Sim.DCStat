@@ -250,6 +250,19 @@ async function getUpstream(force) {
 function buildSnapshot(json) {
     const all = (json && json.rankings && json.rankings.all) || [];
     if (!Array.isArray(all) || !all.length) throw new Error('上游数据不完整（rankings.all 为空）');
+    const rankMapOf = list => {
+        const out = Object.create(null);
+        if (!Array.isArray(list)) return out;
+        for (let i = 0; i < list.length; i++) {
+            const c = list[i];
+            if (c && c.key != null) out[String(c.key)] = i + 1;
+        }
+        return out;
+    };
+    const rankings = (json && json.rankings) || {};
+    const rankAll = rankMapOf(rankings.all);
+    const rankWeek = rankMapOf(rankings.week);
+    const rankRecent = rankMapOf(rankings.recent);
 
     const seen = Object.create(null);
     const people = [];
@@ -266,7 +279,10 @@ function buildSnapshot(json) {
             profile: c.profile ? String(c.profile) : null,
             pts: Number(c.points) || 0,
             week: Number(c.week) || 0,
-            recent: Number(c.recent) || 0
+            recent: Number(c.recent) || 0,
+            rankAll: rankAll[key] || null,
+            rankWeek: rankWeek[key] || null,
+            rankRecent: rankRecent[key] || null
         });
     }
 
@@ -449,7 +465,7 @@ function purgePerson(id) {
     for (const e of state.entries) {
         if (!Array.isArray(e.i) || e.i.indexOf(id) < 0) continue;
         const drop = e.i.map((v, k) => (v === id ? k : -1)).filter(k => k >= 0);
-        for (const f of ['p', 'w', 'r', 'i']) {
+        for (const f of ['p', 'w', 'r', 'i', 'ra', 'rw', 'rm']) {
             if (!Array.isArray(e[f])) continue;
             e[f] = e[f].filter((_, k) => drop.indexOf(k) < 0);
         }
@@ -469,6 +485,9 @@ function recordSnapshot(snap, opts = {}) {
     const p = recorded.map(r => r.pts);
     const w = recorded.map(r => r.week);
     const r = recorded.map(r => r.recent);
+    const ra = recorded.map(r => (r.rankAll == null ? null : r.rankAll));
+    const rw = recorded.map(r => (r.rankWeek == null ? null : r.rankWeek));
+    const rm = recorded.map(r => (r.rankRecent == null ? null : r.rankRecent));
     if (!recorded.length) log('[sample] 没有允许记录的公开用户，本次快照只保留合计');
     const last = state.entries[state.entries.length - 1];
 
@@ -488,6 +507,9 @@ function recordSnapshot(snap, opts = {}) {
         let dirty = false;
         if (!arraysEqual(last.w, w)) { last.w = w; dirty = true; }
         if (!arraysEqual(last.r, r)) { last.r = r; dirty = true; }
+        if (!arraysEqual(last.ra, ra)) { last.ra = ra; dirty = true; }
+        if (!arraysEqual(last.rw, rw)) { last.rw = rw; dirty = true; }
+        if (!arraysEqual(last.rm, rm)) { last.rm = rm; dirty = true; }
         if (snap.g) {
             const ng = { t: snap.g.t, w: snap.g.w, r: snap.g.r };
             if (!last.g || last.g.t !== ng.t || last.g.w !== ng.w || last.g.r !== ng.r) { last.g = ng; dirty = true; }
@@ -499,7 +521,7 @@ function recordSnapshot(snap, opts = {}) {
     const resets = detectResets(last, recorded, now);
     const ids = allocateIds(recorded, last);
 
-    const entry = { t: now, p, w, r, i: ids };
+    const entry = { t: now, p, w, r, i: ids, ra, rw, rm };
     if (snap.g) entry.g = { t: snap.g.t, w: snap.g.w, r: snap.g.r };
     if (resets.dropped > 2) entry.x = 1;
     if (resets.clearWeek) entry.xw = 1;

@@ -47,11 +47,6 @@ DC_DEMO=1 DC_DATA=data/sample.json node server.js
 `DC_DEMO=1` skips sampling and the lock file, so a review environment never
 writes and never talks to the live feed.
 
-The points tab (`积分`) has a compare box: type a named contributor from the
-public history and press Enter to add up to eight people to the same chart.
-Anonymous rows have no personal series and are not selectable. The selection
-lives only in the browser tab and clears on reload.
-
 ## Run the tests
 
 ```
@@ -143,7 +138,9 @@ With engine polling off (the default) `/api/engine-events` answers
 Publishing a name on the public ranking is the single consent signal (WFSim
 #46 final policy): every named row in the feed is recorded, with no second
 opt-in switch. The recorded snapshot holds points, week and recent totals per
-named contributor for as long as the row stays named. A named row that goes
+named contributor, plus each row's actual ranking position in the whole
+leaderboard (all / week / recent, anonymous positions included) for as long as
+the row stays named. A named row that goes
 anonymous, or is no longer in the named list on a regular poll, has its name and
 per-person points deleted from every stored snapshot on that sample; the already
 aggregated site totals stay as they are. The distribution chart is drawn per
