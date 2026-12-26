@@ -60,7 +60,7 @@ var CONFIG = {
     // ★ 虚线连接阈值（时间间隔超过该值时用虚线）
     // 只在分差 (diff) 和积分 (pts) 模式启用虚线
     DASH_GAP_MS: 180 * 60 * 1000,      // 180 分钟 = 3 小时：能匹配到用户且间隔达 3 小时时用虚线连接
-    // ★ 增速图：最近 1 小时固定占用绘图区宽度的比例（0 = 不分割，恢复纯线性时间轴），
+    // ★ 分差图：最近 1 小时固定占用绘图区宽度的比例（0 = 不分割，恢复纯线性时间轴），
     //   剩余宽度按时间平均分给更早的部分。两者之间画一条竖线分界。
     RATE_RECENT_WIDTH_PCT: 0.1,
 
@@ -1827,13 +1827,13 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         var span = actualSpan;
         var viewT0 = vT0, viewT1 = vT1;
 
-        // ★ 增速模式：把绘图区横向切成两段。
+        // ★ 分差模式：把绘图区横向切成两段（近一小时放大）。
         //   右段「最近 1 小时」固定占宽度的 RATE_RECENT_WIDTH_PCT（不随时间窗口缩放），
         //   左段（更早的数据）拿到剩下的宽度、按时间平均展开。
         //   两段之间画一条竖线分界，刻度也按「左段 / 右段」各自生成。
-        //   只对增速图生效；其他模式仍是纯线性时间轴。
+        //   增速图已经不再分区：时间轴线性，只有最新一条保留原始差值。
         var RECENT_WIN = 3600e3;
-        var recentPct = ((viewMode === 'rate' || viewMode === 'diff') && !dcUtcDayView) ? (CONFIG.RATE_RECENT_WIDTH_PCT || 0) : 0;
+        var recentPct = (viewMode === 'diff' && !dcUtcDayView) ? (CONFIG.RATE_RECENT_WIDTH_PCT || 0) : 0;
         var recentT0 = t1 - RECENT_WIN;                 // 分界时刻
         var rateSplit = (recentPct > 0.01 && span > RECENT_WIN + 60e3);
         var splitX = 0;
@@ -1862,7 +1862,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         }
 
         function xAt(t) {
-            if (viewMode === 'rate' || viewMode === 'diff') return xAtRate(t);
+            if (viewMode === 'diff') return xAtRate(t);
             if (span <= 0) return padL + plotW / 2;
             return padL + ((t - t0) / span) * plotW;
         }
@@ -2604,8 +2604,6 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                 // ★ 平滑窗口长度由滑块控制（默认 4 小时，等于原来前后各 2 小时；最大 12 小时，0 = 关闭）
                 var SMOOTH_OFF = !(rateSmoothWindowH > 0);
                 var SMOOTH_WIN_MS = Math.max(0, Math.min(12, rateSmoothWindowH)) * 3600e3;
-                var RAW_RECENT_MS = 3600e3;
-                var tLast = arr[arr.length - 1].t;
                 // ★ 平滑规则：
                 //   sym = 前后对称，前后各占窗口的一半（原有行为）；
                 //   fwd = 向后看：前面的窗口最多 30 分钟（小窗口取总宽度的 1/4），其余窗口都放在这个点之后。
@@ -2654,8 +2652,8 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                         continue;
                     }
 
-                    if (SMOOTH_OFF || arr[i].t > tLast - RAW_RECENT_MS) {
-                        // —— 最新 1 小时（近一小时放大）：始终用未经平滑/容差/补分压缩的原始相邻差值 ——
+                    if (SMOOTH_OFF || i === arr.length - 1) {
+                        // —— 最新一条：用未经平滑/容差/补分压缩的原始相邻差值 ——
                         var pv = (i > 0) ? arr[i - 1].v : null;
                         var cv = arr[i].v;
                         var dtMinR = (i > 0) ? (arr[i].t - arr[i - 1].t) / 60000 : 0;
@@ -2803,9 +2801,8 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             // ★ 绘图区右段「最近 1 小时」是观察中的实时数据，必须原样呈现：
             //   这段内的点全部单独成平台（不参与平均、也不参与峰填谷），
             //   既不会被前面的点抹平，也不会把后面的点带偏。
-            var recentWinMs = 3600e3;
             var tLastP = arr.length ? arr[arr.length - 1].t : 0;
-            var isRawZone = function (t) { return rateSmoothWindowH <= 0 || t > tLastP - recentWinMs; };
+            var isRawZone = function (t) { return rateSmoothWindowH <= 0 || t === tLastP; };
 
             // 第一遍：找平台（窄带内 峰填谷）
             // ★ 基准是「平台起点」的像素高度 baseY，带宽 BAND_HALF = 绘图区高度 × 像素容差比例。
