@@ -125,6 +125,23 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
     var RATE_SMOOTH_MAX_WINDOW_MS = CONFIG.RATE_SMOOTH_MAX_WINDOW_MS;
     var RATE_SMOOTH_ENABLED = CONFIG.RATE_SMOOTH_ENABLED;
 
+    // ★ 增速平滑窗口（总宽度，小时）与平滑规则（sym=前后对称 / fwd=向后看）
+    var RATE_SMOOTH_KEY = 'wfsim-hist-rate-smooth-v2';
+    var rateSmoothWindowH = 4;
+    var rateSmoothRule = 'sym';
+    try {
+        var _rs0 = JSON.parse(localStorage.getItem(RATE_SMOOTH_KEY) || 'null');
+        if (_rs0 && typeof _rs0 === 'object') {
+            if (typeof _rs0.windowH === 'number' && isFinite(_rs0.windowH)) {
+                rateSmoothWindowH = Math.max(0, Math.min(12, _rs0.windowH));
+            }
+            if (_rs0.rule === 'sym' || _rs0.rule === 'fwd') rateSmoothRule = _rs0.rule;
+        }
+    } catch (e) {}
+    function saveRateSmoothSettings() {
+        try { localStorage.setItem(RATE_SMOOTH_KEY, JSON.stringify({ windowH: rateSmoothWindowH, rule: rateSmoothRule })); } catch (e) {}
+    }
+
     var RATIO_SMOOTH_TOLERANCE_PCT = CONFIG.RATIO_SMOOTH_TOLERANCE_PCT;
     var RATIO_SMOOTH_TOLERANCE_PX = CONFIG.RATIO_SMOOTH_TOLERANCE_PX;
     var RATIO_SMOOTH_MAX_WINDOW_MS = CONFIG.RATIO_SMOOTH_MAX_WINDOW_MS;
@@ -136,7 +153,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
     var GLOBAL_SMOOTH_ENABLED = CONFIG.GLOBAL_SMOOTH_ENABLED;
     var DIFF_SMOOTH_TOLERANCE_PX = CONFIG.DIFF_SMOOTH_TOLERANCE_PX;
 
-    // ★ 图表「计算间隔」（分钟）：只对绘图用的历史做前端抽稀，不改服务端采集与
+    // ★ 图表「绘图采样间隔」（分钟）：只对绘图用的历史做前端抽稀，不改服务端采集与
     //   保存的原始快照。10 = 每个原始快照都参与计算；20 = 隔一组取后一个；依此类推。
     //   取值 10~120（每 10 分钟一档），存本机 localStorage，各浏览器独立。
     //   实际跳几帧按真实采样间隔换算：官方每小时采样时 10~60 分钟都用每个快照，
@@ -1372,7 +1389,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         return { keepFlags: keepFlags, flattenedVals: flattenedVals };
     }
 
-    // ★ 计算间隔抽稀：从最新一条往回，每 k 个原始快照只取最后一个参与计算。
+    // ★ 绘图采样间隔抽稀：从最新一条往回，每 k 个原始快照只取最后一个参与计算。
     //   k 按真实采样间隔换算，使跳过后的间隔约为滑块的分钟数；最新一条一定保留，
     //   最早一组保留该组最后一条。纯函数，不改原始历史数组/对象。
     function dcThinByComputeStep(history) {
@@ -1685,7 +1702,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         var padT = (viewMode === 'pie' || viewMode === 'bars') ? 46 : (viewMode === 'global' ? 6 : (viewMode === 'activity' ? 24 : 16));
         if (viewMode === 'rate') padT += 14;   // dc: 顶部留一条给峰值数字
         var plotW = W - padL - padR;
-        history = dcThinByComputeStep(history);   // dc: 按底部「计算间隔」滑块抽稀参与计算的历史（默认10分钟=不抽）；只影响前端，不改服务端原始快照
+        history = dcThinByComputeStep(history);   // dc: 按底部「绘图采样间隔」滑块抽稀参与计算的历史（默认10分钟=不抽）；只影响前端，不改服务端原始快照
         history = dcThinHistory(history, plotW);   // dc: 按密度抽稀展示（降低重绘负载）
         history = dcFilterAnonHistory(history);    // dc: 匿名用户只画当前 UTC 日
         var plotH = H - padT - padB;
@@ -2584,12 +2601,20 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                     }
                 }
 
-                // ★ 前后各 2 小时的加权窗口（三角核的平方：中心权重 1，向两边衰减到 0）。
-                //   最近的 1 小时例外：这一段右边没有未来数据，中心窗口会退化成单边、
-                //   把最新点压平看不出反应，所以直接给原始值。
-                var WIN_HALF_MS = 2 * 3600e3;
+                // ★ 平滑窗口长度由滑块控制（默认 4 小时，等于原来前后各 2 小时；最大 12 小时，0 = 关闭）
+                var SMOOTH_OFF = !(rateSmoothWindowH > 0);
+                var SMOOTH_WIN_MS = Math.max(0, Math.min(12, rateSmoothWindowH)) * 3600e3;
                 var RAW_RECENT_MS = 3600e3;
                 var tLast = arr[arr.length - 1].t;
+                // ★ 平滑规则：
+                //   sym = 前后对称，前后各占窗口的一半（原有行为）；
+                //   fwd = 向后看：前面的窗口最多 30 分钟（小窗口取总宽度的 1/4），其余窗口都放在这个点之后。
+                var SMOOTH_PAST_MS = (rateSmoothRule === 'fwd')
+                    ? Math.min(SMOOTH_WIN_MS / 4, 30 * 60e3)
+                    : SMOOTH_WIN_MS / 2;
+                var SMOOTH_FUTURE_MS = (rateSmoothRule === 'fwd')
+                    ? (SMOOTH_WIN_MS - SMOOTH_PAST_MS)
+                    : SMOOTH_WIN_MS / 2;
 
                 // 每段（相邻两点之间）先折成「分/分钟」作为加权样本。
                 // 用 valsUse：豁免用户的补分段已被压回局部节奏，不会把窗口整体抬高。
@@ -2605,8 +2630,10 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                     if (badStep[qs]) continue;                                        // 只跳过孤立补分/错配尖峰
                     segs.push({ m: (arr[qs].t + arr[qs - 1].t) / 2, r: rs });
                 }
-                var wAt = function (d) {
-                    var wg = 1 - d / WIN_HALF_MS;
+                var wAt = function (tSeg, tPoint) {
+                    var dtSeg = tSeg - tPoint;
+                    var half = dtSeg < 0 ? SMOOTH_PAST_MS : SMOOTH_FUTURE_MS;
+                    var wg = 1 - Math.abs(dtSeg) / half;
                     return wg > 0 ? wg * wg : 0;
                 };
 
@@ -2614,8 +2641,8 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                 var slo = 0, shi = 0;
                 for (var i = 0; i < arr.length; i++) {
                     // 窗口指针只向前推进（segs 已按时间升序）
-                    while (slo < segs.length && segs[slo].m < arr[i].t - WIN_HALF_MS) slo++;
-                    while (shi < segs.length && segs[shi].m <= arr[i].t + WIN_HALF_MS) shi++;
+                    while (slo < segs.length && segs[slo].m < arr[i].t - SMOOTH_PAST_MS) slo++;
+                    while (shi < segs.length && segs[shi].m <= arr[i].t + SMOOTH_FUTURE_MS) shi++;
                     if (shi < slo) shi = slo;
 
                     if (arr[i].v == null) { out[i] = null; continue; }
@@ -2627,7 +2654,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                         continue;
                     }
 
-                    if (arr[i].t > tLast - RAW_RECENT_MS) {
+                    if (SMOOTH_OFF || arr[i].t > tLast - RAW_RECENT_MS) {
                         // —— 最新 1 小时（近一小时放大）：始终用未经平滑/容差/补分压缩的原始相邻差值 ——
                         var pv = (i > 0) ? arr[i - 1].v : null;
                         var cv = arr[i].v;
@@ -2640,10 +2667,10 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                         out[i] = (cv - pv) / dtMinR;
                         if (!(out[i] > 0)) out[i] = null;
                     } else {
-                        // —— 更早的点：前后 2 小时加权平均 ——
+                        // —— 更早的点：按窗口/规则做加权平均 ——
                         var num = 0, den = 0;
                         for (var s = slo; s < shi; s++) {
-                            var wSeg = wAt(Math.abs(segs[s].m - arr[i].t));
+                            var wSeg = wAt(segs[s].m, arr[i].t);
                             if (wSeg <= 0) continue;
                             num += segs[s].r * wSeg;
                             den += wSeg;
@@ -2651,7 +2678,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                         if (den > 0) {
                             out[i] = num / den;
                         } else {
-                            // dc: 计算间隔抽稀后，平滑窗口里可能一个相邻段都没有；
+                            // dc: 绘图采样间隔抽稀后，平滑窗口里可能一个相邻段都没有；
                             //     退化为该点的原始相邻差值，别把整条增速线置空。
                             var pvFb = (i > 0) ? arr[i - 1].v : null;
                             var cvFb = arr[i].v;
@@ -2778,7 +2805,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             //   既不会被前面的点抹平，也不会把后面的点带偏。
             var recentWinMs = 3600e3;
             var tLastP = arr.length ? arr[arr.length - 1].t : 0;
-            var isRawZone = function (t) { return t > tLastP - recentWinMs; };
+            var isRawZone = function (t) { return rateSmoothWindowH <= 0 || t > tLastP - recentWinMs; };
 
             // 第一遍：找平台（窄带内 峰填谷）
             // ★ 基准是「平台起点」的像素高度 baseY，带宽 BAND_HALF = 绘图区高度 × 像素容差比例。
@@ -5940,11 +5967,11 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             var n = Math.round(v * 100);
             return Math.max(SLIDER_MIN, Math.min(SLIDER_MAX, n));
         }
-        var ratePxSlider = createSlider('像素容差', 'slider-rate-px', pctInit(CONFIG.RATE_SMOOTH_TOLERANCE_PX), SLIDER_MAX);
-        var ratioPxSlider = createSlider('像素容差', 'slider-ratio-px', pctInit(CONFIG.RATIO_SMOOTH_TOLERANCE_PX), SLIDER_MAX);
-        var globalPxSlider = createSlider('像素容差', 'slider-global-px', pctInit(CONFIG.GLOBAL_SMOOTH_TOLERANCE_PX), SLIDER_MAX);
+        var ratePxSlider = createSlider('增速', 'slider-rate-px', pctInit(CONFIG.RATE_SMOOTH_TOLERANCE_PX), SLIDER_MAX);
+        var ratioPxSlider = createSlider('相对增速', 'slider-ratio-px', pctInit(CONFIG.RATIO_SMOOTH_TOLERANCE_PX), SLIDER_MAX);
+        var globalPxSlider = createSlider('全站算力', 'slider-global-px', pctInit(CONFIG.GLOBAL_SMOOTH_TOLERANCE_PX), SLIDER_MAX);
         // ★ 分差：容差控制贪心斜线去抖的像素带宽（0 = 原始折线）
-        var diffPxSlider = createSlider('像素容差', 'slider-diff-px', pctInit(CONFIG.DIFF_SMOOTH_TOLERANCE_PX), SLIDER_MAX);
+        var diffPxSlider = createSlider('分差', 'slider-diff-px', pctInit(CONFIG.DIFF_SMOOTH_TOLERANCE_PX), SLIDER_MAX);
 
         // 只使用单个像素容差滑块
         var rateGroup = ratePxSlider;
@@ -5952,13 +5979,13 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         var globalGroup = globalPxSlider;
         var diffGroup = diffPxSlider;
 
-        // ★ 计算间隔滑块（所有模式都显示）：10~120 分钟，每 10 分钟一档；只做前端计算抽稀
+        // ★ 绘图采样间隔滑块（所有模式都显示）：10~120 分钟，每 10 分钟一档；只做前端计算抽稀
         var computeGroup = document.createElement('div');
         computeGroup.id = PANEL_ID + '-slider-compute-step';
         computeGroup.style.cssText = 'display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;';
-        computeGroup.title = '图表计算间隔：每 N 分钟取一帧参与计算（按实际采样间隔换算；当前采样每 ' + dcSampleLabel() + '一次）。只抽稀前端计算，服务端仍按原采样间隔保存。';
+        computeGroup.title = '绘图采样间隔：每 N 分钟取一帧参与计算（按实际采样间隔换算；当前采样每 ' + dcSampleLabel() + '一次）。只抽稀绘图计算，服务端仍按原采样间隔保存。';
         computeGroup.innerHTML =
-            '<span>计算间隔</span>' +
+            '<span>绘图采样间隔</span>' +
             '<input type="range" id="' + PANEL_ID + '-slider-compute-step-input" min="10" max="' + DC_COMPUTE_STEP_MAX + '" step="10" value="' + dcComputeStepMin + '" style="width:75px">' +
             '<b id="' + PANEL_ID + '-slider-compute-step-val" style="color:var(--text,#e8eaee);display:inline-block;flex:0 0 32px;width:32px;text-align:left">' + dcComputeStepMin + 'm</b>';
 
@@ -5987,6 +6014,12 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             'cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;">采样间隔…</div>' +
             '<div class="' + PANEL_ID + '-mi" data-mi="logline" style="padding:4px 8px;border-radius:4px;' +
             'cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;">纵轴分界 ' + dcLogLineLabel() + '…</div>' +
+            '<div class="' + PANEL_ID + '-mi" data-mi="tolerance" style="padding:4px 8px;border-radius:4px;' +
+            'cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;">容差…</div>' +
+            '<div class="' + PANEL_ID + '-mi" data-mi="smooth" style="padding:4px 8px;border-radius:4px;' +
+            'cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;">平滑窗口与规则…</div>' +
+            '<div class="' + PANEL_ID + '-mi" data-mi="sampling" style="padding:4px 8px;border-radius:4px;' +
+            'cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;">绘图采样间隔…</div>' +
             // 主题（深色 / 浅色）
             '<div class="' + PANEL_ID + '-mi" data-mi="theme" style="padding:4px 8px;border-radius:4px;' +
             'cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;">主题：深色</div>' +
@@ -6107,11 +6140,99 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             });
         }
 
-        sliderWrap.appendChild(rateGroup);
-        sliderWrap.appendChild(ratioGroup);
-        sliderWrap.appendChild(globalGroup);
-        sliderWrap.appendChild(diffGroup);
-        sliderWrap.appendChild(computeGroup);   // dc: 计算间隔放底部参数行最右，所有模式可见
+        // ★ 增速平滑设置：窗口长度 + 规则（放进「菜单 → 平滑窗口与规则」设置弹层）
+        var smoothRow = document.createElement('div');
+        smoothRow.id = PANEL_ID + '-smoothrow';
+        smoothRow.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:11px;color:var(--text-2,#a6adbb);flex-wrap:wrap;';
+        smoothRow.innerHTML =
+            '<span>平滑窗口</span>' +
+            '<input type="range" id="' + PANEL_ID + '-slider-rate-window-input" min="0" max="12" step="0.5" value="' + rateSmoothWindowH + '" style="width:120px">' +
+            '<b id="' + PANEL_ID + '-slider-rate-window-val" style="color:var(--text,#e8eaee);display:inline-block;min-width:32px">' + (rateSmoothWindowH > 0 ? rateSmoothWindowH + 'h' : '关闭') + '</b>';
+        var rateRuleBtn = mkBtn('规则：' + (rateSmoothRule === 'fwd' ? '向后' : '对称'),
+            '平滑规则切换。\n对称：取点前后各半个窗口的数据加权平均（原有行为）。\n向后：前面的窗口最多 30 分钟（小窗口取总宽度的 1/4），其余窗口都取点之后的数据。\n因为 WFSim 要等另一名用户验算通过才发放积分，头部用户算得快时，增速的瓶颈在验算速度，点的数值更多由后面的数据反映。',
+            function () {
+                rateSmoothRule = (rateSmoothRule === 'fwd') ? 'sym' : 'fwd';
+                saveRateSmoothSettings();
+                rateRuleBtn.textContent = '规则：' + (rateSmoothRule === 'fwd' ? '向后' : '对称');
+                render(lastRenderHistory);
+            });
+        smoothRow.appendChild(rateRuleBtn);
+        var rateWinInp = smoothRow.querySelector('#' + PANEL_ID + '-slider-rate-window-input');
+        var rateWinVal = smoothRow.querySelector('#' + PANEL_ID + '-slider-rate-window-val');
+        rateWinInp.addEventListener('input', function () {
+            rateSmoothWindowH = parseFloat(this.value);
+            rateWinVal.textContent = rateSmoothWindowH > 0 ? rateSmoothWindowH + 'h' : '关闭';
+            saveRateSmoothSettings();
+            render(lastRenderHistory);
+        });
+
+        // ★ 三项显示设置收进「菜单」弹层：容差、平滑窗口与规则、绘图采样间隔。
+        //   底栏只留数据状态和工具按钮，不再常驻滑块。
+        var dcSetMask = document.createElement('div');
+        dcSetMask.id = PANEL_ID + '-settingsmask';
+        dcSetMask.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:100050;display:none;background:rgba(0,0,0,.28);';
+        dcSetMask.innerHTML =
+            '<div id="' + PANEL_ID + '-settingsdlg" role="dialog" aria-modal="true" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(380px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;box-sizing:border-box;padding:12px 14px;background:var(--panel3,#12151b);color:var(--text,#e8eaee);border:1px solid var(--accent,#4a9eff);border-radius:12px;box-shadow:0 20px 56px rgba(0,0,0,.55);font:13px/1.5 system-ui,sans-serif;">' +
+              '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;"><b id="' + PANEL_ID + '-settings-title" style="font-size:13px;"></b><span style="flex:1"></span><button id="' + PANEL_ID + '-settings-close" type="button" style="background:transparent;border:1px solid var(--line,#252a33);color:var(--text-2,#a6adbb);border-radius:8px;padding:2px 8px;font:inherit;font-size:11px;cursor:pointer;">关闭</button></div>' +
+              '<div data-dcset="tolerance" style="display:none;flex-direction:column;gap:6px;"></div>' +
+              '<div data-dcset="smooth" style="display:none;flex-direction:column;gap:6px;"></div>' +
+              '<div data-dcset="sampling" style="display:none;flex-direction:column;gap:6px;"></div>' +
+            '</div>';
+        document.documentElement.appendChild(dcSetMask);
+        var dcSetSecs = dcSetMask.querySelectorAll('[data-dcset]');
+        function dcSetSection(kind) {
+            for (var si = 0; si < dcSetSecs.length; si++) {
+                if (dcSetSecs[si].getAttribute('data-dcset') === kind) return dcSetSecs[si];
+            }
+            return null;
+        }
+        function dcSetHint(sec, text) {
+            var d = document.createElement('div');
+            d.style.cssText = 'font-size:11px;color:var(--muted,#8b93a3);';
+            d.textContent = text;
+            sec.appendChild(d);
+        }
+        var dcTolSec = dcSetSection('tolerance');
+        dcSetHint(dcTolSec, '按绘图区高度的百分比（0–40%），0 = 关闭；各视图分别保存。');
+        dcTolSec.appendChild(rateGroup);
+        dcTolSec.appendChild(ratioGroup);
+        dcTolSec.appendChild(globalGroup);
+        dcTolSec.appendChild(diffGroup);
+        var dcSmoothSec = dcSetSection('smooth');
+        dcSetHint(dcSmoothSec, '只影响增速图。窗口宽度 0 = 关闭平滑；规则可选前后对称或主要看之后。');
+        dcSmoothSec.appendChild(smoothRow);
+        var dcSamplingSec = dcSetSection('sampling');
+        dcSetHint(dcSamplingSec, '只影响绘图计算，不改服务端采集与保存的原始快照；拖动后立即重画并记住。');
+        dcSamplingSec.appendChild(computeGroup);
+        var dcSetTitles = { tolerance: '容差', smooth: '平滑窗口与规则', sampling: '绘图采样间隔' };
+        function openDcSettings(kind) {
+            if (!dcSetTitles[kind]) return;
+            dcSetMask.querySelector('#' + PANEL_ID + '-settings-title').textContent = dcSetTitles[kind];
+            for (var si = 0; si < dcSetSecs.length; si++) {
+                dcSetSecs[si].style.display = dcSetSecs[si].getAttribute('data-dcset') === kind ? 'flex' : 'none';
+            }
+            dcSetMask.style.display = 'block';
+        }
+        function closeDcSettings() { dcSetMask.style.display = 'none'; }
+        dcSetMask.addEventListener('click', function (ev) {
+            if (ev.target === dcSetMask) closeDcSettings();
+        });
+        dcSetMask.querySelector('#' + PANEL_ID + '-settings-close').addEventListener('click', closeDcSettings);
+        document.addEventListener('keydown', function (ev) {
+            if (ev.key === 'Escape' && dcSetMask.style.display === 'block') closeDcSettings();
+        });
+        function wireDcSettingMenu(kind) {
+            var mi = dataMenuEl.querySelector('[data-mi="' + kind + '"]');
+            if (!mi) return;
+            mi.addEventListener('click', function (ev) {
+                ev.stopPropagation();
+                openDataMenu(false);
+                openDcSettings(kind);
+            });
+        }
+        wireDcSettingMenu('tolerance');
+        wireDcSettingMenu('smooth');
+        wireDcSettingMenu('sampling');
 
         foot.appendChild(sliderWrap);
 
@@ -6773,8 +6894,8 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         panel.appendChild(grip);
 
         // ★ 滑块事件绑定 (只处理像素容差滑块)
-        var ratePxInp = sliderWrap.querySelector('#' + PANEL_ID + '-slider-rate-px-input');
-        var ratePxVal = sliderWrap.querySelector('#' + PANEL_ID + '-slider-rate-px-val');
+        var ratePxInp = document.querySelector('#' + PANEL_ID + '-slider-rate-px-input');
+        var ratePxVal = document.querySelector('#' + PANEL_ID + '-slider-rate-px-val');
 
         ratePxInp.addEventListener('input', function() {
             var value = parseInt(this.value, 10) / 100;
@@ -6784,8 +6905,8 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             render(lastRenderHistory);
         });
 
-        var ratioPxInp = sliderWrap.querySelector('#' + PANEL_ID + '-slider-ratio-px-input');
-        var ratioPxVal = sliderWrap.querySelector('#' + PANEL_ID + '-slider-ratio-px-val');
+        var ratioPxInp = document.querySelector('#' + PANEL_ID + '-slider-ratio-px-input');
+        var ratioPxVal = document.querySelector('#' + PANEL_ID + '-slider-ratio-px-val');
 
         ratioPxInp.addEventListener('input', function() {
             var value = parseInt(this.value, 10) / 100;
@@ -6795,8 +6916,8 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             render(lastRenderHistory);
         });
 
-        var globalPxInp = sliderWrap.querySelector('#' + PANEL_ID + '-slider-global-px-input');
-        var globalPxVal = sliderWrap.querySelector('#' + PANEL_ID + '-slider-global-px-val');
+        var globalPxInp = document.querySelector('#' + PANEL_ID + '-slider-global-px-input');
+        var globalPxVal = document.querySelector('#' + PANEL_ID + '-slider-global-px-val');
 
         globalPxInp.addEventListener('input', function() {
             var value = parseInt(this.value, 10) / 100;
@@ -6807,8 +6928,8 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         });
 
         // ★ 分差像素容差滑块：0~40%，只影响分差的贪心斜线去抖
-        var diffPxInp = sliderWrap.querySelector('#' + PANEL_ID + '-slider-diff-px-input');
-        var diffPxVal = sliderWrap.querySelector('#' + PANEL_ID + '-slider-diff-px-val');
+        var diffPxInp = document.querySelector('#' + PANEL_ID + '-slider-diff-px-input');
+        var diffPxVal = document.querySelector('#' + PANEL_ID + '-slider-diff-px-val');
 
         diffPxInp.addEventListener('input', function() {
             var value = parseInt(this.value, 10) / 100;
@@ -6818,9 +6939,9 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             render(lastRenderHistory);
         });
 
-        // ★ 计算间隔滑块事件：改完立即按新粒度重算重画，并记住选择（刷新后仍在）
-        var computeStepInp = sliderWrap.querySelector('#' + PANEL_ID + '-slider-compute-step-input');
-        var computeStepVal = sliderWrap.querySelector('#' + PANEL_ID + '-slider-compute-step-val');
+        // ★ 绘图采样间隔滑块事件：改完立即按新粒度重算重画，并记住选择（刷新后仍在）
+        var computeStepInp = document.querySelector('#' + PANEL_ID + '-slider-compute-step-input');
+        var computeStepVal = document.querySelector('#' + PANEL_ID + '-slider-compute-step-val');
         computeStepInp.addEventListener('input', function () {
             var v = parseInt(this.value, 10);
             if (!isFinite(v)) v = 10;
@@ -6831,13 +6952,8 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             render(lastRenderHistory);
         });
 
-        // 根据模式控制滑块显隐的函数
-        function updateSliderVisibility() {
-            rateGroup.style.display = (viewMode === 'rate') ? 'inline-flex' : 'none';
-            ratioGroup.style.display = (viewMode === 'ratio') ? 'inline-flex' : 'none';
-            globalGroup.style.display = (viewMode === 'global') ? 'inline-flex' : 'none';
-            diffGroup.style.display = (viewMode === 'diff') ? 'inline-flex' : 'none';
-        }
+        // 这些控件已经收进「菜单」设置弹层：各视图的容差都在同一个弹层里显示，不再按页签隐藏。
+        function updateSliderVisibility() {}
 
         // 初始化显隐
         updateSliderVisibility();
