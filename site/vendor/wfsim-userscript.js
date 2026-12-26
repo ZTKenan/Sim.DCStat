@@ -55,10 +55,6 @@ var CONFIG = {
     // ★ 虚线连接阈值（时间间隔超过该值时用虚线）
     // 只在分差 (diff) 和积分 (pts) 模式启用虚线
     DASH_GAP_MS: 180 * 60 * 1000,      // 180 分钟 = 3 小时：能匹配到用户且间隔达 3 小时时用虚线连接
-    // ★ 分差图：最近 1 小时固定占用绘图区宽度的比例（0 = 不分割，恢复纯线性时间轴），
-    //   剩余宽度按时间平均分给更早的部分。两者之间画一条竖线分界。
-    RATE_RECENT_WIDTH_PCT: 0.1,
-
     // ★ 清榜冷却：清榜后的一段时间内，周榜/月榜数值从 0 开始且名次大幅抖动，
     // 这段时间不记录周榜/月榜字段（总榜照常记录），避免画出贴底的噪声曲线。
     // 默认 0（关闭）：尽量保留历史数据，清榜点由 xw/xr 标记断线。
@@ -1523,29 +1519,33 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         ctx.lineJoin = 'round';
         ctx.lineCap = 'round';
         var i = 0;
+        var drawnLast = null;   // last point actually stroked, after softening
         while (i < seq.length) {
+            var runStart = i;
             var first = seq[i];
-            if (i > 0) {
-                var prevLast = seq[i - 1];
-                if (first.edge === 'dash') {
-                    ctx.save();
-                    ctx.setLineDash([4, 2]);
-                    ctx.beginPath();
-                    ctx.moveTo(prevLast.x, prevLast.y);
-                    ctx.lineTo(first.x, first.y);
-                    ctx.stroke();
-                    ctx.restore();
-                } else if (first.edge === 'straight') {
-                    ctx.beginPath();
-                    ctx.moveTo(prevLast.x, prevLast.y);
-                    ctx.lineTo(first.x, first.y);
-                    ctx.stroke();
-                }
-            }
             var run = [first];
             i++;
             while (i < seq.length && seq[i].edge === 'curve') { run.push(seq[i]); i++; }
             var shape = useCurve ? dcReadSoftenRun(run, tolPx) : run;
+            // Softening moves a run's first/last sample. A following raw link
+            // (straight or dashed) must start at the endpoint that was actually
+            // drawn, and the next curved run must start at the link's true end.
+            if (runStart > 0 && drawnLast && (first.edge === 'dash' || first.edge === 'straight')) {
+                if (first.edge === 'dash') {
+                    ctx.save();
+                    ctx.setLineDash([4, 2]);
+                    ctx.beginPath();
+                    ctx.moveTo(drawnLast.x, drawnLast.y);
+                    ctx.lineTo(shape[0].x, shape[0].y);
+                    ctx.stroke();
+                    ctx.restore();
+                } else {
+                    ctx.beginPath();
+                    ctx.moveTo(drawnLast.x, drawnLast.y);
+                    ctx.lineTo(shape[0].x, shape[0].y);
+                    ctx.stroke();
+                }
+            }
             var kept = shape;
             if (!useCurve) {
                 var keptIdx = dcChordKeep(run, tolPx);
@@ -1572,6 +1572,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                 }
                 ctx.fill();
             }
+            drawnLast = shape[shape.length - 1];
         }
         ctx.restore();
     }
@@ -1886,7 +1887,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         // ★ dc: 窄屏（手机）把左右留白收紧，绘图区尽量铺满，别浪费横向空间
         var dcNarrow = W < 600;
         var padL = dcNarrow ? 38 : 52, padR = dcNarrow ? 6 : 20, padB = 22;
-        var padT = (viewMode === 'pie' || viewMode === 'bars') ? 46 : (viewMode === 'global' ? 6 : (viewMode === 'activity' ? 24 : 16));
+        var padT = (viewMode === 'pie' || viewMode === 'bars') ? 46 : (viewMode === 'activity' ? 24 : 16);
         if (viewMode === 'rate') padT += 14;   // dc: 顶部留一条给峰值数字
         var plotW = W - padL - padR;
         history = dcThinByComputeStep(history);   // dc: 按「绘图采样间隔」滑块抽稀参与计算的历史（默认10分钟=不抽）；只影响前端，不改服务端原始快照
@@ -2015,57 +2016,16 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         var span = actualSpan;
         var viewT0 = vT0, viewT1 = vT1;
 
-        // ★ 分差模式：把绘图区横向切成两段（近一小时放大）。
-        //   右段「最近 1 小时」固定占宽度的 RATE_RECENT_WIDTH_PCT（不随时间窗口缩放），
-        //   左段（更早的数据）拿到剩下的宽度、按时间平均展开。
-        //   两段之间画一条竖线分界，刻度也按「左段 / 右段」各自生成。
-        //   增速图已经不再分区：时间轴线性，只有最新一条保留原始差值。
-        var RECENT_WIN = 3600e3;
-        var recentPct = (viewMode === 'diff' && !dcUtcDayView) ? (CONFIG.RATE_RECENT_WIDTH_PCT || 0) : 0;
-        var recentT0 = t1 - RECENT_WIN;                 // 分界时刻
-        var rateSplit = (recentPct > 0.01 && span > RECENT_WIN + 60e3);
-        var splitX = 0;
-        var xAtRate;
-        if (rateSplit) {
-            if (recentPct > 0.8) recentPct = 0.8;
-            var recentPx = plotW * recentPct;           // 右段像素宽（固定）
-            var olderPx = plotW - recentPx;             // 左段像素宽
-            var olderMs = recentT0 - t0;
-            splitX = padL + olderPx;
-            xAtRate = function (t) {
-                var tt = t < t0 ? t0 : (t > t1 ? t1 : t);
-                if (tt >= recentT0) {
-                    return splitX + ((tt - recentT0) / RECENT_WIN) * recentPx;
-                }
-                return padL + (olderMs > 0 ? ((tt - t0) / olderMs) * olderPx : 0);
-            };
-        } else {
-            recentPct = 0;
-            splitX = 0;
-            xAtRate = function (t) {
-                if (span <= 0) return padL + plotW / 2;
-                var tt = t < t0 ? t0 : (t > t1 ? t1 : t);
-                return padL + ((tt - t0) / span) * plotW;
-            };
-        }
-
+        // 所有模式共用纯线性时间轴；不再为任何视图保留单独放大的最近一小时。
         function xAt(t) {
-            if (viewMode === 'diff') return xAtRate(t);
             if (span <= 0) return padL + plotW / 2;
-            return padL + ((t - t0) / span) * plotW;
+            var tt = t < t0 ? t0 : (t > t1 ? t1 : t);
+            return padL + ((tt - t0) / span) * plotW;
         }
-
-        var xAxisOpts = {
-            split: rateSplit,
-            splitX: splitX,
-            splitT: recentT0,
-            recentPx: rateSplit ? plotW * recentPct : 0,
-            olderPx: rateSplit ? (plotW - plotW * recentPct) : 0
-        };
 
         if (viewMode === 'diff') {
             drawOneDiff(ctx, history, 'up', padL, padR, padT, padB, plotW, plotH, W, H, xAt);
-            drawXAxis(ctx, history, padL, padT, padB, plotW, plotH, W, H, xAt, viewT0, viewT1, xAxisOpts);
+            drawXAxis(ctx, history, padL, padT, padB, plotW, plotH, W, H, xAt, viewT0, viewT1);
         } else if (viewMode === 'pie') {
             drawPieChart(ctx, history, padL, padR, padT, padB, plotW, plotH, W, H);
         } else if (viewMode === 'global') {
@@ -2082,7 +2042,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             drawActivityChart(ctx, history, padL, padR, padT, padB, plotW, plotH, W, H);
         } else {
             drawRankChart(ctx, history, padL, padR, padT, padB, plotW, plotH, W, H, xAt);
-            drawXAxis(ctx, history, padL, padT, padB, plotW, plotH, W, H, xAt, viewT0, viewT1, xAxisOpts);
+            drawXAxis(ctx, history, padL, padT, padB, plotW, plotH, W, H, xAt, viewT0, viewT1);
         }
         if (viewMode === 'rate' || viewMode === 'ratio' || viewMode === 'global') {
             drawEngineMarks(ctx, padL, padT, plotW, plotH, xAt, viewT0, viewT1);
@@ -2105,38 +2065,24 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
     }
 
     // ---------- X 轴 ----------
-    // opts.split = true 时按「更早段 / 最近 1 小时」分别布刻度：
-    //   右段的刻度时刻用 xAt（精确落在分界竖线右侧），左段的刻度用左段自身的线性映射。
-    function drawXAxis(ctx, history, padL, padT, padB, plotW, plotH, W, H, xAt, vT0, vT1, opts) {
+    // 所有模式共用线性时间刻度；UTC 日视图只映射日期标签，不改变时间轴。
+    function drawXAxis(ctx, history, padL, padT, padB, plotW, plotH, W, H, xAt, vT0, vT1) {
         var t0 = vT0, t1 = vT1;
         var span = t1 - t0;
         if (span <= 0) return;
         var DAY = 86400000, HOUR = 3600000;
 
-        var split = !!(opts && opts.split);
-        var splitX = split ? opts.splitX : 0;
-        var splitT = split ? opts.splitT : t1;
-        var olderPx = split ? opts.olderPx : plotW;
-
-        // dc: 心电图视角（UTC日）。分界线右侧是前一天数据映射 +24h 画出来的，
-        //     时间标签要减一天才是真实时间；左侧是当天，照原样显示。
-        var dcAxisEcg = !!dcUtcDayView && !split;
+        // 心电图视角（UTC日）标签要还原成真实日期；时间位置本身始终按线性时间轴。
+        var dcAxisEcg = !!dcUtcDayView;
         var dcAxisTNow = history.length ? history[history.length - 1].t : 0;
         function dcAxisReal(ts) {
             return (dcAxisEcg && ts > dcAxisTNow) ? ts - DAY : ts;
         }
 
         function txAt(ts) { return padL + ((ts - t0) / span) * plotW; }
-        // 左半区（更早数据）用的坐标映射：与 xAt 的左段一致
-        function lxAt(ts) {
-            var om = splitT - t0;
-            if (om <= 0) return padL;
-            return padL + ((ts - t0) / om) * olderPx;
-        }
 
-        // ---- 左段：更早数据的刻度 ----
         var midTicks = [];
-        var olderSpan = splitT - t0;
+        var olderSpan = t1 - t0;
         if (olderSpan > 0) {
             var dayCount = Math.floor(olderSpan / DAY);
             if (dayCount >= 1) {
@@ -2144,7 +2090,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                 d.setHours(0, 0, 0, 0);
                 if (d.getTime() < t0) d.setDate(d.getDate() + 1);
                 var dayTicks = [], cur = d.getTime();
-                while (cur <= splitT) { dayTicks.push(cur); cur += DAY; }
+                while (cur <= t1) { dayTicks.push(cur); cur += DAY; }
 
                 var stepDays = 1;
                 if (dayTicks.length > 10) stepDays = Math.ceil(dayTicks.length / 10);
@@ -2162,48 +2108,12 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                 var ct = dh.getTime();
                 if (ct < t0) ct += stepH * HOUR;
 
-                while (ct <= splitT) {
+                while (ct <= t1) {
                     var hh = new Date(ct).getHours();
                     if (hh % stepH === 0) {
                         midTicks.push({ t: ct, label: fmtHour(dcAxisReal(ct)), align: 'center' });
                     }
                     ct += HOUR;
-                }
-            }
-        }
-
-        // ---- 右段：最近 1 小时内的刻度（按分钟巡游、按像素密度抽稀） ----
-        var recentTicks = [];
-        if (split && splitX < padL + plotW - 2) {
-            var rsSpan = t1 - splitT;
-            if (rsSpan > 0) {
-                var fmt = function (ts) {
-                    var dd = new Date(ts);
-                    return ('0' + dd.getHours()).slice(-2) + ':' + ('0' + dd.getMinutes()).slice(-2);
-                };
-                var seen = {}, cands = [];
-                // 整分钟
-                for (var cm = 0; cm <= 60; cm++) {
-                    var tm = splitT + cm * 60000;
-                    if (tm < splitT || tm > t1) continue;
-                    seen[tm] = true; cands.push(tm);
-                }
-                // 15 / 30 / 45 分钟一格
-                for (var cq = 0; cq <= 4; cq++) {
-                    var tq = splitT + cq * 900000;
-                    if (tq < splitT || tq > t1 || seen[tq]) continue;
-                    seen[tq] = true; cands.push(tq);
-                }
-                cands.sort(function (a, b) { return a - b; });
-                var lastPix = splitX - 12;          // 与分界线保持距离
-                for (var ci = 0; ci < cands.length; ci++) {
-                    var ts2 = cands[ci];
-                    var px2 = xAt(ts2);
-                    if (px2 < splitX + 20) continue;      // 太贴近分界线
-                    if (padL + plotW - px2 < 22) continue; // 太贴近右边界
-                    if (px2 - lastPix < 40) continue;
-                    recentTicks.push({ t: ts2, label: fmt(ts2), align: 'center' });
-                    lastPix = px2;
                 }
             }
         }
@@ -2217,7 +2127,6 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             [6, 12, 18].forEach(function (hhv) {
                 var ts = dt + hhv * HOUR;
                 if (ts < t0 || ts > t1) return;
-                if (split && ts >= splitT) return;      // 右段另有一套刻度
                 hourMarks.push(ts);
             });
         }
@@ -2232,40 +2141,16 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         lastPix2 = txAt(t0) + ctx.measureText(dcFirstLabel).width + 8;
 
         midTicks.forEach(function (tk) {
-            var tx = split ? lxAt(tk.t) : txAt(tk.t);
+            var tx = txAt(tk.t);
             var dcHalf = ctx.measureText(tk.label).width / 2;
             if (tx - dcHalf - lastPix2 < 8) return;
-            var rightEdge = split ? splitX : txAt(t1);
-            if (rightEdge - tx < 46) return;
+            if (txAt(t1) - tx < 46) return;
             finalTicks.push({ t: tk.t, label: tk.label, align: tk.align, px: tx });
             lastPix2 = tx + dcHalf;
         });
 
-        // dc: 右端时刻标签先算出来，紧挨着它的近一小时刻度就别画了（否则叠字）
-        var dcEdgeLabel = split
-            ? ('0' + new Date(t1).getHours()).slice(-2) + ':' + ('0' + new Date(t1).getMinutes()).slice(-2)
-            : fmtDayTime(dcAxisReal(t1));
-        var dcEdgeW = ctx.measureText(dcEdgeLabel).width;
-        // dc: 最近一小时只标两个时刻：分界点（一小时前）与最新时刻，中间不再画其他时间标记
-        if (split) {
-            var dcSplitLab = ('0' + new Date(splitT).getHours()).slice(-2) + ':' + ('0' + new Date(splitT).getMinutes()).slice(-2);
-            ctx.font = '10px system-ui, sans-serif';
-            var dcSplitW = ctx.measureText(dcSplitLab).width;
-            if ((padL + plotW) - (splitX + 4) < dcSplitW + 52) {
-                // 右边放不下：把「一小时前」放到虚线左侧，别和右端最新时刻叠在一起
-                finalTicks.push({ t: splitT, label: dcSplitLab, align: 'right', px: splitX - 5 });
-            } else {
-                finalTicks.push({ t: splitT, label: dcSplitLab, align: 'left', px: splitX + 4 });
-            }
-        }
-
-        // 右端点：分界竖线已经在图上，右端点只写时刻
-        finalTicks.push({
-            t: t1,
-            label: dcEdgeLabel,
-            align: 'right',
-            px: split ? padL + plotW : txAt(t1)
-        });
+        var dcEdgeLabel = fmtDayTime(dcAxisReal(t1));
+        finalTicks.push({ t: t1, label: dcEdgeLabel, align: 'right', px: txAt(t1) });
 
         ctx.font = '10px system-ui, sans-serif';
         ctx.textBaseline = 'top';
@@ -2292,52 +2177,6 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             ctx.textAlign = tk.align;
             ctx.fillText(tk.label, tx, H - padB + 4);
         });
-
-        // ---- 分界竖线：最近 1 小时的左沿（画在绘图区内部，顶端标注说明）----
-        if (split) {
-            ctx.save();
-            ctx.strokeStyle = dcCv('divider-50');
-            ctx.lineWidth = 1;
-            ctx.setLineDash([4, 3]);
-            ctx.beginPath();
-            ctx.moveTo(splitX + 0.5, padT);
-            ctx.lineTo(splitX + 0.5, padT + plotH);
-            ctx.stroke();
-            ctx.restore();
-
-            // 顶端说明：「近一小时」，带半透明底衬，压在曲线和网格之上仍能看清
-            ctx.save();
-            ctx.font = 'bold 9px system-ui, sans-serif';
-            ctx.textBaseline = 'top';
-            var lbl = '近一小时放大';
-            var tw = ctx.measureText(lbl).width;
-            var lh = 11, lpadX = 4, lpadY = 2;
-            var boxW = tw + lpadX * 2, boxH = lh + lpadY * 2;
-            var bx = splitX + 4, by = padT + 3;
-            // 右侧放不下就翻到竖线左边
-            if (bx + boxW > padL + plotW - 2) bx = splitX - 4 - boxW;
-            if (bx < padL + 2) bx = padL + 2;
-
-            ctx.fillStyle = dcCv('zoom-bg');
-            ctx.beginPath();
-            var r = 3;
-            ctx.moveTo(bx + r, by);
-            ctx.lineTo(bx + boxW - r, by);
-            ctx.quadraticCurveTo(bx + boxW, by, bx + boxW, by + r);
-            ctx.lineTo(bx + boxW, by + boxH - r);
-            ctx.quadraticCurveTo(bx + boxW, by + boxH, bx + boxW - r, by + boxH);
-            ctx.lineTo(bx + r, by + boxH);
-            ctx.quadraticCurveTo(bx, by + boxH, bx, by + boxH - r);
-            ctx.lineTo(bx, by + r);
-            ctx.quadraticCurveTo(bx, by, bx + r, by);
-            ctx.closePath();
-            ctx.fill();
-
-            ctx.fillStyle = dcCv('accent');
-            ctx.textAlign = 'left';
-            ctx.fillText(lbl, bx + lpadX, by + lpadY);
-            ctx.restore();
-        }
 
         // dc: 心电图视角：分界线在界面中间时，在分界线左右标出各自日期
         if (dcAxisEcg && dcAxisTNow >= t0 && dcAxisTNow <= t1) {
@@ -3387,13 +3226,14 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         })();
         var dcLayers = dcEcg.on ? ['prev', 'cur'] : [null];
 
-        // 分差与其余三图共用弦误差去抖：像素预算是总览里显示的容差，保留点之间画保形曲线。
-        // 最近一小时放大段与断点、缺口、缺失段不参与容差合并。
+        // 分差与其余曲线共用像素容差和保形曲线。连续段一起参与平滑，
+        // 仅最新一条有效样本保留原始直线连接；断点、缺口、缺失段不参与合并。
         var diffTolPx = plotH * DIFF_SMOOTH_TOLERANCE_PX;
-        var rawRecentT0 = Infinity;
-        if (!dcEcg.on && CONFIG.RATE_RECENT_WIDTH_PCT > 0 &&
-            curViewT1 - curViewT0 > 3600e3 + 60e3) {
-            rawRecentT0 = curViewT1 - 3600e3;
+        var rawRecentT = Infinity;
+        if (!dcEcg.on) {
+            for (var rr = history.length - 1; rr >= 0; rr--) {
+                if (vals[rr] != null) { rawRecentT = history[rr].t; break; }
+            }
         }
 
         ctx.save();
@@ -3435,7 +3275,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                     if (brk) edge = 'break';
                     else if (history[i].t - prevSeq.t > CONFIG.DASH_GAP_MS) edge = 'dash';
                     else if (prevSeq.raw + 1 !== i) edge = 'straight';
-                    else if (history[i].t >= rawRecentT0 || prevSeq.t >= rawRecentT0) edge = 'straight';
+                    else if (history[i].t >= rawRecentT || prevSeq.t >= rawRecentT) edge = 'straight';
                     else edge = 'curve';
                 }
                 seq.push({ x: x, y: y, t: history[i].t, raw: i, edge: edge });
@@ -9269,7 +9109,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         ctx.font = '8px system-ui, sans-serif';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'top';
-        // 放在图例下方，避免和左上角图例重叠；AVX2 上移，夹在“近一小时放大”和“官方”之间
+        // 放在图例下方，避免和左上角图例重叠；AVX2 靠上，官方在下。
         var lastKind = null;
         var first = true;
         function drawAt(kind, x) {
