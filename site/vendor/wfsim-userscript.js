@@ -135,6 +135,22 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
     var GLOBAL_SMOOTH_MAX_WINDOW_MS = CONFIG.GLOBAL_SMOOTH_MAX_WINDOW_MS;
     var GLOBAL_SMOOTH_ENABLED = CONFIG.GLOBAL_SMOOTH_ENABLED;
     var DIFF_SMOOTH_TOLERANCE_PX = CONFIG.DIFF_SMOOTH_TOLERANCE_PX;
+
+    // ★ 图表「计算间隔」（分钟）：只对绘图用的历史做前端抽稀，不改服务端采集与
+    //   保存的原始快照。10 = 每个原始快照都参与计算；20 = 隔一组取后一个；依此类推。
+    //   取值 10~120（每 10 分钟一档），存本机 localStorage，各浏览器独立。
+    //   实际跳几帧按真实采样间隔换算：官方每小时采样时 10~60 分钟都用每个快照，
+    //   70 分钟起每 2 个快照取后一个。
+    var DC_COMPUTE_STEP_KEY = 'wfsim-hist-compute-step-v1';
+    var DC_COMPUTE_STEP_MAX = 120;
+    var dcComputeStepMin = 10;
+    try {
+        var _dcCs0 = parseInt(localStorage.getItem(DC_COMPUTE_STEP_KEY), 10);
+        if (isFinite(_dcCs0) && _dcCs0 >= 10 && _dcCs0 <= DC_COMPUTE_STEP_MAX) dcComputeStepMin = Math.round(_dcCs0 / 10) * 10;
+    } catch (e) {}
+    function dcSaveComputeStep() {
+        try { localStorage.setItem(DC_COMPUTE_STEP_KEY, String(dcComputeStepMin)); } catch (e) {}
+    }
     var STORE_KEY = 'wfsim-contrib-history-v2';
     var STORE_KEY_OLD = 'wfsim-contrib-history-v1';
     var KEYS_KEY = 'wfsim-contrib-keys-v1';
@@ -1356,7 +1372,47 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         return { keepFlags: keepFlags, flattenedVals: flattenedVals };
     }
 
-// dc: 按绘图密度抽稀历史（横向 1 像素最多 1 个点），几千条快照也不会反复全量重绘
+    // ★ 计算间隔抽稀：从最新一条往回，每 k 个原始快照只取最后一个参与计算。
+    //   k 按真实采样间隔换算，使跳过后的间隔约为滑块的分钟数；最新一条一定保留，
+    //   最早一组保留该组最后一条。纯函数，不改原始历史数组/对象。
+    function dcThinByComputeStep(history) {
+        if (!history || history.length < 2) return history;
+        var stepMin = Math.max(10, Math.min(DC_COMPUTE_STEP_MAX,
+            Math.round((dcComputeStepMin || 10) / 10) * 10));
+        var sampleMs = Number(window.__dcSampleMs) || 0;
+        var sampleMin = sampleMs > 0 ? (sampleMs / 60000) : 10;
+        if (!(sampleMin > 0)) sampleMin = 10;
+        var k = Math.max(1, Math.ceil(stepMin / sampleMin));
+        if (k <= 1) return history;
+        var rev = [];
+        for (var end = history.length - 1; end >= 0; end -= k) {
+            var start = Math.max(0, end - k + 1);
+            var keep = history[end];
+            var bx = 0, bxw = 0, bxr = 0, bnf = 0;
+            for (var j = start; j <= end; j++) {
+                var e = history[j];
+                if (!e) continue;
+                if (e.x) bx = 1;
+                if (e.xw) bxw = 1;
+                if (e.xr) bxr = 1;
+                if (e.nf) bnf = 1;
+            }
+            if (bx || bxw || bxr || bnf) {
+                var copy = {};
+                for (var fld in keep) copy[fld] = keep[fld];
+                if (bx) copy.x = 1;
+                if (bxw) copy.xw = 1;
+                if (bxr) copy.xr = 1;
+                if (bnf) copy.nf = 1;
+                keep = copy;
+            }
+            rev.push(keep);
+        }
+        rev.reverse();
+        return rev;
+    }
+
+    // dc: 按绘图密度抽稀历史（横向 1 像素最多 1 个点），几千条快照也不会反复全量重绘
     function dcThinHistory(history, plotW) {
         var n = history ? history.length : 0;
         if (!n) return history;
@@ -1629,6 +1685,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         var padT = (viewMode === 'pie' || viewMode === 'bars') ? 46 : (viewMode === 'global' ? 6 : (viewMode === 'activity' ? 24 : 16));
         if (viewMode === 'rate') padT += 14;   // dc: 顶部留一条给峰值数字
         var plotW = W - padL - padR;
+        history = dcThinByComputeStep(history);   // dc: 按底部「计算间隔」滑块抽稀参与计算的历史（默认10分钟=不抽）；只影响前端，不改服务端原始快照
         history = dcThinHistory(history, plotW);   // dc: 按密度抽稀展示（降低重绘负载）
         history = dcFilterAnonHistory(history);    // dc: 匿名用户只画当前 UTC 日
         var plotH = H - padT - padB;
@@ -2591,7 +2648,17 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                             num += segs[s].r * wSeg;
                             den += wSeg;
                         }
-                        out[i] = den > 0 ? (num / den) : null;
+                        if (den > 0) {
+                            out[i] = num / den;
+                        } else {
+                            // dc: 计算间隔抽稀后，平滑窗口里可能一个相邻段都没有；
+                            //     退化为该点的原始相邻差值，别把整条增速线置空。
+                            var pvFb = (i > 0) ? arr[i - 1].v : null;
+                            var cvFb = arr[i].v;
+                            var dtMinFb = (i > 0) ? (arr[i].t - arr[i - 1].t) / 60000 : 0;
+                            out[i] = (pvFb != null && cvFb != null && dtMinFb > 0) ? (cvFb - pvFb) / dtMinFb : null;
+                            if (!(out[i] > 0)) out[i] = null;
+                        }
                     }
                     // ★ 极值兜底：超过该用户中位增速 10 倍、且绝对值 >5000 的单点 → 置空
                     // ★ dc: 孤立尖峰已由 badStep 剔除；不再按中位增速倍数砍持续高速，避免 4000+/分被抹掉
@@ -3534,7 +3601,10 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         for (var i = 0; i < history.length; i++) {
             var currT = history[i].t;
             var loIdx = lowerIdxT(history, currT - LOOKBACK_MS);
-            if (i - loIdx < 1) continue;
+            // 采样时刻会带几秒漂移：窗口起点常常落在上一条之后，lowerIdxT 这时
+            // 会返回当前帧自己（i - loIdx = 0），整条线就被跳空了。退一条快照兜底。
+            if (loIdx >= i) loIdx = i - 1;
+            if (loIdx < 0 || i - loIdx < 1) continue;
             // ★ 缺口 > 3 小时后第一个点（值被稀释）→ 置空，虚线跨接
             if (i > 0 && history[i].t - history[i - 1].t > CONFIG.DASH_GAP_MS) continue;
 
@@ -3744,8 +3814,22 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         ctx.textAlign = 'right';
         ctx.textBaseline = 'middle';
 
-        var ticks = [0, 10, 20, 30, 40, 50];
-        if (maxV > 50) ticks.push(Math.floor(maxV / 10) * 10);
+        var ratioTickStep = 0;
+        var ticks;
+        if (ratioUseLog) {
+            ticks = [0, 10, 20, 30, 40, 50];
+            var ratioTopTick = Math.floor(maxV / 10) * 10;
+            if (ratioTopTick > 50) ticks.push(ratioTopTick);
+        } else {
+            // 线性轴的档位跟着数据最大值走：小比例时固定从 10% 起会被全部滤掉，
+            // 只剩 0% 一条，看起来就像没有纵坐标。
+            ratioTickStep = chooseNiceStep(maxV / 5);
+            if (!(ratioTickStep > 0)) ratioTickStep = 1;
+            ticks = [];
+            for (var ratioTickI = 0; ratioTickI * ratioTickStep <= maxV + 1e-9; ratioTickI++) {
+                ticks.push(ratioTickI * ratioTickStep);
+            }
+        }
         var uniqueTicks = [];
         ticks.forEach(function(v) {
             if (v <= maxV && uniqueTicks.indexOf(v) === -1) uniqueTicks.push(v);
@@ -3759,7 +3843,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             ctx.moveTo(padL, y);
             ctx.lineTo(padL + plotW, y);
             ctx.stroke();
-            ctx.fillText(Math.round(v) + '%', padL - 6, y);
+            ctx.fillText((Math.round(v * 100) / 100) + '%', padL - 6, y);
         });
 
         // ★ 颜色按用户 id 固定（与积分/增速图一致）
@@ -5868,6 +5952,16 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         var globalGroup = globalPxSlider;
         var diffGroup = diffPxSlider;
 
+        // ★ 计算间隔滑块（所有模式都显示）：10~120 分钟，每 10 分钟一档；只做前端计算抽稀
+        var computeGroup = document.createElement('div');
+        computeGroup.id = PANEL_ID + '-slider-compute-step';
+        computeGroup.style.cssText = 'display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;';
+        computeGroup.title = '图表计算间隔：每 N 分钟取一帧参与计算（按实际采样间隔换算；当前采样每 ' + dcSampleLabel() + '一次）。只抽稀前端计算，服务端仍按原采样间隔保存。';
+        computeGroup.innerHTML =
+            '<span>计算间隔</span>' +
+            '<input type="range" id="' + PANEL_ID + '-slider-compute-step-input" min="10" max="' + DC_COMPUTE_STEP_MAX + '" step="10" value="' + dcComputeStepMin + '" style="width:75px">' +
+            '<b id="' + PANEL_ID + '-slider-compute-step-val" style="color:var(--text,#e8eaee);display:inline-block;flex:0 0 32px;width:32px;text-align:left">' + dcComputeStepMin + 'm</b>';
+
         // ★ 「数据」菜单：把原来散在页脚的 匿名备注 / 绕缓存 / 导出 收进一个按钮下的二级菜单。
         //   位置就沿用原来「匿名备注(n)」那一格。
         var remarkRow = document.createElement('div');
@@ -6017,6 +6111,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         sliderWrap.appendChild(ratioGroup);
         sliderWrap.appendChild(globalGroup);
         sliderWrap.appendChild(diffGroup);
+        sliderWrap.appendChild(computeGroup);   // dc: 计算间隔放底部参数行最右，所有模式可见
 
         foot.appendChild(sliderWrap);
 
@@ -6720,6 +6815,19 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             CONFIG.DIFF_SMOOTH_TOLERANCE_PX = value;
             DIFF_SMOOTH_TOLERANCE_PX = value;
             diffPxVal.textContent = Math.round(value * 100);
+            render(lastRenderHistory);
+        });
+
+        // ★ 计算间隔滑块事件：改完立即按新粒度重算重画，并记住选择（刷新后仍在）
+        var computeStepInp = sliderWrap.querySelector('#' + PANEL_ID + '-slider-compute-step-input');
+        var computeStepVal = sliderWrap.querySelector('#' + PANEL_ID + '-slider-compute-step-val');
+        computeStepInp.addEventListener('input', function () {
+            var v = parseInt(this.value, 10);
+            if (!isFinite(v)) v = 10;
+            v = Math.max(10, Math.min(DC_COMPUTE_STEP_MAX, Math.round(v / 10) * 10));
+            dcComputeStepMin = v;
+            computeStepVal.textContent = v + 'm';
+            dcSaveComputeStep();
             render(lastRenderHistory);
         });
 
@@ -8646,7 +8754,8 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         for (var i = 1; i < history.length; i++) {
             var currT = history[i].t;
             var loIdx = lowerIdxT(history, currT - LOOKBACK_MS);
-            if (i - loIdx < 1) continue;
+            if (loIdx >= i) loIdx = i - 1;
+            if (loIdx < 0 || i - loIdx < 1) continue;
             var gNowI = gPre[i], gBaseI = gPre[loIdx];
             if (gNowI < 0 || gBaseI < 0 || gNowI <= gBaseI) continue;
             var gDelta = history[gNowI].g.w - history[gBaseI].g.w;
