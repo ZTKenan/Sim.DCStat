@@ -21,7 +21,7 @@
     var LOG_LINE_KEY = 'wfsim-hist-logline-v1';     // 增速纵轴「线性/对数」分界（分/分钟），0 = 不用对数段
     var PANEL_ID = 'wfsim-hist-panel';
     // 脚本本体换过一次（apply-patch 重新生成）时改这个号，让浏览器别用缓存里的旧 vendor 脚本
-    var SCRIPT_VER = '20261226d';   // 主站主题（浅/深）+ 当前 UTC 日眼睛视图 + 真实名次具名下拉 + 分差容差斜线 + 菜单三项显示设置
+    var SCRIPT_VER = '20261227b';   // 主站主题（浅/深）+ 当前 UTC 日眼睛视图 + 真实名次具名下拉 + 0–20 档图像平滑与可拖动自定义面板 + 线性增速时间轴
     var VENDOR_SRC = 'vendor/wfsim-userscript.js?v=' + SCRIPT_VER;
     var TOP_BAR_H = 0;   // dc: 网页顶栏已隐藏，面板从窗口顶部开始
     // 首屏默认只载入服务端最近 30 天；图表「数据 ▾」里可以切到全部历史（记在本机）
@@ -208,7 +208,7 @@
         renderPanelMeta(meta, n);
     }
 
-    /** 面板底部那行小字：快照数 + 采样间隔 + 榜单更新时间，放在「记录点」按钮左边同一行 */
+    /** 面板底部靠右的那行小字：时间窗 + 采样间隔 + 榜单更新时间；快照条数不显示。 */
     function renderPanelMeta(meta, count) {
         var p = $(PANEL_ID);
         if (!p) return;
@@ -217,24 +217,26 @@
         var footer = foot.parentNode;                   // 页脚整行（flex）
         if (!footer) return;
         if (footer.classList) footer.classList.add('dc-foot');   // 窄屏换行用（见 PANEL_CSS）
-        // 页脚行里除了 #-count 还有一组按钮（记录点就在里面），把小字插到这组按钮左边
+        // 小字跟总滑块一起放在底栏中间的 readCenter 里；旧页面没有这个容器时仍插在右下工具左边。
+        var center = document.getElementById(PANEL_ID + '-readcenter');
         var btns = null;
         for (var i = 0; i < footer.children.length; i++) {
             var c = footer.children[i];
-            if (c !== foot && c.querySelector && c.querySelector('button')) { btns = c; break; }
+            if (c !== foot && c !== center && c.querySelector && c.querySelector('button')) { btns = c; break; }
         }
         var el = document.getElementById('dc-panel-meta');
         if (!el) {
             el = document.createElement('span');
             el.id = 'dc-panel-meta';
-            if (btns) footer.insertBefore(el, btns); else footer.appendChild(el);
+        }
+        if (center) {
+            if (el.parentNode !== center) center.appendChild(el);
         } else if (el.parentNode !== footer) {
             if (btns) footer.insertBefore(el, btns); else footer.appendChild(el);
         }
         if (!meta) { el.textContent = ''; return; }
         var parts = [];
         var narrow = window.innerWidth <= 640;
-        if (count) parts.push(narrow ? Number(count).toLocaleString('en-US') + ' 条快照' : '共 ' + Number(count).toLocaleString('en-US') + ' 条快照');
         if (meta.windowDays && meta.count && meta.windowCount < meta.count) parts.push('当前 ' + meta.windowDays + ' 天窗口');
         parts.push((narrow ? '' : '每 ') + Math.round((meta.sampleMs || 600000) / 60000) + ' 分钟采样' + (narrow ? '' : '一次'));
         if (meta.upstreamAt) parts.push('更新于 ' + fmtTime(Date.parse(meta.upstreamAt)));
@@ -275,23 +277,44 @@
         try { return localStorage.getItem(ALL_HISTORY_KEY) === '1'; } catch (e) { return false; }
     }
 
-    /** 「数据 ▾」菜单里补一条：载入全部历史 / 只看最近 30 天（切换后重载页面） */
+    /** 把「条数 × 采样间隔」折算成大致记录时长，只用于提示；不显示原始快照条数。 */
+    function recordDurationLabel(count, sampleMs) {
+        var n = Number(count) || 0;
+        var step = Number(sampleMs) || 0;
+        if (!(n > 0) || !(step > 0)) return '';
+        var totalMin = Math.round(n * step / 60000);
+        if (totalMin < 1) return '不到 1 分钟';
+        if (totalMin < 60) return totalMin + ' 分钟';
+        var totalHours = Math.round(totalMin / 60);
+        var days = Math.floor(totalHours / 24);
+        var hours = totalHours % 24;
+        if (days > 0) return days + ' 天' + (hours > 0 ? ' ' + hours + ' 小时' : '');
+        return totalHours + ' 小时';
+    }
+
+    /** 「菜单」里补一条：载入全部历史 / 只看最近 30 天（切换后重载页面）。悬停文字说明折算后的记录时长，不列条数。 */
     function decorateDataMenu(meta) {
         var dm = $(PANEL_ID + '-datamenu');
         if (!dm || dm.querySelector('[data-dc-all]')) return;
         var all = readAllHistory();
         var total = meta && meta.count ? Number(meta.count) : 0;
         var win = meta && meta.windowCount ? Number(meta.windowCount) : 0;
+        var stepMs = meta && meta.sampleMs ? Number(meta.sampleMs) : 600000;
+        var totalDur = recordDurationLabel(total, stepMs);
+        var winDur = recordDurationLabel(win, stepMs);
+        var allNote = totalDur ? '；全部历史约记录 ' + totalDur : '';
+        var winNote = winDur ? '（按当前采样间隔折算，约记录 ' + winDur + '）' : '';
+        var totalNote = totalDur ? '（按当前采样间隔折算，约记录 ' + totalDur + '）' : '';
         var item = document.createElement('div');
         item.className = PANEL_ID + '-mi';
         item.setAttribute('data-dc-all', '1');
         item.style.cssText = 'padding:4px 8px;border-radius:4px;cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;';
         if (all) {
             item.textContent = '只看最近 ' + BOOTSTRAP_DAYS + ' 天数据';
-            item.title = '当前载入全部 ' + total + ' 条；点一下改回只载入最近 ' + BOOTSTRAP_DAYS + ' 天';
+            item.title = '当前已载入全部历史数据' + totalNote + '；点一下改回只载入最近 ' + BOOTSTRAP_DAYS + ' 天的数据';
         } else {
             item.textContent = '载入全部历史数据';
-            item.title = '当前载入最近 ' + BOOTSTRAP_DAYS + ' 天的 ' + win + ' 条，服务端共 ' + total + ' 条；点一下载入全部';
+            item.title = '当前载入最近 ' + BOOTSTRAP_DAYS + ' 天的数据' + winNote + allNote + '；点一下载入全部历史数据';
         }
         item.addEventListener('click', function () {
             var on = !readAllHistory();
@@ -443,13 +466,12 @@
         // dc: 增速图纵轴分界（线性/对数）由服务端 CLI 设置，网页菜单不露出
         '[data-mi="logline"]{display:none!important}',
 
-        // 页脚：快照计数与顶栏重复、前三个按钮与顶栏重复，只留「记录点」
+        // 页脚：快照计数不显示；菜单在左下、记录点/心电图视角在右下；图像平滑滑块靠左顶到菜单旁，状态小字靠右顶到右侧按钮旁。
         '#wfsim-hist-panel-count{display:none!important}',
-        // 采样间隔 / 榜单更新时间挪到面板底部（原来在顶栏），和「记录点」按钮同一行左侧
         '#dc-panel-meta{color:var(--muted,#6b7280)!important;font-size:11px!important;',
         'font-variant-numeric:tabular-nums!important;white-space:nowrap!important;overflow:hidden!important;',
-        'text-overflow:ellipsis!important;flex:1 1 auto!important;min-width:0!important;margin-right:10px!important;',
-        'line-height:21px!important}',
+        'text-overflow:ellipsis!important;flex:0 1 auto!important;min-width:0!important;margin-left:auto!important;',
+        'line-height:21px!important;text-align:right!important}',
         '#wfsim-hist-panel .dc-foot > span:last-child > button:nth-child(-n+3){display:none!important}',
         '#wfsim-hist-panel .dc-foot > span:last-child > button{background:var(--panel2,#1e222b)!important;',
         'border:1px solid var(--line,rgba(255,255,255,.09))!important;border-radius:8px!important;',
@@ -472,7 +494,7 @@
         'touch-action:none!important}',
 
         // 窄屏（手机）：标题栏的 tab 会换行成两三行、把图表挤没；这里整体收紧一档，
-        // 并让内容区可以纵向滚动 —— 宁可滚，也别把下半截（时间轴、记录点、像素容差）裁掉。
+        // 并让内容区可以纵向滚动 —— 宁可滚，也别把下半截（时间轴、记录点、图像平滑）裁掉。
         '@media (max-width:900px), (max-height:520px){',
         '#wfsim-hist-panel .jump-head{padding:5px 6px!important;gap:4px!important;font-size:11px!important}',
         // 手机：模式（8 个视图）第一行、榜单（周/月/总）第二行，两行都横向可滑
@@ -518,8 +540,18 @@
         '#wfsim-hist-panel-tribox > div{display:contents!important}',
         '#wfsim-hist-panel-tribox button{flex:0 0 auto!important;width:auto!important;',
         'white-space:nowrap!important;padding:2px 8px!important}',
-        '#wfsim-hist-panel .dc-foot{flex-wrap:wrap!important;row-gap:6px!important}',
-        '#dc-panel-meta{flex:1 1 100%!important;white-space:normal!important;order:-1!important}',
+        '}',
+        // 窄屏底栏分两排：第一排从左到右是菜单、图像平滑滑块、记录点/视角，滑块紧跟菜单；状态小字整行靠右排在第二排。
+        '@media (max-width:700px){',
+        '#wfsim-hist-panel .dc-foot{flex-wrap:wrap!important;justify-content:flex-start!important;column-gap:8px!important;row-gap:6px!important}',
+        '#wfsim-hist-panel .dc-foot > span:last-child{margin-left:auto!important}',
+        '#wfsim-hist-panel-readcenter{display:contents!important}',
+        '#dc-panel-meta{flex:1 1 100%!important;white-space:normal!important;order:2!important;text-overflow:clip!important;line-height:1.5!important}',
+        '#wfsim-hist-panel-slider-read-state{display:none!important}',
+        '}',
+        // 特别窄的手机（约 360px 及以下）：缩短滑块轨道，让菜单、图像平滑和右侧按钮仍能排在同一排。
+        '@media (max-width:380px){',
+        '#wfsim-hist-panel-slider-read-input{width:60px!important}',
         '}',
         // 手机横屏（高度只有 390 左右）：把「名次快捷按钮」「图例留白」这些省掉，把高度让给图
         '@media (max-height:470px){',
