@@ -99,5 +99,8 @@ DC_DEMO=1 DC_DATA=data/sample.json node server.js
 ```
 
 `sample.json` is synthetic (`server/tools/make-sample.mjs`, seeded, no real
-accounts, 720 hourly snapshots over 30 days). Demo mode never fetches upstream,
-never stores anything and never writes the lock file.
+accounts, 720 hourly snapshots over 30 days). Half of its 40 `Volunteer NN`
+fixtures are named and the other half count only in the totals and actual
+leaderboard positions, so the named rows' ranks show gaps; 120 further
+anonymous fixtures are totals only. Demo mode never fetches upstream, never
+stores anything and never writes the lock file.

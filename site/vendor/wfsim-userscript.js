@@ -49,6 +49,10 @@ var CONFIG = {
     // RATIO_SMOOTH_TOLERANCE_PX 为绘图区高度 plotH 的比例（0.1 = 10%）
     RATIO_SMOOTH_TOLERANCE_PX: 0.10,  // 分差：平台半带宽 = plotH × 该比例
 
+    // ★ 分差容差去抖（不画平台，只保留斜线端点）：像素容差 = 绘图区高度 plotH × 该比例
+    //   0 = 关闭；默认 2%，在分差页脚的「像素容差」滑块调（0~40%，不写入存档）
+    DIFF_SMOOTH_TOLERANCE_PX: 0.02,
+
     GLOBAL_SMOOTH_TOLERANCE_PCT: 0.0,
     // GLOBAL_SMOOTH_TOLERANCE_PX 为绘图区高度 plotH 的比例（0.1 = 10%）
     GLOBAL_SMOOTH_TOLERANCE_PX: 0.0,   // 全站：平台半带宽 = plotH × 该比例
@@ -130,6 +134,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
     var GLOBAL_SMOOTH_TOLERANCE_PX = CONFIG.GLOBAL_SMOOTH_TOLERANCE_PX;
     var GLOBAL_SMOOTH_MAX_WINDOW_MS = CONFIG.GLOBAL_SMOOTH_MAX_WINDOW_MS;
     var GLOBAL_SMOOTH_ENABLED = CONFIG.GLOBAL_SMOOTH_ENABLED;
+    var DIFF_SMOOTH_TOLERANCE_PX = CONFIG.DIFF_SMOOTH_TOLERANCE_PX;
     var STORE_KEY = 'wfsim-contrib-history-v2';
     var STORE_KEY_OLD = 'wfsim-contrib-history-v1';
     var KEYS_KEY = 'wfsim-contrib-keys-v1';
@@ -1001,6 +1006,9 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                 if (e.nf) o.nf = e.nf;   // ★ 跨天标记必须持久化，否则重载后匿名用户断线失效
                 if (e.w) o.w = e.w;
                 if (e.r) o.r = e.r;
+                if (e.ra) o.ra = e.ra;
+                if (e.rw) o.rw = e.rw;
+                if (e.rm) o.rm = e.rm;
                 if (e.g) o.g = e.g;
                 return o;
             }
@@ -1056,6 +1064,9 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             if (bLast.i) o.i = bLast.i;
             if (bLast.w) o.w = bLast.w;
             if (bLast.r) o.r = bLast.r;
+            if (bLast.ra) o.ra = bLast.ra;
+            if (bLast.rw) o.rw = bLast.rw;
+            if (bLast.rm) o.rm = bLast.rm;
             if (bLast.g) o.g = bLast.g;
             if (bX) o.x = 1;
             if (bXw) o.xw = 1;
@@ -1748,7 +1759,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         //   两段之间画一条竖线分界，刻度也按「左段 / 右段」各自生成。
         //   只对增速图生效；其他模式仍是纯线性时间轴。
         var RECENT_WIN = 3600e3;
-        var recentPct = (viewMode === 'rate' && !dcUtcDayView) ? (CONFIG.RATE_RECENT_WIDTH_PCT || 0) : 0;
+        var recentPct = ((viewMode === 'rate' || viewMode === 'diff') && !dcUtcDayView) ? (CONFIG.RATE_RECENT_WIDTH_PCT || 0) : 0;
         var recentT0 = t1 - RECENT_WIN;                 // 分界时刻
         var rateSplit = (recentPct > 0.01 && span > RECENT_WIN + 60e3);
         var splitX = 0;
@@ -1777,7 +1788,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         }
 
         function xAt(t) {
-            if (viewMode === 'rate') return xAtRate(t);
+            if (viewMode === 'rate' || viewMode === 'diff') return xAtRate(t);
             if (span <= 0) return padL + plotW / 2;
             return padL + ((t - t0) / span) * plotW;
         }
@@ -1792,7 +1803,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
 
         if (viewMode === 'diff') {
             drawOneDiff(ctx, history, 'up', padL, padR, padT, padB, plotW, plotH, W, H, xAt);
-            drawXAxis(ctx, history, padL, padT, padB, plotW, plotH, W, H, xAt, viewT0, viewT1);
+            drawXAxis(ctx, history, padL, padT, padB, plotW, plotH, W, H, xAt, viewT0, viewT1, xAxisOpts);
         } else if (viewMode === 'pie') {
             drawPieChart(ctx, history, padL, padR, padT, padB, plotW, plotH, W, H);
         } else if (viewMode === 'global') {
@@ -2990,12 +3001,27 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
     }
 
     // ★ 取最后一条快照里「按当前榜单排序」的第 n 位
+    function scopeRankArray(entry) {
+        if (!entry) return null;
+        return (scopeMode === 'week') ? entry.rw
+             : (scopeMode === 'month') ? entry.rm
+             : entry.ra;
+    }
     function scopeRankedEntry(entry, rank) {
         if (!entry || !entry.i) return null;
         var src = (scopeMode === 'week') ? (entry.w ? entry.w : null)
                 : (scopeMode === 'month') ? (entry.r ? entry.r : null)
                 : entry.p;
         if (!src) return null;
+        var rankArr = scopeRankArray(entry);
+        if (Array.isArray(rankArr) && rankArr.length === entry.i.length) {
+            for (var rk = 0; rk < entry.i.length; rk++) {
+                if (rankArr[rk] === rank && entry.i[rk] != null) {
+                    return { v: src[rk], id: entry.i[rk], name: dcNameForId(entry.i[rk], lastNames[rk]) };
+                }
+            }
+            return null;
+        }
         var arr = [];
         for (var k = 0; k < src.length && k < entry.i.length; k++) {
             if (src[k] == null) continue;
@@ -3215,32 +3241,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             return padT + plotH - ((v - minV) / (maxV - minV)) * plotH;
         }
 
-        // ★ 画布标题：分段绘制，备注部分用斜体
-        function dcNameOfId(id, rank) {
-            var m = loadIdNames();
-            var nm = (id != null) ? (m[id] || m[String(id)]) : null;
-            if (!nm) nm = displayNameInfo(rank).name;
-            var rk = (id != null) ? loadRemarks()[id] : null;
-            return (rk && rk.text) ? { name: rk.text, isRemark: true } : { name: nm, isRemark: false };
-        }
-        var infoA2 = dcNameOfId(idA, a);
-        var infoB2 = dcNameOfId(idB, b);
-        var ty2 = padT - 4;
-        var tx2 = padL + 2;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'bottom';
-        ctx.fillStyle = dcCv('text-2');
-
-        function drawTitlePart(text, italic, color) {
-            ctx.font = (italic ? 'italic ' : '') + '11px system-ui, sans-serif';
-            ctx.fillStyle = color;
-            ctx.fillText(text, tx2, ty2);
-            tx2 += ctx.measureText(text).width;
-        }
-        drawTitlePart('第 ' + a + ' 名 ', false, dcCv('text-2'));
-        drawTitlePart(infoA2.name, infoA2.isRemark, infoA2.isRemark ? dcCv('gold') : dcCv('text-2'));
-        drawTitlePart(' − 第 ' + b + ' 名 ', false, dcCv('text-2'));
-        drawTitlePart(infoB2.name, infoB2.isRemark, infoB2.isRemark ? dcCv('gold') : dcCv('text-2'));
+        // 分差图的标题只在下方图例里保留一次；画布内不再重复画同一对名字和名次。
 
         // ★ 纵轴：与积分模式共用同一套逻辑；0 线金色高亮
         drawYAxisShared(ctx, padL, padT, plotW, plotH, minV, maxV, { highlightZero: true });
@@ -3263,6 +3264,15 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             diffAnon = isAnonName(infoA.name) || isAnonName(infoB.name);
         })();
         var dcLayers = dcEcg.on ? ['prev', 'cur'] : [null];
+
+        // ★ 分差容差去抖参数：像素带宽 = 绘图区高度 × 百分比（滑块 0~40%）
+        var diffTolPx = plotH * DIFF_SMOOTH_TOLERANCE_PX;
+        // ★ 近一小时放大段始终展示原始数据，不参与容差合并（UTC 日心电图视角没有放大段）
+        var rawRecentT0 = Infinity;
+        if (!dcEcg.on && CONFIG.RATE_RECENT_WIDTH_PCT > 0 &&
+            curViewT1 - curViewT0 > 3600e3 + 60e3) {
+            rawRecentT0 = curViewT1 - 3600e3;
+        }
 
         ctx.save();
         ctx.beginPath();
@@ -3287,12 +3297,91 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             var drawFrom = Math.max(0, firstIn - 1);
             var drawTo = Math.min(history.length - 1, lastIn + 1);
 
+            // ★ 容差斜线去抖（贪心最长段）：从当前点出发，从最远的候选端点往回找，
+            //   优先匹配能容纳最多点的一条直线。只要段内各点离「首尾连线」的垂直
+            //   距离都不超过像素容差，就只保留首尾两个端点，中间点不画 —— 折线在
+            //   首尾之间自然形成一条长斜线，而不是压成平台。
+            //   若连三点都拟合不出更长段，则把相邻的两个原始点合并成一个（只留前一个），
+            //   避免出现大量「两个点一组」的短线；容差为 0 时完全恢复原始折线。
+            //   断点、空值、匿名跨天、超过 3 小时的采样间隔都会切断，不跨断点硬连；
+            //   最近一小时放大段不参与合并。心电图两层各自计算，不能跨层连线。
+            var diffShow = null;
+            if (diffTolPx > 0) {
+                diffShow = new Array(history.length);
+                for (var dcDi = 0; dcDi < history.length; dcDi++) diffShow[dcDi] = true;
+
+                // 本图层真正参与画线的可见点下标（与下面画线循环的筛选条件一致）
+                var dcVis = [];
+                for (var dcVi = drawFrom; dcVi <= drawTo; dcVi++) {
+                    if (vals[dcVi] == null) continue;
+                    if (dcEcg.on) {
+                        if (dcEcg.layer(history[dcVi].t) !== layerName) continue;
+                        var dcVdt = dcEcg.dt(history[dcVi].t);
+                        if (dcVdt == null) continue;
+                        if (layerName === 'prev' && dcVdt <= dcEcg.tNow) continue;
+                    }
+                    dcVis.push(dcVi);
+                }
+
+                // 段内所有中间点到首尾弦的垂直距离（按 y 像素差）都不超过容差才算拟合
+                var dcFits = function (s, e) {
+                    var x1 = xs[s], y1 = yAt(vals[s]);
+                    var x2 = xs[e], y2 = yAt(vals[e]);
+                    var dx = x2 - x1;
+                    if (!dx) return false;
+                    for (var k = s + 1; k < e; k++) {
+                        var expected = y1 + (y2 - y1) * (xs[k] - x1) / dx;
+                        if (Math.abs(yAt(vals[k]) - expected) > diffTolPx) return false;
+                    }
+                    return true;
+                };
+
+                var dcP = 0;
+                while (dcP < dcVis.length) {
+                    var dcS = dcVis[dcP];
+                    // 断点 / 跨天 / 原始放大段：原样显示，不参与容差合并
+                    if (history[dcS].t >= rawRecentT0 ||
+                        isBreakAt(history[dcS], 'diff', scopeMode) ||
+                        isCrossDayBreak(history[dcS], diffAnon)) { dcP++; continue; }
+
+                    // 找从 dcS 出发能连续扫到的最远位置（中间不能有空值/断点/超长间隔）
+                    var dcQ = dcP;
+                    while (dcQ + 1 < dcVis.length) {
+                        var dcNext = dcVis[dcQ + 1];
+                        if (dcNext !== dcVis[dcQ] + 1) break;   // 中间隔了空值或别的图层
+                        if (history[dcNext].t >= rawRecentT0) break;
+                        if (history[dcNext].t - history[dcVis[dcQ]].t > CONFIG.DASH_GAP_MS) break;
+                        if (isBreakAt(history[dcNext], 'diff', scopeMode) ||
+                            isCrossDayBreak(history[dcNext], diffAnon)) break;
+                        dcQ++;
+                    }
+
+                    // 贪心：从最远的候选端点往回找，优先要最长的那条斜线
+                    var dcEnd = -1;
+                    for (var dcCand = dcQ; dcCand >= dcP + 2; dcCand--) {
+                        if (dcFits(dcS, dcVis[dcCand])) { dcEnd = dcCand; break; }
+                    }
+                    if (dcEnd >= dcP + 2) {
+                        for (var dcHide = dcP + 1; dcHide < dcEnd; dcHide++) diffShow[dcVis[dcHide]] = false;
+                        dcP = dcEnd;   // 与下一段共用端点，保证折线连续
+                    } else if (dcQ >= dcP + 1) {
+                        // 连三点都拟合不出更长段：合并相邻两点，只保留前一个
+                        diffShow[dcVis[dcP + 1]] = false;
+                        dcP += 2;
+                    } else {
+                        // 下一点是空值/断点/原始段：不合并、不跳过，交给下一轮单独处理
+                        dcP++;
+                    }
+                }
+            }
+
             // --- 画线 ---
             ctx.strokeStyle = color;
             ctx.lineWidth = 2;
             ctx.beginPath();
             var lastValid = null;
             for (var i = drawFrom; i <= drawTo; i++) {
+                if (diffShow && !diffShow[i]) continue;
                 var val = vals[i];
                 // ★ 缺失/被清除的数据：跳过但不打断，前后正常点直接连起来
                 if (val === null) continue;
@@ -3333,6 +3422,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             ctx.beginPath();
             var dots = 0;
             for (var j = firstIn; j <= lastIn; j++) {
+                if (diffShow && !diffShow[j]) continue;
                 var v2 = vals[j];
                 if (v2 === null) continue;
                 if (isBreakAt(history[j], 'diff', scopeMode)) continue;
@@ -3812,6 +3902,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
     var distHoverRank = null;   // 鼠标悬停的柱子
     var globalSyncDistUI = null;
     var globalSetDist = null;   // dc: 给积分分布设名次范围
+    var globalSyncDiffPickers = null;   // dc: 分差名次下拉框的选项和标签
 
     // 区间柱模式：每个榜单独立的时间窗口 { end, span, touched }
     var barsView = {};
@@ -5368,6 +5459,37 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         leftCol.appendChild(pickRow);
 
         // dc: 分差名次用两个下拉框；菜单高度限制在卡片内部（放不下时向上展开）
+        // 选项来自当前榜单快照里具名行的真实名次：匿名者不在选项里，名次留着空缺。
+        // 标签固定写在选项里，不随选中项抽掉（否则重绘后下拉框里就再也选不回它）。
+        var DIFF_OPTION_CAP = 2000;
+        function diffNamedOptions() {
+            var snap = lastRenderHistory && lastRenderHistory.length ? lastRenderHistory[lastRenderHistory.length - 1] : null;
+            if (!snap || !Array.isArray(snap.i)) return [];
+            var ranks = scopeRankArray(snap);
+            var names = loadIdNames();
+            var rows = [];
+            for (var k = 0; k < snap.i.length; k++) {
+                var id = snap.i[k];
+                if (id == null) continue;
+                var nm = dcShowName(names[id] != null ? names[id] : names[String(id)]);
+                if (!nm) nm = dcShowName(lastNames[k] || '');
+                if (!nm || isAnonName(nm)) continue;
+                var rk = (Array.isArray(ranks) && ranks.length === snap.i.length) ? ranks[k] : k + 1;
+                if (typeof rk !== 'number' || !isFinite(rk) || rk < 1) continue;
+                rows.push({ rank: rk, id: id, name: nm });
+            }
+            rows.sort(function (x, y) { return x.rank - y.rank || x.id - y.id; });
+            if (rows.length > DIFF_OPTION_CAP) rows = rows.slice(0, DIFF_OPTION_CAP);
+            return rows;
+        }
+        function dcEscHtml(s) {
+            return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+        function diffLabelOf(rank) {
+            var opts = diffNamedOptions();
+            for (var k = 0; k < opts.length; k++) if (opts[k].rank === rank) return opts[k].rank + '. ' + opts[k].name;
+            return String(rank);
+        }
         var diffPickers = [];
         function closeDiffMenus() {
             diffPickers.forEach(function (p) { p.menu.style.display = 'none'; });
@@ -5380,11 +5502,6 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             btn.style.cssText = 'padding:1px 8px;min-width:40px;font-size:11px;line-height:1.4;';
             var menu = document.createElement('div');
             menu.style.cssText = 'position:absolute;left:0;margin-top:2px;z-index:60;display:none;min-width:56px;overflow-y:auto;padding:2px;background:var(--panel2,#1e222b);border:1px solid var(--line,#252a33);border-radius:6px;box-shadow:0 4px 14px rgba(0,0,0,.4)';
-            var html = '';
-            for (var rk = 1; rk <= TOP_N; rk++) {
-                html += '<div data-diff-rank="' + rk + '" style="padding:2px 8px;border-radius:4px;font-size:11px;cursor:pointer;white-space:nowrap">' + rk + '</div>';
-            }
-            menu.innerHTML = html;
             wrapEl2.appendChild(btn);
             wrapEl2.appendChild(menu);
             var picker = { btn: btn, menu: menu, get: getVal, set: setVal };
@@ -5421,21 +5538,29 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             diffPickers.push(picker);
             return picker;
         }
-        var diffFromPicker = makeDiffPicker(PANEL_ID + '-diffFromWrap', function () { return diffFrom; }, function (v) {
+        makeDiffPicker(PANEL_ID + '-diffFromWrap', function () { return diffFrom; }, function (v) {
             diffFrom = v;
-            if (diffFrom > diffTo) diffTo = diffFrom;
             syncDiffRange();
             render(lastRenderHistory);
         });
-        var diffToPicker = makeDiffPicker(PANEL_ID + '-diffToWrap', function () { return diffTo; }, function (v) {
+        makeDiffPicker(PANEL_ID + '-diffToWrap', function () { return diffTo; }, function (v) {
             diffTo = v;
-            if (diffTo < diffFrom) diffFrom = diffTo;
             syncDiffRange();
             render(lastRenderHistory);
         });
         function syncDiffPickers() {
+            var opts = diffNamedOptions();
+            var html = '';
+            for (var oi = 0; oi < opts.length; oi++) {
+                html += '<div data-diff-rank="' + opts[oi].rank + '" data-diff-name="' + dcEscHtml(opts[oi].name) + '" title="' + dcEscHtml(opts[oi].rank + '. ' + opts[oi].name) + '" style="padding:2px 8px;border-radius:4px;font-size:11px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' +
+                    dcEscHtml(opts[oi].rank + '. ' + opts[oi].name) + '</div>';
+            }
             diffPickers.forEach(function (p) {
-                p.btn.innerHTML = p.get() + ' <span style="font-size:9px;opacity:.7">▾</span>';
+                p.menu.innerHTML = html;
+                p.menu.style.maxWidth = 'min(280px, 80vw)';
+                var label = diffLabelOf(p.get());
+                p.btn.innerHTML = dcEscHtml(label) + ' <span style="font-size:9px;opacity:.7">▾</span>';
+                p.btn.title = label;
                 var items = p.menu.children;
                 for (var i = 0; i < items.length; i++) {
                     var on = Number(items[i].getAttribute('data-diff-rank')) === p.get();
@@ -5447,6 +5572,39 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         document.addEventListener('click', function (e) {
             if (!pickRow.contains(e.target)) closeDiffMenus();
         });
+        globalSyncDiffPickers = function () {
+            // 换榜单后，选中的名次可能是匿名者的空位：落到当前榜单最近的有效具名名次。
+            var opts = diffNamedOptions();
+            if (opts.length) {
+                var hasA = false, hasB = false;
+                for (var oi = 0; oi < opts.length; oi++) {
+                    if (opts[oi].rank === diffFrom) hasA = true;
+                    if (opts[oi].rank === diffTo) hasB = true;
+                }
+                if (!hasA || !hasB) {
+                    var near = function (want) {
+                        var best = opts[0].rank;
+                        for (var oj = 1; oj < opts.length; oj++) {
+                            if (Math.abs(opts[oj].rank - want) < Math.abs(best - want)) best = opts[oj].rank;
+                        }
+                        return best;
+                    };
+                    if (!hasA) diffFrom = near(diffFrom);
+                    if (!hasB) diffTo = near(diffTo);
+                    if ((!hasA || !hasB) && diffFrom === diffTo && opts.length > 1) {
+                        // 两个都要换、又都落到同一个最近具名者时，给另一个选一个不同的具名者。
+                        var di = 0;
+                        for (var dk = 0; dk < opts.length; dk++) if (opts[dk].rank === diffFrom) di = dk;
+                        if (!hasB) diffTo = opts[(di + 1) % opts.length].rank;
+                        else diffFrom = opts[(di + opts.length - 1) % opts.length].rank;
+                    }
+                }
+                if (diffFrom > diffTo) {
+                    var dSwap = diffFrom; diffFrom = diffTo; diffTo = dSwap;
+                }
+            }
+            syncDiffPickers();
+        };
 
         var rightFlex = document.createElement('div');
         rightFlex.style.cssText = 'display:flex; flex-direction:column; align-items:flex-end; gap:8px;';
@@ -5682,8 +5840,8 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         var SLIDER_MIN = 0;
         var SLIDER_MAX = 40;
         // ★ 像素容差滑块要在 jumpToDefault 里改，提到这里先声明（下面 buildPanel 才会赋值）
-        var ratePxInp = null, ratioPxInp = null, globalPxInp = null;
-        var ratePxVal = null, ratioPxVal = null, globalPxVal = null;
+        var ratePxInp = null, ratioPxInp = null, globalPxInp = null, diffPxInp = null;
+        var ratePxVal = null, ratioPxVal = null, globalPxVal = null, diffPxVal = null;
         function createSlider(label, id, initialVal, maxVal) {
             var wrap = document.createElement('div');
             wrap.id = PANEL_ID + '-' + id;
@@ -5701,11 +5859,14 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         var ratePxSlider = createSlider('像素容差', 'slider-rate-px', pctInit(CONFIG.RATE_SMOOTH_TOLERANCE_PX), SLIDER_MAX);
         var ratioPxSlider = createSlider('像素容差', 'slider-ratio-px', pctInit(CONFIG.RATIO_SMOOTH_TOLERANCE_PX), SLIDER_MAX);
         var globalPxSlider = createSlider('像素容差', 'slider-global-px', pctInit(CONFIG.GLOBAL_SMOOTH_TOLERANCE_PX), SLIDER_MAX);
+        // ★ 分差：容差控制贪心斜线去抖的像素带宽（0 = 原始折线）
+        var diffPxSlider = createSlider('像素容差', 'slider-diff-px', pctInit(CONFIG.DIFF_SMOOTH_TOLERANCE_PX), SLIDER_MAX);
 
         // 只使用单个像素容差滑块
         var rateGroup = ratePxSlider;
         var ratioGroup = ratioPxSlider;
         var globalGroup = globalPxSlider;
+        var diffGroup = diffPxSlider;
 
         // ★ 「数据」菜单：把原来散在页脚的 匿名备注 / 绕缓存 / 导出 收进一个按钮下的二级菜单。
         //   位置就沿用原来「匿名备注(n)」那一格。
@@ -5855,6 +6016,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         sliderWrap.appendChild(rateGroup);
         sliderWrap.appendChild(ratioGroup);
         sliderWrap.appendChild(globalGroup);
+        sliderWrap.appendChild(diffGroup);
 
         foot.appendChild(sliderWrap);
 
@@ -6549,11 +6711,24 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             render(lastRenderHistory);
         });
 
+        // ★ 分差像素容差滑块：0~40%，只影响分差的贪心斜线去抖
+        var diffPxInp = sliderWrap.querySelector('#' + PANEL_ID + '-slider-diff-px-input');
+        var diffPxVal = sliderWrap.querySelector('#' + PANEL_ID + '-slider-diff-px-val');
+
+        diffPxInp.addEventListener('input', function() {
+            var value = parseInt(this.value, 10) / 100;
+            CONFIG.DIFF_SMOOTH_TOLERANCE_PX = value;
+            DIFF_SMOOTH_TOLERANCE_PX = value;
+            diffPxVal.textContent = Math.round(value * 100);
+            render(lastRenderHistory);
+        });
+
         // 根据模式控制滑块显隐的函数
         function updateSliderVisibility() {
             rateGroup.style.display = (viewMode === 'rate') ? 'inline-flex' : 'none';
             ratioGroup.style.display = (viewMode === 'ratio') ? 'inline-flex' : 'none';
             globalGroup.style.display = (viewMode === 'global') ? 'inline-flex' : 'none';
+            diffGroup.style.display = (viewMode === 'diff') ? 'inline-flex' : 'none';
         }
 
         // 初始化显隐
@@ -6954,6 +7129,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         var canvas = document.getElementById(PANEL_ID + '-canvas');
         var cnt = document.getElementById(PANEL_ID + '-count');
         if (!head || !canvas) return;
+        if (globalSyncDiffPickers) globalSyncDiffPickers();
         if (!history.length) {
             head.textContent = '还没有记录';
             diffLine.textContent = '';
@@ -6995,16 +7171,31 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         }
         var scopeName = scopeMode === 'week' ? '周榜' : scopeMode === 'month' ? '月榜' : '总榜';
         var parts = [];
-        for (var r = 1; r <= 5; r++) {   // dc: 顶部只列前 5 名
-            var hit = scopeRankedEntry(lastE, r);
-            if (!hit) break;
-            var dcNmMap = loadIdNames();
-            var name = dcNameForId(hit.id, hit.name || dcNmMap[hit.id] || dcNmMap[String(hit.id)]);
-            var rmk = (hit.id != null) ? loadRemarks()[hit.id] : null;
+        var topRows = [];
+        var rankArr = scopeRankArray(lastE);
+        if (Array.isArray(rankArr) && rankArr.length === lastE.i.length) {
+            // 实际名次含匿名位置：只列具名贡献者，名次照原样显示，中断处留空。
+            for (var ti = 0; ti < lastE.i.length; ti++) {
+                if (lastE.i[ti] == null || rankArr[ti] == null) continue;
+                topRows.push({ id: lastE.i[ti], rank: rankArr[ti], name: lastNames[ti] || '' });
+            }
+            topRows.sort(function (x, y) { return x.rank - y.rank; });
+            topRows = topRows.slice(0, 5);
+        } else {
+            for (var r = 1; r <= 5; r++) {
+                var hit0 = scopeRankedEntry(lastE, r);
+                if (!hit0) break;
+                topRows.push({ id: hit0.id, rank: r, name: hit0.name || '' });
+            }
+        }
+        for (var ti2 = 0; ti2 < topRows.length; ti2++) {
+            var topRow = topRows[ti2];
+            var name = dcNameForId(topRow.id, topRow.name || '');
+            var rmk = (topRow.id != null) ? loadRemarks()[topRow.id] : null;
             var shown = (rmk && rmk.text)
                 ? '<i style="font-style:italic;color:var(--gold,#e8c37a);">' + esc(rmk.text) + '</i>'
                 : esc(name);
-            parts.push('<span style="color:var(--muted-dim,#6f6653);">' + r + '.</span>' + shown);
+            parts.push('<span style="color:var(--muted-dim,#6f6653);">' + topRow.rank + '.</span>' + shown);
         }
         if (!parts.length) { el.style.display = 'none'; return; }
         el.innerHTML = '<span style="color:var(--accent,#4a9eff);font-weight:600;">' + scopeName + '</span>　' + parts.join('&nbsp;&nbsp;');
@@ -7585,8 +7776,8 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             // dc: 按「当前榜单」（周榜 / 月榜 / 总榜）的名次排 1..20 —— 榜单里排在前面的优先展示
             for (var r = 1; r <= 20; r++) {
                 var hit = scopeRankedEntry(lastSnap, r);
-                if (!hit || hit.id == null) break;
-                var nm = dcNameForId(hit.id, hit.name || lastNames[r - 1] || '');
+                if (!hit || hit.id == null) continue;
+                var nm = dcNameForId(hit.id, hit.name || '');
                 rows.push({ k: r - 1, id: hit.id, name: nm, r: remarks[hit.id] });
             }
         }
