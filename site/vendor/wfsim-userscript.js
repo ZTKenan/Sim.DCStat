@@ -5,13 +5,13 @@
 // @run-at       document-idle
 // @grant        GM_xmlhttpRequest
 // @connect      cdn.wfsim.app
-// @version      1.74
+// @version      1.78
 // @description  贡献者积分统计，包含增速、分差等维度。轮询官方接口https://cdn.wfsim.app/stats/contributors.json获取数据
 // ==/UserScript==
 
 // ================= 版本约定 =================
 // 文件名保持不变（避免浏览器内容监听失效、以及被当成另一个脚本重复导入）；
-// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.74
+// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.78
 // ============================================
 
 
@@ -38,24 +38,19 @@ var CONFIG = {
     DENSE_AFTER_MIN: 2,
     DENSE_INTERVAL_MS: 60 * 1000,
 
-    // ★ 平滑与容差配置
-    // 像素容差 = 绘图区高度 plotH 的比例（界面上以百分数显示：15 = 0.15 = 15% 的图高）
-    // 两个条件同时成立才算「同一平台」：点与平台起点的像素差、点与上一点的像素差都不超过容差。
-    RATE_SMOOTH_TOLERANCE_PCT: 0.0,   // 旧「数值容差」，界面已隐藏；0 = 关闭
-    // RATE_SMOOTH_TOLERANCE_PX 为绘图区高度 plotH 的比例（0.1 = 10%）
-    RATE_SMOOTH_TOLERANCE_PX: 0.0,  // 增速：平台半带宽 = plotH × 该比例
+    // ★ 图像平滑配置：像素容差 = 绘图区高度 plotH 的比例（界面百分数：15 = 0.15 = 15% 的图高）
+    //   默认由底部「图像平滑」总滑块按档位和当前选区长度派生；逐项改动后按单项值生效。
+    //   曲线模式用它作为保边平滑的范围尺度；折线模式用它作为弦误差去抖预算（0 = 原始折线）。
+    RATE_SMOOTH_TOLERANCE_PCT: 0.0,   // 数值容差已不参与显示，保留字段以兼容旧存档
+    RATE_SMOOTH_TOLERANCE_PX: 0.0,   // 增速
 
     RATIO_SMOOTH_TOLERANCE_PCT: 0.0,
-    // RATIO_SMOOTH_TOLERANCE_PX 为绘图区高度 plotH 的比例（0.1 = 10%）
-    RATIO_SMOOTH_TOLERANCE_PX: 0.10,  // 分差：平台半带宽 = plotH × 该比例
+    RATIO_SMOOTH_TOLERANCE_PX: 0.10,  // 相对增速
 
-    // ★ 分差容差去抖（不画平台，只保留斜线端点）：像素容差 = 绘图区高度 plotH × 该比例
-    //   0 = 关闭；默认 2%，在分差页脚的「像素容差」滑块调（0~40%，不写入存档）
-    DIFF_SMOOTH_TOLERANCE_PX: 0.02,
+    DIFF_SMOOTH_TOLERANCE_PX: 0.02,   // 分差
 
     GLOBAL_SMOOTH_TOLERANCE_PCT: 0.0,
-    // GLOBAL_SMOOTH_TOLERANCE_PX 为绘图区高度 plotH 的比例（0.1 = 10%）
-    GLOBAL_SMOOTH_TOLERANCE_PX: 0.0,   // 全站：平台半带宽 = plotH × 该比例
+    GLOBAL_SMOOTH_TOLERANCE_PX: 0.0,   // 全站
 
     // ★ 虚线连接阈值（时间间隔超过该值时用虚线）
     // 只在分差 (diff) 和积分 (pts) 模式启用虚线
@@ -125,23 +120,6 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
     var RATE_SMOOTH_MAX_WINDOW_MS = CONFIG.RATE_SMOOTH_MAX_WINDOW_MS;
     var RATE_SMOOTH_ENABLED = CONFIG.RATE_SMOOTH_ENABLED;
 
-    // ★ 增速平滑窗口（总宽度，小时）与平滑规则（sym=前后对称 / fwd=向后看）
-    var RATE_SMOOTH_KEY = 'wfsim-hist-rate-smooth-v2';
-    var rateSmoothWindowH = 4;
-    var rateSmoothRule = 'sym';
-    try {
-        var _rs0 = JSON.parse(localStorage.getItem(RATE_SMOOTH_KEY) || 'null');
-        if (_rs0 && typeof _rs0 === 'object') {
-            if (typeof _rs0.windowH === 'number' && isFinite(_rs0.windowH)) {
-                rateSmoothWindowH = Math.max(0, Math.min(12, _rs0.windowH));
-            }
-            if (_rs0.rule === 'sym' || _rs0.rule === 'fwd') rateSmoothRule = _rs0.rule;
-        }
-    } catch (e) {}
-    function saveRateSmoothSettings() {
-        try { localStorage.setItem(RATE_SMOOTH_KEY, JSON.stringify({ windowH: rateSmoothWindowH, rule: rateSmoothRule })); } catch (e) {}
-    }
-
     var RATIO_SMOOTH_TOLERANCE_PCT = CONFIG.RATIO_SMOOTH_TOLERANCE_PCT;
     var RATIO_SMOOTH_TOLERANCE_PX = CONFIG.RATIO_SMOOTH_TOLERANCE_PX;
     var RATIO_SMOOTH_MAX_WINDOW_MS = CONFIG.RATIO_SMOOTH_MAX_WINDOW_MS;
@@ -152,6 +130,106 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
     var GLOBAL_SMOOTH_MAX_WINDOW_MS = CONFIG.GLOBAL_SMOOTH_MAX_WINDOW_MS;
     var GLOBAL_SMOOTH_ENABLED = CONFIG.GLOBAL_SMOOTH_ENABLED;
     var DIFF_SMOOTH_TOLERANCE_PX = CONFIG.DIFF_SMOOTH_TOLERANCE_PX;
+
+    // ★ 图像平滑总控：一个滑块同时决定像素容差、增速平滑窗口、规则配比和画线方式。
+    //   0 = 原始折线；1..20 的整数越大越平顺。选中更长时间段时容差才放大；时间窗最长不超过选区的 1/5。
+    //   逐项修改任意一项后，数字旁标「已改单项」；再动总滑块，就按总档位重新统一四项。
+    var READABILITY_KEY = 'wfsim-hist-readability-v1';
+    var DC_READ_MAX = 20;
+    var DC_READ_REF_MAX = 10;   // 窗口与规则配比在这档到满；总滑块的后半段继续把容差预算推到 40% 上限
+    var dcReadLevel = 4;
+    var dcReadAuto = true;
+    var dcReadAdvanced = false;
+    var dcReadCurve = true;
+    var rateSmoothWindowH = 4;
+    var rateSmoothRuleMix = 0;   // 0 = symmetric, 1 = fully forward; the master slider blends continuously between them
+    function dcReadRuleLabel() {
+        if (rateSmoothRuleMix >= 0.999) return '向后';
+        if (rateSmoothRuleMix <= 0.001) return '对称';
+        return '联动';
+    }
+    (function () {
+        var rd = null;
+        try { rd = JSON.parse(localStorage.getItem(READABILITY_KEY) || 'null'); } catch (e) {}
+        if (!rd || typeof rd !== 'object') return;
+        if (typeof rd.level === 'number' && isFinite(rd.level)) {
+            dcReadLevel = Math.max(0, Math.min(DC_READ_MAX, Math.round(rd.level)));
+        }
+        if (rd.auto === false) dcReadAuto = false;
+        if (rd.advanced === true) dcReadAdvanced = true;
+        if (dcReadAuto) return;
+        if (rd.curve === false) dcReadCurve = false;
+        if (typeof rd.windowH === 'number' && isFinite(rd.windowH)) {
+            rateSmoothWindowH = Math.max(0, Math.min(12, rd.windowH));
+        }
+        if (typeof rd.ruleMix === 'number' && isFinite(rd.ruleMix)) {
+            rateSmoothRuleMix = Math.max(0, Math.min(1, rd.ruleMix));
+        } else if (rd.rule === 'fwd' || rd.rule === 'sym') {
+            rateSmoothRuleMix = rd.rule === 'fwd' ? 1 : 0;
+        }
+        if (rd.tol && typeof rd.tol === 'object') {
+            var tolKeys = [['rate', 'RATE'], ['ratio', 'RATIO'], ['global', 'GLOBAL'], ['diff', 'DIFF']];
+            for (var ti = 0; ti < tolKeys.length; ti++) {
+                var tv = rd.tol[tolKeys[ti][0]];
+                if (typeof tv !== 'number' || !isFinite(tv)) continue;
+                tv = Math.max(0, Math.min(0.40, tv));
+                if (tolKeys[ti][1] === 'RATE') RATE_SMOOTH_TOLERANCE_PX = tv;
+                else if (tolKeys[ti][1] === 'RATIO') RATIO_SMOOTH_TOLERANCE_PX = tv;
+                else if (tolKeys[ti][1] === 'GLOBAL') GLOBAL_SMOOTH_TOLERANCE_PX = tv;
+                else DIFF_SMOOTH_TOLERANCE_PX = tv;
+            }
+        }
+    })();
+    function dcReadSave() {
+        try {
+            localStorage.setItem(READABILITY_KEY, JSON.stringify({
+                v: 1, level: dcReadLevel, auto: dcReadAuto, advanced: dcReadAdvanced, curve: dcReadCurve,
+                windowH: rateSmoothWindowH, ruleMix: rateSmoothRuleMix,
+                tol: {
+                    rate: RATE_SMOOTH_TOLERANCE_PX, ratio: RATIO_SMOOTH_TOLERANCE_PX,
+                    global: GLOBAL_SMOOTH_TOLERANCE_PX, diff: DIFF_SMOOTH_TOLERANCE_PX
+                }
+            }));
+        } catch (e) {}
+    }
+    /// The linked preset for a visible span: a pixel error budget in plot-height
+    /// units, a growth-rate window that never spans more than a fifth of the view,
+    /// and the look-ahead rule once that window is long. Pure; the caller applies it.
+    function dcReadAutoPlan(spanMs) {
+        var level = Math.max(0, Math.min(DC_READ_MAX, Math.round(Number(dcReadLevel) || 0)));
+        var spanH = Number(spanMs) / 3600e3;
+        if (!(spanH > 0) || !isFinite(spanH)) spanH = 72;
+        if (level <= 0) return { tol: 0, windowH: 0, ruleMix: 0, curve: false };
+        var u = level / DC_READ_REF_MAX;
+        var spanFactor = Math.max(0.35, Math.min(1, (spanH - 2) / 30));
+        // 0..20 的每一档都拉开容差；顶档在长时间选区内到达单项滑块允许的 40% 上限。
+        var tol = Math.min(0.40, 0.20 * Math.pow(u, 1.05) * spanFactor);
+        var baseWin = 0.5 + 11.5 * Math.pow(u, 1.25);
+        var cap = Math.max(0.5, spanH * 0.20);
+        var winH = Math.max(0.5, Math.min(12, baseWin, cap));
+        // Below the default the window looks both ways; as the slider reaches
+        // stronger settings the blend leans toward later confirmations without a switch point.
+        var ruleMix = Math.max(0, Math.min(1, (u - 0.4) / 0.5));
+        return { tol: tol, windowH: winH, ruleMix: ruleMix, curve: true };
+    }
+    var dcReadUiSync = null;
+    function dcApplyReadability(spanMs) {
+        if (dcReadAuto) {
+            var plan = dcReadAutoPlan(spanMs);
+            RATE_SMOOTH_TOLERANCE_PX = plan.tol;
+            RATIO_SMOOTH_TOLERANCE_PX = plan.tol;
+            GLOBAL_SMOOTH_TOLERANCE_PX = plan.tol;
+            DIFF_SMOOTH_TOLERANCE_PX = plan.tol;
+            CONFIG.RATE_SMOOTH_TOLERANCE_PX = plan.tol;
+            CONFIG.RATIO_SMOOTH_TOLERANCE_PX = plan.tol;
+            CONFIG.GLOBAL_SMOOTH_TOLERANCE_PX = plan.tol;
+            CONFIG.DIFF_SMOOTH_TOLERANCE_PX = plan.tol;
+            rateSmoothWindowH = plan.windowH;
+            rateSmoothRuleMix = plan.ruleMix;
+            dcReadCurve = plan.curve;
+        }
+        if (dcReadUiSync) dcReadUiSync();
+    }
 
     // ★ 图表「绘图采样间隔」（分钟）：只对绘图用的历史做前端抽稀，不改服务端采集与
     //   保存的原始快照。10 = 每个原始快照都参与计算；20 = 隔一组取后一个；依此类推。
@@ -1316,77 +1394,186 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                     (bad.length ? '，忽略：' + bad.join('、') : ''));
     }
 
-    // ---------- 公用：阶梯平滑函数 ----------
-    // ★ 修改：添加 plotH 参数，将 tolerancePx 改为百分比计算
-    function applyStepSmoothing(arr, times, tolerancePct, toleranceRatio, plotH, yAtFunc) {
-        if (!arr || !arr.length) return { keepFlags: new Array(arr.length).fill(true), flattenedVals: arr.slice() };
-
-        var keepFlags = new Array(arr.length).fill(false);
-        var flattenedVals = new Array(arr.length).fill(null);
-
-        var bandRefY = null, bandMinY = null, bandMaxY = null;
-        var prevValidIdx = -1, bandStartVal = null;
-        var bandStartT = null;
-
-        // ★ 新增：根据绘图区高度计算像素容差
-        var tolerancePx = plotH * toleranceRatio;
-
-        for (var i = 0; i < arr.length; i++) {
-            if (arr[i] == null) {
-                bandRefY = null; prevValidIdx = -1; continue;
+    // ---------- 公用：图像平滑引擎（增速 / 相对增速 / 全站 / 分差共用） ----------
+    /// Return the indexes of a continuous run that survive a vertical pixel budget.
+    /// The longest possible chord is chosen from each kept point; every skipped
+    /// point stays within tolPx of that chord. Zero tolerance keeps every point.
+    function dcChordKeep(points, tolPx) {
+        var n = points.length;
+        if (n < 3 || !(tolPx > 0)) {
+            var all = [];
+            for (var a = 0; a < n; a++) all.push(a);
+            return all;
+        }
+        var keep = new Array(n).fill(false);
+        keep[0] = true;
+        var p = 0;
+        while (p < n - 1) {
+            var far = p + 1;
+            for (var q = n - 1; q >= p + 2; q--) {
+                var x1 = points[p].x, y1 = points[p].y;
+                var x2 = points[q].x, y2 = points[q].y;
+                var dx = x2 - x1;
+                if (!(Math.abs(dx) > 1e-9)) continue;
+                var fits = true;
+                for (var k = p + 1; k < q; k++) {
+                    var expected = y1 + (y2 - y1) * (points[k].x - x1) / dx;
+                    if (Math.abs(points[k].y - expected) > tolPx) { fits = false; break; }
+                }
+                if (fits) { far = q; break; }
             }
+            keep[far] = true;
+            p = far;
+        }
+        var idx = [];
+        for (var i = 0; i < n; i++) if (keep[i]) idx.push(i);
+        return idx;
+    }
 
-            var curT = times ? times[i] : 0;
-            var curVal = arr[i];
-            var curY = yAtFunc(curVal);
+    /// Trace a run as a straight polyline or a shape-preserving cubic through its
+    /// kept points. PCHIP tangents go flat at turning points, so a smoothed peak
+    /// never rises above its anchors. The path starts with moveTo.
+    function dcReadTrace(ctx, points, curve) {
+        if (!points.length) return;
+        // A point just outside the view clamps onto the same pixel as the first
+        // inside point. Keep the later sample at a shared x, then x is strictly increasing.
+        var clean = [];
+        for (var c = 0; c < points.length; c++) {
+            if (!clean.length || points[c].x > clean[clean.length - 1].x + 1e-9) clean.push(points[c]);
+            else clean[clean.length - 1] = points[c];
+        }
+        points = clean;
+        ctx.moveTo(points[0].x, points[0].y);
+        var n = points.length;
+        if (n === 1) return;
+        if (!curve || n === 2) {
+            for (var z = 1; z < n; z++) ctx.lineTo(points[z].x, points[z].y);
+            return;
+        }
+        var hs = new Array(n - 1), ds = new Array(n - 1);
+        for (var i = 0; i < n - 1; i++) {
+            hs[i] = points[i + 1].x - points[i].x;
+            if (!(hs[i] > 1e-9)) {
+                for (var z2 = 1; z2 < n; z2++) ctx.lineTo(points[z2].x, points[z2].y);
+                return;
+            }
+            ds[i] = (points[i + 1].y - points[i].y) / hs[i];
+        }
+        var m = new Array(n);
+        for (var j = 1; j < n - 1; j++) {
+            if (ds[j - 1] * ds[j] <= 0) { m[j] = 0; continue; }
+            var w1 = 2 * hs[j] + hs[j - 1], w2 = hs[j] + 2 * hs[j - 1];
+            m[j] = (w1 + w2) / (w1 / ds[j - 1] + w2 / ds[j]);
+        }
+        m[0] = ds[0];
+        m[n - 1] = ds[n - 2];
+        for (var b = 0; b < n - 1; b++) {
+            var h = hs[b] / 3;
+            ctx.bezierCurveTo(points[b].x + h, points[b].y + m[b] * h,
+                points[b + 1].x - h, points[b + 1].y - m[b + 1] * h, points[b + 1].x, points[b + 1].y);
+        }
+    }
 
-            if (bandRefY === null) {
-                // 开启新台阶
-                keepFlags[i] = true;
-                bandRefY = curY;
-                bandMinY = curY - tolerancePx;
-                bandMaxY = curY + tolerancePx;
-                prevValidIdx = i;
-                bandStartVal = curVal;
-                bandStartT = curT;
-                flattenedVals[i] = bandStartVal;
-            } else {
-                // 计算相对变化率
-                var valDiffPct = Math.abs(curVal - bandStartVal) / Math.max(1, Math.abs(bandStartVal));
-                var timeDiffMs = curT - bandStartT;
+    /// Smooth a continuous run in pixel space without choosing or dropping anchors:
+    /// nearby-in-time samples within about the pixel tolerance pull on each other,
+    /// larger deviations keep their own weight. Every value moves continuously with
+    /// tolerance and window, so dragging the slider deforms the line instead of
+    /// flipping it between anchor sets. Returns new point objects; input untouched.
+    function dcReadSoftenRun(run, tolPx) {
+        var n = run.length;
+        if (n < 3 || !(tolPx > 0)) return run;
+        var windowMs = Math.max(0, Math.min(12, rateSmoothWindowH)) * 3600e3;
+        var half = windowMs / 2;
+        if (!(half > 0)) return run;
+        var rangeSigma = Math.max(1.5, tolPx * 0.75);
+        var out = new Array(n);
+        var lo = 0, hi = 0;
+        for (var i = 0; i < n; i++) {
+            var ti = run[i].t, yi = run[i].y, num = 0, den = 0;
+            while (lo < n && run[lo].t < ti - half) lo++;
+            if (hi < lo) hi = lo;
+            while (hi < n && run[hi].t <= ti + half) hi++;
+            for (var j = lo; j < hi; j++) {
+                var ws = 1 - Math.abs(run[j].t - ti) / half;
+                var dy = (run[j].y - yi) / rangeSigma;
+                var w = ws * ws * Math.exp(-dy * dy);
+                num += run[j].y * w;
+                den += w;
+            }
+            out[i] = {
+                x: run[i].x, y: den > 0 ? num / den : yi, t: run[i].t, raw: run[i].raw, edge: run[i].edge
+            };
+        }
+        return out;
+    }
 
-                // 如果还在带内，则压平（去掉了最长压平限制）
-                if (curY >= bandMinY && curY <= bandMaxY && valDiffPct <= tolerancePct) {
-                    prevValidIdx = i;
-                    flattenedVals[i] = bandStartVal;
-                } else {
-                    // 越界或超时，结束当前台阶
-                    if (prevValidIdx >= 0) {
-                        keepFlags[prevValidIdx] = true;
-                        flattenedVals[prevValidIdx] = bandStartVal;
-                    }
-                    // 开启新台阶
-                    keepFlags[i] = true;
-                    bandRefY = curY;
-                    bandMinY = curY - tolerancePx;
-                    bandMaxY = curY + tolerancePx;
-                    prevValidIdx = i;
-                    bandStartVal = curVal;
-                    bandStartT = curT;
-                    flattenedVals[i] = bandStartVal;
+    /// Draw an ordered visible sequence with shared simplification and curves.
+    /// Each entry is {x, y, edge}; edge describes the link from the previous
+    /// entry: curve (same smoothed run), straight (raw/missing gap), dash (long
+    /// data gap), or break (a real discontinuity: nothing is drawn across it).
+    function dcReadDrawSeq(ctx, seq, opts) {
+        if (!seq.length) return;
+        var tolPx = Math.max(0, opts.tolPx || 0);
+        var useCurve = !!opts.curve;
+        var radius = opts.dotRadius == null ? 1.8 : opts.dotRadius;
+        ctx.save();
+        ctx.strokeStyle = opts.color;
+        ctx.fillStyle = opts.color;
+        ctx.lineWidth = opts.lineWidth || 2;
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        var i = 0;
+        while (i < seq.length) {
+            var first = seq[i];
+            if (i > 0) {
+                var prevLast = seq[i - 1];
+                if (first.edge === 'dash') {
+                    ctx.save();
+                    ctx.setLineDash([4, 2]);
+                    ctx.beginPath();
+                    ctx.moveTo(prevLast.x, prevLast.y);
+                    ctx.lineTo(first.x, first.y);
+                    ctx.stroke();
+                    ctx.restore();
+                } else if (first.edge === 'straight') {
+                    ctx.beginPath();
+                    ctx.moveTo(prevLast.x, prevLast.y);
+                    ctx.lineTo(first.x, first.y);
+                    ctx.stroke();
                 }
             }
+            var run = [first];
+            i++;
+            while (i < seq.length && seq[i].edge === 'curve') { run.push(seq[i]); i++; }
+            var shape = useCurve ? dcReadSoftenRun(run, tolPx) : run;
+            var kept = shape;
+            if (!useCurve) {
+                var keptIdx = dcChordKeep(run, tolPx);
+                kept = [];
+                for (var q = 0; q < keptIdx.length; q++) kept.push(run[keptIdx[q]]);
+            } else if (radius > 0) {
+                // Dots mark the same pixel-budget anchors as the straight mode; the
+                // curve itself still passes through every softened sample.
+                var dotIdx = dcChordKeep(shape, tolPx);
+                var anchors = [];
+                for (var d0 = 0; d0 < dotIdx.length; d0++) anchors.push(shape[dotIdx[d0]]);
+                kept = anchors;
+            }
+            if (shape.length > 1) {
+                ctx.beginPath();
+                dcReadTrace(ctx, shape, useCurve);
+                ctx.stroke();
+            }
+            if (radius > 0) {
+                ctx.beginPath();
+                for (var d = 0; d < kept.length; d++) {
+                    ctx.moveTo(kept[d].x + radius, kept[d].y);
+                    ctx.arc(kept[d].x, kept[d].y, radius, 0, Math.PI * 2);
+                }
+                ctx.fill();
+            }
         }
-        // 确保首尾标记
-        if (arr.length > 0) {
-            keepFlags[0] = true;
-            if (flattenedVals[0] === null) flattenedVals[0] = arr[0];
-            var last = arr.length - 1;
-            keepFlags[last] = true;
-            if (flattenedVals[last] === null) flattenedVals[last] = arr[last];
-        }
-
-        return { keepFlags: keepFlags, flattenedVals: flattenedVals };
+        ctx.restore();
     }
 
     // ★ 绘图采样间隔抽稀：从最新一条往回，每 k 个原始快照只取最后一个参与计算。
@@ -1702,7 +1889,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         var padT = (viewMode === 'pie' || viewMode === 'bars') ? 46 : (viewMode === 'global' ? 6 : (viewMode === 'activity' ? 24 : 16));
         if (viewMode === 'rate') padT += 14;   // dc: 顶部留一条给峰值数字
         var plotW = W - padL - padR;
-        history = dcThinByComputeStep(history);   // dc: 按底部「绘图采样间隔」滑块抽稀参与计算的历史（默认10分钟=不抽）；只影响前端，不改服务端原始快照
+        history = dcThinByComputeStep(history);   // dc: 按「绘图采样间隔」滑块抽稀参与计算的历史（默认10分钟=不抽）；只影响前端，不改服务端原始快照
         history = dcThinHistory(history, plotW);   // dc: 按密度抽稀展示（降低重绘负载）
         history = dcFilterAnonHistory(history);    // dc: 匿名用户只画当前 UTC 日
         var plotH = H - padT - padB;
@@ -1821,6 +2008,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
 
         // 记录实际窗口跨度（贴边时可能被压缩）
         var actualSpan = vT1 - vT0;
+        dcApplyReadability(actualSpan);   // 总滑块按当前选区长度派生容差 / 窗口 / 规则
 
         var t0 = vT0;
         var t1 = vT1;
@@ -2601,18 +2789,16 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                     }
                 }
 
-                // ★ 平滑窗口长度由滑块控制（默认 4 小时，等于原来前后各 2 小时；最大 12 小时，0 = 关闭）
+                // ★ 平滑窗口由图像平滑总控 / 逐项滑块给到小时数；相邻两段折成样本后按三角核的平方加权。
+                //   时间轴纯线性，只有最新一条取原始相邻差值；0 小时则整条线都不做时间平滑。
                 var SMOOTH_OFF = !(rateSmoothWindowH > 0);
                 var SMOOTH_WIN_MS = Math.max(0, Math.min(12, rateSmoothWindowH)) * 3600e3;
-                // ★ 平滑规则：
-                //   sym = 前后对称，前后各占窗口的一半（原有行为）；
-                //   fwd = 向后看：前面的窗口最多 30 分钟（小窗口取总宽度的 1/4），其余窗口都放在这个点之后。
-                var SMOOTH_PAST_MS = (rateSmoothRule === 'fwd')
-                    ? Math.min(SMOOTH_WIN_MS / 4, 30 * 60e3)
-                    : SMOOTH_WIN_MS / 2;
-                var SMOOTH_FUTURE_MS = (rateSmoothRule === 'fwd')
-                    ? (SMOOTH_WIN_MS - SMOOTH_PAST_MS)
-                    : SMOOTH_WIN_MS / 2;
+                // 对称：前后各占一半；向后看：前面最多 30 分钟（小窗口取 1/4）。
+                // 总滑块在这两端之间连续配比（对称 → 联动 → 向后），不会在某个窗口长度突然改规则。
+                var symPast = SMOOTH_WIN_MS / 2;
+                var fwdPast = Math.min(SMOOTH_WIN_MS / 4, 30 * 60e3);
+                var SMOOTH_PAST_MS = symPast * (1 - rateSmoothRuleMix) + fwdPast * rateSmoothRuleMix;
+                var SMOOTH_FUTURE_MS = SMOOTH_WIN_MS - SMOOTH_PAST_MS;
 
                 // 每段（相邻两点之间）先折成「分/分钟」作为加权样本。
                 // 用 valsUse：豁免用户的补分段已被压回局部节奏，不会把窗口整体抬高。
@@ -2665,25 +2851,24 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                         out[i] = (cv - pv) / dtMinR;
                         if (!(out[i] > 0)) out[i] = null;
                     } else {
-                        // —— 更早的点：按窗口/规则做加权平均 ——
+                        // —— 更早的点：原始相邻差值作为常驻基准，窗口内的样本按规则加权融入 ——
+                        //   基准权重 1 让窗口从很短逐渐变长时邻居权重从 0 连续增长，
+                        //   不会在「窗口里刚好有/没有相邻段」之间整条线跳变；抽稀后没有邻居也仍有原始差值。
                         var num = 0, den = 0;
+                        var pvFb = (i > 0) ? arr[i - 1].v : null;
+                        var cvFb = arr[i].v;
+                        var dtMinFb = (i > 0) ? (arr[i].t - arr[i - 1].t) / 60000 : 0;
+                        if (pvFb != null && cvFb != null && dtMinFb > 0 && (cvFb - pvFb) > 0) {
+                            num = (cvFb - pvFb) / dtMinFb;
+                            den = 1;
+                        }
                         for (var s = slo; s < shi; s++) {
                             var wSeg = wAt(segs[s].m, arr[i].t);
                             if (wSeg <= 0) continue;
                             num += segs[s].r * wSeg;
                             den += wSeg;
                         }
-                        if (den > 0) {
-                            out[i] = num / den;
-                        } else {
-                            // dc: 绘图采样间隔抽稀后，平滑窗口里可能一个相邻段都没有；
-                            //     退化为该点的原始相邻差值，别把整条增速线置空。
-                            var pvFb = (i > 0) ? arr[i - 1].v : null;
-                            var cvFb = arr[i].v;
-                            var dtMinFb = (i > 0) ? (arr[i].t - arr[i - 1].t) / 60000 : 0;
-                            out[i] = (pvFb != null && cvFb != null && dtMinFb > 0) ? (cvFb - pvFb) / dtMinFb : null;
-                            if (!(out[i] > 0)) out[i] = null;
-                        }
+                        out[i] = den > 0 ? num / den : null;
                     }
                     // ★ 极值兜底：超过该用户中位增速 10 倍、且绝对值 >5000 的单点 → 置空
                     // ★ dc: 孤立尖峰已由 badStep 剔除；不再按中位增速倍数砍持续高速，避免 4000+/分被抹掉
@@ -2779,122 +2964,9 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         };
 
 
-        // ★ 纯数据层平滑（局部中位数 + 全平台均值抹平）
-        ids.forEach(function (id) {
-            var arr = people[id].pts;
-            if (!RATE_SMOOTH_ENABLED || viewMode !== 'rate') {
-                arr.forEach(function(p) { p.smoothKeep = true; p.smoothVal = p.v; });
-                return;
-            }
 
-            var TOLERANCE_PCT = RATE_SMOOTH_TOLERANCE_PCT;
-            var TOLERANCE_PX_PERCENT = RATE_SMOOTH_TOLERANCE_PX; // 像素容差比例（基于绘图区高度）
-            var BAND_HALF = plotH * TOLERANCE_PX_PERCENT;        // 平台的半带宽（像素）
-            if (BAND_HALF < 0.5) BAND_HALF = 0.5;
-            var n = arr.length;
-            var platformId = new Array(n).fill(-1);
-            var platformBase = [];
-            var currentPid = -1;
-            var baseY = 0;      // 平台起点的高度（像素）
-            var prevY = 0;      // 上一个点的高度
-
-            // ★ 绘图区右段「最近 1 小时」是观察中的实时数据，必须原样呈现：
-            //   这段内的点全部单独成平台（不参与平均、也不参与峰填谷），
-            //   既不会被前面的点抹平，也不会把后面的点带偏。
-            var tLastP = arr.length ? arr[arr.length - 1].t : 0;
-            var isRawZone = function (t) { return rateSmoothWindowH <= 0 || t === tLastP; };
-
-            // 第一遍：找平台（窄带内 峰填谷）
-            // ★ 基准是「平台起点」的像素高度 baseY，带宽 BAND_HALF = 绘图区高度 × 像素容差比例。
-            //   纳入平台的条件（两段式）：
-            //   a) 点在带内：|cy - baseY| <= BAND_HALF；
-            //   b) 峰填谷：上一点在带外（一个尖峰/尖谷）时，再看「上一点与本点连线的中点」——
-            //      中点落在带内，说明这一峰（或谷）正好被本点互补掉，两点都纳入平滑；
-            //      本点本身也在带外、中点也在带外 → 才是真的换平台。
-            //   于是抖动会成段被抹平，而缓坡累积超过带宽后仍会自然开新平台、不会被吞成一条横线。
-            for (var i = 0; i < n; i++) {
-                var v = arr[i].v;
-                if (v == null) {
-                    currentPid = -1;
-                    continue;
-                }
-                var cy = yAt(v);
-
-                if (isRawZone(arr[i].t)) {
-                    if (currentPid !== -1) currentPid = -1;   // 进原始区先截断上一个平台
-                    platformId[i] = -1;
-                    prevY = cy;
-                    continue;
-                }
-
-                if (currentPid === -1) {
-                    currentPid = platformBase.length;
-                    platformBase.push(v);
-                    platformId[i] = currentPid;
-                    baseY = cy;
-                    prevY = cy;
-                } else {
-                    var inBand = (Math.abs(cy - baseY) <= BAND_HALF);
-                    var flat = inBand ||
-                        (Math.abs(prevY - baseY) > BAND_HALF && Math.abs((cy + prevY) / 2 - baseY) <= BAND_HALF);
-                    // 值容差（若配置 > 0）只作为额外收紧条件
-                    if (flat && TOLERANCE_PCT > 0) {
-                        var dPct = Math.abs(v - platformBase[currentPid]) /
-                                   Math.max(1, Math.abs(platformBase[currentPid]));
-                        if (dPct > TOLERANCE_PCT) flat = false;
-                    }
-
-                    if (flat) {
-                        platformId[i] = currentPid;
-                    } else {
-                        currentPid = platformBase.length;
-                        platformBase.push(v);
-                        platformId[i] = currentPid;
-                        baseY = cy;
-                    }
-                    prevY = cy;
-                }
-            }
-
-            // 第二遍：计算每个平台的平均值，并限制在原始数据的 minV~maxV 范围内
-            var platformSum = new Array(platformBase.length).fill(0);
-            var platformCount = new Array(platformBase.length).fill(0);
-
-            for (var j = 0; j < n; j++) {
-                if (platformId[j] !== -1 && arr[j].v != null) {
-                    platformSum[platformId[j]] += arr[j].v;
-                    platformCount[platformId[j]]++;
-                }
-            }
-
-            var platformAvg = platformSum.map(function (sum, idx) {
-                var avg = platformCount[idx] > 0 ? (sum / platformCount[idx]) : platformBase[idx];
-                // 限制平台平均值不超出原始数据的 minV~maxV 范围，避免产生尖峰
-                return Math.max(minV, Math.min(maxV, avg));
-            });
-
-            // 第三遍：赋值，只保留平台的首尾拐点
-            for (var k = 0; k < n; k++) {
-                var p = arr[k];
-                if (p.v == null) {
-                    p.smoothKeep = true;
-                    p.smoothVal = null;
-                    continue;
-                }
-                var pid = platformId[k];
-                if (pid !== -1) {
-                    // ★ 只往「平台均值」方向抹、绝不高于该点原始值：否则平滑线会画到原始数据上方（尖峰）
-                    p.smoothVal = Math.min(platformAvg[pid], p.v);
-                    var isStart = (k === 0 || platformId[k - 1] !== pid);
-                    var isEnd = (k === n - 1 || platformId[k + 1] !== pid);
-                    p.smoothKeep = isStart || isEnd;
-                } else {
-                    // 平台外的点（包括最近 1 小时原始区）：原样保留
-                    p.smoothKeep = true;
-                    p.smoothVal = p.v;
-                }
-            }
-        });
+        // 增速线的平滑统一交给 dcReadDrawSeq：像素预算决定保留哪些拐点，
+        // 时间平滑只负责先算出每个采样点的增速；显示形状交给弦误差与保形曲线。
 
         // ★ 纵轴：与分差模式共用同一套逻辑
         // 增速模式：分度值只有 .2k / .1k 两档，横线间距一致；1k 以下显示 0.xk；
@@ -2980,113 +3052,72 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         ids.forEach(function (id) {
             var color = people[id].color || COLOR_A[0];
             var pts = people[id].pts;
-
+            var rateTolPx = RATE_SMOOTH_ENABLED ? plotH * RATE_SMOOTH_TOLERANCE_PX : 0;
+            var tLastPt = pts.length ? pts[pts.length - 1].t : 0;
+            var rawRecentT = tLastPt;   // 线性时间轴上只有最新一条保持原始值
             var dcLayers = dcEcgOn ? ['prev', 'cur'] : [null];
-            dcLayers.forEach(function (layerName) {
 
-            var firstIn = -1, lastIn = -1;
-            for (var fi = 0; fi < pts.length; fi++) {
-                var pfi = pts[fi];
-                if (dcEcgOn) {
-                    if (pfi.dcLayer !== layerName || pfi.dt == null) continue;
-                    if (layerName === 'prev' && pfi.dt <= tEcgNow) continue;
-                    if (pfi.dt >= curViewT0 && pfi.dt <= curViewT1) {
+            dcLayers.forEach(function (layerName) {
+                var firstIn = -1, lastIn = -1;
+                for (var fi = 0; fi < pts.length; fi++) {
+                    var pfi = pts[fi];
+                    if (dcEcgOn) {
+                        if (pfi.dcLayer !== layerName || pfi.dt == null) continue;
+                        if (layerName === 'prev' && pfi.dt <= tEcgNow) continue;
+                        if (pfi.dt >= curViewT0 && pfi.dt <= curViewT1) {
+                            if (firstIn < 0) firstIn = fi;
+                            lastIn = fi;
+                        }
+                    } else if (pfi.t >= curViewT0 && pfi.t <= curViewT1) {
                         if (firstIn < 0) firstIn = fi;
                         lastIn = fi;
                     }
-                } else if (pfi.t >= curViewT0 && pfi.t <= curViewT1) {
-                    if (firstIn < 0) firstIn = fi;
-                    lastIn = fi;
                 }
-            }
-            if (firstIn < 0) return;
+                if (firstIn < 0) return;
 
-            var drawFrom = Math.max(0, firstIn - 1);
-            var drawTo = Math.min(pts.length - 1, lastIn + 1);
-            if (dcEcgOn) {
-                while (drawFrom < firstIn && (pts[drawFrom].dcLayer !== layerName || pts[drawFrom].dt == null ||
-                        (layerName === 'prev' && pts[drawFrom].dt <= tEcgNow))) drawFrom++;
-                while (drawTo > lastIn && (pts[drawTo].dcLayer !== layerName || pts[drawTo].dt == null ||
-                        (layerName === 'prev' && pts[drawTo].dt <= tEcgNow))) drawTo--;
-            }
+                var drawFrom = Math.max(0, firstIn - 1);
+                var drawTo = Math.min(pts.length - 1, lastIn + 1);
+                if (dcEcgOn) {
+                    while (drawFrom < firstIn && (pts[drawFrom].dcLayer !== layerName || pts[drawFrom].dt == null ||
+                            (layerName === 'prev' && pts[drawFrom].dt <= tEcgNow))) drawFrom++;
+                    while (drawTo > lastIn && (pts[drawTo].dcLayer !== layerName || pts[drawTo].dt == null ||
+                            (layerName === 'prev' && pts[drawTo].dt <= tEcgNow))) drawTo--;
+                }
 
-            // 画线
-            ctx.save();
-            ctx.beginPath();
-            ctx.rect(padL, padT, plotW, plotH);
-            ctx.clip();
-
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-
-            var lastValid = null;   // { t, x, y } 上一个有效绘制点
-            for (var i = drawFrom; i <= drawTo; i++) {
-                if (dcEcgOn && pts[i].dcLayer !== layerName) continue;
-                // ★ 手动清除/缺失的数据：跳过但不打断，前后正常点直接连起来
-                if (pts[i].v == null) continue;
-
-                // ★ 断线判定
-                var brk;
-                if (viewMode === 'rate' || viewMode === 'ratio') {
-                    // 增速视图：只有「总分真的掉了」才断（清榜不动总分 → 曲线连续）
-                    var prevPv = null;
-                    for (var bk = i - 1; bk >= drawFrom; bk--) {
-                        if (dcEcgOn && pts[bk].dcLayer !== layerName) continue;
-                        if (pts[bk].pv != null) { prevPv = pts[bk].pv; break; }
+                var seq = [];
+                for (var i = drawFrom; i <= drawTo; i++) {
+                    if (dcEcgOn && pts[i].dcLayer !== layerName) continue;
+                    if (pts[i].v == null) continue;
+                    var x = xAt(dcEcgOn ? pts[i].dt : pts[i].t);
+                    var y = yAt(pts[i].v);
+                    var edge = 'break';
+                    if (seq.length) {
+                        var prevPv = null;
+                        for (var bk = i - 1; bk >= drawFrom; bk--) {
+                            if (dcEcgOn && pts[bk].dcLayer !== layerName) continue;
+                            if (pts[bk].pv != null) { prevPv = pts[bk].pv; break; }
+                        }
+                        var brk = !!(pts[i].x && prevPv != null && pts[i].pv != null && pts[i].pv < prevPv * 0.5);
+                        brk = brk || isCrossDayBreak(pts[i], anonSet[id]);
+                        var prevSeq = seq[seq.length - 1];
+                        if (brk) edge = 'break';
+                        else if (pts[i].t - prevSeq.t > CONFIG.DASH_GAP_MS) edge = 'dash';
+                        else if (prevSeq.raw + 1 !== i) edge = 'straight';
+                        else if (pts[i].t >= rawRecentT || prevSeq.t >= rawRecentT) edge = 'straight';
+                        else edge = 'curve';
                     }
-                    brk = !!(pts[i].x && prevPv != null && pts[i].pv != null && pts[i].pv < prevPv * 0.5);
-                    brk = brk || isCrossDayBreak(pts[i], anonSet[id]);
-                } else {
-                    brk = isBreakAt(pts[i], viewMode, scopeMode) ||
-                          isCrossDayBreak(pts[i], anonSet[id]);
+                    seq.push({ x: x, y: y, t: pts[i].t, raw: i, edge: edge });
                 }
-                var x = xAt(dcEcgOn ? pts[i].dt : pts[i].t);
-                var y = yAt(pts[i].smoothVal !== null ? pts[i].smoothVal : pts[i].v);
-                if (brk) {
-                    // ★ 只在「上一点 → 本点」这一段断开：本点仍然要画出来，
-                    //   否则 30 分钟采样时这一整点会被丢掉，看起来像断了整整 1 小时。
-                    ctx.moveTo(x, y);
-                    lastValid = { t: pts[i].t, x: x, y: y };
-                    continue;
-                }
+                if (!seq.length) return;
 
-                if (lastValid == null) {
-                    ctx.moveTo(x, y);
-                } else if (pts[i].t - lastValid.t > CONFIG.DASH_GAP_MS) {
-                    // ★ 数据间隔 > 3 小时：虚线跨接
-                    ctx.save();
-                    ctx.setLineDash([4, 2]);
-                    ctx.moveTo(lastValid.x, lastValid.y);
-                    ctx.lineTo(x, y);
-                    ctx.restore();
-                } else {
-                    ctx.lineTo(x, y);
-                }
-                lastValid = { t: pts[i].t, x: x, y: y };
-            }
-            ctx.stroke();
-
-            // 画圆点：同一平台内只画首尾两个拐点（平台判定已收紧，不会再把缓坡并进来）
-            ctx.fillStyle = color;
-            ctx.beginPath();
-            var dots = 0;
-            for (var j = firstIn; j <= lastIn; j++) {
-                if (dcEcgOn && pts[j].dcLayer !== layerName) continue;
-                if (!pts[j].smoothKeep) continue;
-                if (pts[j].v == null) continue;
-                // ★ 断点/跨天断点不画圆点，避免留下孤立点
-                if (isBreakAt(pts[j], viewMode, scopeMode)) continue;
-                if (isCrossDayBreak(pts[j], anonSet[id])) continue;
-                var px = xAt(dcEcgOn ? pts[j].dt : pts[j].t);
-                var py = yAt(pts[j].smoothVal !== null ? pts[j].smoothVal : pts[j].v);
-                ctx.moveTo(px + 1.8, py);
-                ctx.arc(px, py, 1.8, 0, Math.PI * 2);
-                dots++;
-            }
-            if (dots) ctx.fill();
-
-            ctx.restore();
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(padL, padT, plotW, plotH);
+                ctx.clip();
+                dcReadDrawSeq(ctx, seq, {
+                    tolPx: rateTolPx, curve: !!dcReadCurve, color: color, dotRadius: 1.8
+                });
+                ctx.restore();
             });
         });
     }
@@ -3356,9 +3387,9 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         })();
         var dcLayers = dcEcg.on ? ['prev', 'cur'] : [null];
 
-        // ★ 分差容差去抖参数：像素带宽 = 绘图区高度 × 百分比（滑块 0~40%）
+        // 分差与其余三图共用弦误差去抖：像素预算是总览里显示的容差，保留点之间画保形曲线。
+        // 最近一小时放大段与断点、缺口、缺失段不参与容差合并。
         var diffTolPx = plotH * DIFF_SMOOTH_TOLERANCE_PX;
-        // ★ 近一小时放大段始终展示原始数据，不参与容差合并（UTC 日心电图视角没有放大段）
         var rawRecentT0 = Infinity;
         if (!dcEcg.on && CONFIG.RATE_RECENT_WIDTH_PCT > 0 &&
             curViewT1 - curViewT0 > 3600e3 + 60e3) {
@@ -3387,144 +3418,32 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
 
             var drawFrom = Math.max(0, firstIn - 1);
             var drawTo = Math.min(history.length - 1, lastIn + 1);
-
-            // ★ 容差斜线去抖（贪心最长段）：从当前点出发，从最远的候选端点往回找，
-            //   优先匹配能容纳最多点的一条直线。只要段内各点离「首尾连线」的垂直
-            //   距离都不超过像素容差，就只保留首尾两个端点，中间点不画 —— 折线在
-            //   首尾之间自然形成一条长斜线，而不是压成平台。
-            //   若连三点都拟合不出更长段，则把相邻的两个原始点合并成一个（只留前一个），
-            //   避免出现大量「两个点一组」的短线；容差为 0 时完全恢复原始折线。
-            //   断点、空值、匿名跨天、超过 3 小时的采样间隔都会切断，不跨断点硬连；
-            //   最近一小时放大段不参与合并。心电图两层各自计算，不能跨层连线。
-            var diffShow = null;
-            if (diffTolPx > 0) {
-                diffShow = new Array(history.length);
-                for (var dcDi = 0; dcDi < history.length; dcDi++) diffShow[dcDi] = true;
-
-                // 本图层真正参与画线的可见点下标（与下面画线循环的筛选条件一致）
-                var dcVis = [];
-                for (var dcVi = drawFrom; dcVi <= drawTo; dcVi++) {
-                    if (vals[dcVi] == null) continue;
-                    if (dcEcg.on) {
-                        if (dcEcg.layer(history[dcVi].t) !== layerName) continue;
-                        var dcVdt = dcEcg.dt(history[dcVi].t);
-                        if (dcVdt == null) continue;
-                        if (layerName === 'prev' && dcVdt <= dcEcg.tNow) continue;
-                    }
-                    dcVis.push(dcVi);
-                }
-
-                // 段内所有中间点到首尾弦的垂直距离（按 y 像素差）都不超过容差才算拟合
-                var dcFits = function (s, e) {
-                    var x1 = xs[s], y1 = yAt(vals[s]);
-                    var x2 = xs[e], y2 = yAt(vals[e]);
-                    var dx = x2 - x1;
-                    if (!dx) return false;
-                    for (var k = s + 1; k < e; k++) {
-                        var expected = y1 + (y2 - y1) * (xs[k] - x1) / dx;
-                        if (Math.abs(yAt(vals[k]) - expected) > diffTolPx) return false;
-                    }
-                    return true;
-                };
-
-                var dcP = 0;
-                while (dcP < dcVis.length) {
-                    var dcS = dcVis[dcP];
-                    // 断点 / 跨天 / 原始放大段：原样显示，不参与容差合并
-                    if (history[dcS].t >= rawRecentT0 ||
-                        isBreakAt(history[dcS], 'diff', scopeMode) ||
-                        isCrossDayBreak(history[dcS], diffAnon)) { dcP++; continue; }
-
-                    // 找从 dcS 出发能连续扫到的最远位置（中间不能有空值/断点/超长间隔）
-                    var dcQ = dcP;
-                    while (dcQ + 1 < dcVis.length) {
-                        var dcNext = dcVis[dcQ + 1];
-                        if (dcNext !== dcVis[dcQ] + 1) break;   // 中间隔了空值或别的图层
-                        if (history[dcNext].t >= rawRecentT0) break;
-                        if (history[dcNext].t - history[dcVis[dcQ]].t > CONFIG.DASH_GAP_MS) break;
-                        if (isBreakAt(history[dcNext], 'diff', scopeMode) ||
-                            isCrossDayBreak(history[dcNext], diffAnon)) break;
-                        dcQ++;
-                    }
-
-                    // 贪心：从最远的候选端点往回找，优先要最长的那条斜线
-                    var dcEnd = -1;
-                    for (var dcCand = dcQ; dcCand >= dcP + 2; dcCand--) {
-                        if (dcFits(dcS, dcVis[dcCand])) { dcEnd = dcCand; break; }
-                    }
-                    if (dcEnd >= dcP + 2) {
-                        for (var dcHide = dcP + 1; dcHide < dcEnd; dcHide++) diffShow[dcVis[dcHide]] = false;
-                        dcP = dcEnd;   // 与下一段共用端点，保证折线连续
-                    } else if (dcQ >= dcP + 1) {
-                        // 连三点都拟合不出更长段：合并相邻两点，只保留前一个
-                        diffShow[dcVis[dcP + 1]] = false;
-                        dcP += 2;
-                    } else {
-                        // 下一点是空值/断点/原始段：不合并、不跳过，交给下一轮单独处理
-                        dcP++;
-                    }
-                }
-            }
-
-            // --- 画线 ---
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            var lastValid = null;
+            var seq = [];
             for (var i = drawFrom; i <= drawTo; i++) {
-                if (diffShow && !diffShow[i]) continue;
-                var val = vals[i];
-                // ★ 缺失/被清除的数据：跳过但不打断，前后正常点直接连起来
-                if (val === null) continue;
+                if (vals[i] == null) continue;
                 if (dcEcg.on) {
                     if (dcEcg.layer(history[i].t) !== layerName) continue;
                     var dti = dcEcg.dt(history[i].t);
                     if (dti == null) continue;
                     if (layerName === 'prev' && dti <= dcEcg.tNow) continue;
                 }
-                // ★ 断点：真实异常 / 周月清榜 / 匿名跨天
-                var y = yAt(val);
-                // ★ 只在「上一点 → 本点」这一段断开（清榜 / 匿名跨天）：本点照样画出来，
-                //   整点丢弃会让 30 分钟采样凭空少一个点，视觉上等于断了整整 1 小时
-                if (isBreakAt(history[i], 'diff', scopeMode) ||
-                    isCrossDayBreak(history[i], diffAnon)) {
-                    ctx.moveTo(xs[i], y);
-                    lastValid = { t: history[i].t, x: xs[i], y: y };
-                    continue;
+                var x = xs[i], y = yAt(vals[i]);
+                var edge = 'break';
+                if (seq.length) {
+                    var prevSeq = seq[seq.length - 1];
+                    var brk = isBreakAt(history[i], 'diff', scopeMode) || isCrossDayBreak(history[i], diffAnon);
+                    if (brk) edge = 'break';
+                    else if (history[i].t - prevSeq.t > CONFIG.DASH_GAP_MS) edge = 'dash';
+                    else if (prevSeq.raw + 1 !== i) edge = 'straight';
+                    else if (history[i].t >= rawRecentT0 || prevSeq.t >= rawRecentT0) edge = 'straight';
+                    else edge = 'curve';
                 }
-                if (lastValid == null) {
-                    ctx.moveTo(xs[i], y);
-                } else if (history[i].t - lastValid.t > CONFIG.DASH_GAP_MS) {
-                    // ★ 数据间隔 > 3 小时：虚线跨接
-                    ctx.save();
-                    ctx.setLineDash([4, 2]);
-                    ctx.moveTo(lastValid.x, lastValid.y);
-                    ctx.lineTo(xs[i], y);
-                    ctx.restore();
-                } else {
-                    ctx.lineTo(xs[i], y);
-                }
-                lastValid = { t: history[i].t, x: xs[i], y: y };
+                seq.push({ x: x, y: y, t: history[i].t, raw: i, edge: edge });
             }
-            ctx.stroke();
-
-            // --- 画点 ---
-            ctx.fillStyle = color;
-            ctx.beginPath();
-            var dots = 0;
-            for (var j = firstIn; j <= lastIn; j++) {
-                if (diffShow && !diffShow[j]) continue;
-                var v2 = vals[j];
-                if (v2 === null) continue;
-                if (isBreakAt(history[j], 'diff', scopeMode)) continue;
-                if (isCrossDayBreak(history[j], diffAnon)) continue;
-
-                var px = xs[j], py = yAt(v2);
-                ctx.moveTo(px + 2, py);
-                ctx.arc(px, py, 2, 0, Math.PI * 2);
-                dots++;
-            }
-            if (dots) ctx.fill();
+            if (!seq.length) return;
+            dcReadDrawSeq(ctx, seq, {
+                tolPx: diffTolPx, curve: !!dcReadCurve, color: color, dotRadius: 2
+            });
         });
         ctx.restore();
     }
@@ -3729,110 +3648,9 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             return padT + plotH - h;
         };
 
-        // ★ 数据层平滑（局部中位数判定 + 全平台均值抹平）
-        var smoothedSeries = series.map(function(s) {
-            if (!RATIO_SMOOTH_ENABLED) {
-                return { keepFlags: new Array(s.length).fill(true), flattenedVals: s.slice() };
-            }
+        // 相对增速沿用上面算好的 1 小时占比；容差点与曲线由 dcReadDrawSeq 统一处理。
+        var ratioTolPx = RATIO_SMOOTH_ENABLED ? plotH * RATIO_SMOOTH_TOLERANCE_PX : 0;
 
-            var n = s.length;
-            var TOLERANCE_PCT = RATIO_SMOOTH_TOLERANCE_PCT;
-            var TOLERANCE_PX_PERCENT = RATIO_SMOOTH_TOLERANCE_PX; // 像素容差比例（基于绘图区高度）
-            var BAND_HALF = plotH * TOLERANCE_PX_PERCENT;         // 平台半带宽（像素）
-            if (BAND_HALF < 0.5) BAND_HALF = 0.5;
-
-            var platformId = new Array(n).fill(-1);
-            var platformBase = [];
-            var currentPid = -1;
-            var baseY = 0, prevY = 0;
-
-            // 第一遍：以平台起点为中心的窄带判定 + 峰填谷（详见增速模式下的说明）
-            for (var i = 0; i < n; i++) {
-                var v = s[i];
-                if (v == null) {
-                    currentPid = -1;
-                    continue;
-                }
-                var cy = yAt(v);
-
-                if (currentPid === -1) {
-                    currentPid = platformBase.length;
-                    platformBase.push(v);
-                    platformId[i] = currentPid;
-                    baseY = cy;
-                    prevY = cy;
-                } else {
-                    var inBand = (Math.abs(cy - baseY) <= BAND_HALF);
-                    // 峰填谷：上一点在带外时，用它与本点连线的中点判断（见增速模式下的说明）
-                    var flat = inBand ||
-                        (Math.abs(prevY - baseY) > BAND_HALF && Math.abs((cy + prevY) / 2 - baseY) <= BAND_HALF);
-                    if (flat && TOLERANCE_PCT > 0) {
-                        var dPct = Math.abs(v - platformBase[currentPid]) /
-                                   Math.max(1, Math.abs(platformBase[currentPid]));
-                        if (dPct > TOLERANCE_PCT) flat = false;
-                    }
-                    if (flat) {
-                        platformId[i] = currentPid;
-                    } else {
-                        currentPid = platformBase.length;
-                        platformBase.push(v);
-                        platformId[i] = currentPid;
-                        baseY = cy;
-                    }
-                    prevY = cy;
-                }
-            }
-
-            // 第二遍：统计每个平台的总和及数量
-            var platformSum = new Array(platformBase.length).fill(0);
-            var platformCount = new Array(platformBase.length).fill(0);
-
-            for (var j = 0; j < n; j++) {
-                if (platformId[j] !== -1 && s[j] != null) {
-                    platformSum[platformId[j]] += s[j];
-                    platformCount[platformId[j]]++;
-                }
-            }
-
-            var platformAvg = platformSum.map(function(sum, idx) {
-                var avg = platformCount[idx] > 0 ? (sum / platformCount[idx]) : platformBase[idx];
-                // 防御性限制：均值不超出绘图纵轴范围
-                return Math.max(minV, Math.min(maxV, avg));
-            });
-
-            // 第三遍：将平均值赋给所有点，并只保留首尾拐点
-            var keepFlags = new Array(n).fill(false);
-            var flattenedVals = new Array(n).fill(null);
-
-            for (var k = 0; k < n; k++) {
-                if (s[k] == null) {
-                    keepFlags[k] = true;
-                    flattenedVals[k] = null;
-                    continue;
-                }
-
-                var pid = platformId[k];
-                if (pid !== -1) {
-                    // ★ 只往「平台均值」方向抹、绝不高于该点原始值：否则平滑线会画到原始数据上方（尖峰）
-                    flattenedVals[k] = Math.min(platformAvg[pid], s[k]);
-
-                    // 只在平台的开头和结尾画圆点
-                    var isStart = (k === 0 || platformId[k - 1] !== pid);
-                    var isEnd = (k === n - 1 || platformId[k + 1] !== pid);
-                    keepFlags[k] = isStart || isEnd;
-                } else {
-                    keepFlags[k] = true;
-                    flattenedVals[k] = s[k];
-                }
-            }
-            // 确保首尾点必定被标记保留，防止断线
-            if (n > 0) {
-                if (s[0] != null) keepFlags[0] = true;
-                if (s[n-1] != null) keepFlags[n-1] = true;
-            }
-
-            return { keepFlags: keepFlags, flattenedVals: flattenedVals };
-        });
         ctx.fillStyle = dcCv('muted');
         ctx.font = '10px system-ui, sans-serif';
         ctx.textAlign = 'right';
@@ -3883,7 +3701,6 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         var dcLayers = dcEcg.on ? ['prev', 'cur'] : [null];
         ids.forEach(function (id, idx) {
             var color = people[id].color || COLOR_A[idx % COLOR_A.length];
-            var smooth = smoothedSeries[idx];
             var vals = series[idx];
 
             dcLayers.forEach(function (layerName) {
@@ -3903,20 +3720,9 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
 
                 var drawFrom = Math.max(0, firstIn - 1);
                 var drawTo = Math.min(history.length - 1, lastIn + 1);
-
-                ctx.save();
-                ctx.beginPath();
-                ctx.rect(padL, padT, plotW, plotH);
-                ctx.clip();
-
-                ctx.strokeStyle = color;
-                ctx.lineWidth = 2;
-                ctx.beginPath();
-
-                var lastValid = null;   // { t, x, y } 上一个有效绘制点
+                var seq = [];
                 for (var i = drawFrom; i <= drawTo; i++) {
                     var v = vals[i];
-                    // ★ 缺失/被手动清除的数据：跳过但不打断，前后正常点直接连起来
                     if (v == null) continue;
                     if (dcEcg.on) {
                         if (dcEcg.layer(history[i].t) !== layerName) continue;
@@ -3924,48 +3730,28 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                         if (dti == null) continue;
                         if (layerName === 'prev' && dti <= dcEcg.tNow) continue;
                     }
-                    // ★ 断线：真实异常 + 匿名用户跨天
                     var x = xAt(dcEcg.on ? dcEcg.dt(history[i].t) : history[i].t);
-                    var y = yAt(smooth.flattenedVals[i] !== null ? smooth.flattenedVals[i] : v);
-                    if (isBreakAt(history[i], 'ratio', scopeMode) ||
-                        isCrossDayBreak(history[i], anonSet2[id])) {
-                        // ★ 只断这一段，本点照画（避免 30 分钟采样时少一个点、看起来断了 1 小时）
-                        ctx.moveTo(x, y);
-                        lastValid = { t: history[i].t, x: x, y: y };
-                        continue;
+                    var y = yAt(v);
+                    var edge = 'break';
+                    if (seq.length) {
+                        var prevSeq = seq[seq.length - 1];
+                        if (isBreakAt(history[i], 'ratio', scopeMode) ||
+                            isCrossDayBreak(history[i], anonSet2[id])) edge = 'break';
+                        else if (history[i].t - prevSeq.t > CONFIG.DASH_GAP_MS) edge = 'dash';
+                        else if (prevSeq.raw + 1 !== i) edge = 'straight';
+                        else edge = 'curve';
                     }
-                    if (lastValid == null) {
-                        ctx.moveTo(x, y);
-                    } else if (history[i].t - lastValid.t > CONFIG.DASH_GAP_MS) {
-                        // ★ 数据间隔 > 3 小时：虚线跨接
-                        ctx.save();
-                        ctx.setLineDash([4, 2]);
-                        ctx.moveTo(lastValid.x, lastValid.y);
-                        ctx.lineTo(x, y);
-                        ctx.restore();
-                    } else {
-                        ctx.lineTo(x, y);
-                    }
-                    lastValid = { t: history[i].t, x: x, y: y };
+                    seq.push({ x: x, y: y, t: history[i].t, raw: i, edge: edge });
                 }
-                ctx.stroke();
+                if (!seq.length) return;
 
-                ctx.fillStyle = color;
+                ctx.save();
                 ctx.beginPath();
-                var dots = 0;
-                for (var j = firstIn; j <= lastIn; j++) {
-                    if (vals[j] == null) continue;
-                    if (!smooth.keepFlags[j]) continue;
-                    if (isBreakAt(history[j], 'ratio', scopeMode)) continue;
-                    if (isCrossDayBreak(history[j], anonSet2[id])) continue;
-                    var px = xAt(dcEcg.on ? dcEcg.dt(history[j].t) : history[j].t);
-                    var py = yAt(smooth.flattenedVals[j] !== null ? smooth.flattenedVals[j] : vals[j]);
-                    ctx.moveTo(px + 1.8, py);
-                    ctx.arc(px, py, 1.8, 0, Math.PI * 2);
-                    dots++;
-                }
-                if (dots) ctx.fill();
-
+                ctx.rect(padL, padT, plotW, plotH);
+                ctx.clip();
+                dcReadDrawSeq(ctx, seq, {
+                    tolPx: ratioTolPx, curve: !!dcReadCurve, color: color, dotRadius: 1.8
+                });
                 ctx.restore();
             });
         });
@@ -5217,102 +5003,8 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             return padT + plotH - ((v - minV) / (maxV - minV)) * plotH;
         };
 
-        // ★ 纯数据层平滑（局部中位数 + 全平台均值抹平）
-        var resSmooth;
-        if (GLOBAL_SMOOTH_ENABLED) {
-            var n = series.length;
-            var TOLERANCE_PCT = GLOBAL_SMOOTH_TOLERANCE_PCT;
-            var TOLERANCE_PX_PERCENT = GLOBAL_SMOOTH_TOLERANCE_PX; // 像素容差比例（基于绘图区高度）
-            var BAND_HALF = plotH * TOLERANCE_PX_PERCENT;          // 平台半带宽（像素）
-            if (BAND_HALF < 0.5) BAND_HALF = 0.5;
-
-            var platformId = new Array(n).fill(-1);
-            var platformBase = [];
-            var currentPid = -1;
-            var baseY = 0, prevY = 0;
-
-            // 第一遍：以平台起点为中心的窄带判定 + 峰填谷（详见增速模式下的说明）
-            for (var i = 0; i < n; i++) {
-                var v = series[i];
-                if (v == null) {
-                    currentPid = -1;
-                    continue;
-                }
-                var cy = yAt(v);
-
-                if (currentPid === -1) {
-                    currentPid = platformBase.length;
-                    platformBase.push(v);
-                    platformId[i] = currentPid;
-                    baseY = cy;
-                    prevY = cy;
-                } else {
-                    var inBand = (Math.abs(cy - baseY) <= BAND_HALF);
-                    // 峰填谷：上一点在带外时，用它与本点连线的中点判断（见增速模式下的说明）
-                    var flat = inBand ||
-                        (Math.abs(prevY - baseY) > BAND_HALF && Math.abs((cy + prevY) / 2 - baseY) <= BAND_HALF);
-                    if (flat && TOLERANCE_PCT > 0) {
-                        var dPct = Math.abs(v - platformBase[currentPid]) /
-                                   Math.max(1, Math.abs(platformBase[currentPid]));
-                        if (dPct > TOLERANCE_PCT) flat = false;
-                    }
-                    if (flat) {
-                        platformId[i] = currentPid;
-                    } else {
-                        currentPid = platformBase.length;
-                        platformBase.push(v);
-                        platformId[i] = currentPid;
-                        baseY = cy;
-                    }
-                    prevY = cy;
-                }
-            }
-
-            // 第二遍：统计均值
-            var platformSum = new Array(platformBase.length).fill(0);
-            var platformCount = new Array(platformBase.length).fill(0);
-
-            for (var j = 0; j < n; j++) {
-                if (platformId[j] !== -1 && series[j] != null) {
-                    platformSum[platformId[j]] += series[j];
-                    platformCount[platformId[j]]++;
-                }
-            }
-
-            var platformAvg = platformSum.map(function(sum, idx) {
-                var avg = platformCount[idx] > 0 ? (sum / platformCount[idx]) : platformBase[idx];
-                // 防御性限制：均值不超出绘图纵轴范围
-                return Math.max(minV, Math.min(maxV, avg));
-            });
-
-            // 第三遍：赋值和标记
-            var keepFlags = new Array(n).fill(false);
-            var flattenedVals = new Array(n).fill(null);
-
-            for (var k = 0; k < n; k++) {
-                if (series[k] == null) {
-                    keepFlags[k] = true;
-                    flattenedVals[k] = null;
-                    continue;
-                }
-
-                var pid = platformId[k];
-                if (pid !== -1) {
-                    // ★ 只往「平台均值」方向抹、绝不高于该点原始值：否则平滑线会画到原始数据上方（尖峰）
-                    flattenedVals[k] = Math.min(platformAvg[pid], series[k]);
-
-                    var isStart = (k === 0 || platformId[k - 1] !== pid);
-                    var isEnd = (k === n - 1 || platformId[k + 1] !== pid);
-                    keepFlags[k] = isStart || isEnd;
-                } else {
-                    keepFlags[k] = true;
-                    flattenedVals[k] = series[k];
-                }
-            }
-            resSmooth = { keepFlags: keepFlags, flattenedVals: flattenedVals };
-        } else {
-            resSmooth = { keepFlags: new Array(series.length).fill(true), flattenedVals: series.slice() };
-        }
+        // 全站曲线同样只保留预算内的拐点；回归和上面的时间平滑先算出每个采样点的速度。
+        var globalTolPx = GLOBAL_SMOOTH_ENABLED ? plotH * GLOBAL_SMOOTH_TOLERANCE_PX : 0;
         var unitMax = Math.max(Math.abs(minV), Math.abs(maxV));
         var useWan = unitMax >= 10000;
         function fmtLocal(v) {
@@ -5390,13 +5082,9 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
 
             var drawFrom = Math.max(0, firstIn - 1);
             var drawTo = Math.min(raw.length - 1, lastIn + 1);
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            var lastValid = null;   // { t, x, y } 上一个有效绘制点
+            var seq = [];
             for (var a = drawFrom; a <= drawTo; a++) {
                 var v = series[a];
-                // ★ 缺失数据：跳过但不打断；全站曲线不存在匿名用户问题，跨天不断
                 if (v == null) continue;
                 if (dcEcg.on) {
                     if (dcEcg.layer(raw[a].t) !== layerName) continue;
@@ -5405,44 +5093,21 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                     if (layerName === 'prev' && dta <= dcEcg.tNow) continue;
                 }
                 var x = xAt(dcEcg.on ? dcEcg.dt(raw[a].t) : raw[a].t);
-                var y = yAt(resSmooth.flattenedVals[a] !== null ? resSmooth.flattenedVals[a] : v);
-                if (isBreakAt(raw[a], 'global', scopeMode)) {
-                    // ★ 只在「上一点 → 本点」这一段断开，本点照画（否则会凭空少一个采样点）
-                    ctx.moveTo(x, y);
-                    lastValid = { t: raw[a].t, x: x, y: y };
-                    continue;
+                var y = yAt(v);
+                var edge = 'break';
+                if (seq.length) {
+                    var prevSeq = seq[seq.length - 1];
+                    if (isBreakAt(raw[a], 'global', scopeMode)) edge = 'break';
+                    else if (raw[a].t - prevSeq.t > CONFIG.DASH_GAP_MS) edge = 'dash';
+                    else if (prevSeq.raw + 1 !== a) edge = 'straight';
+                    else edge = 'curve';
                 }
-                if (lastValid == null) {
-                    ctx.moveTo(x, y);
-                } else if (raw[a].t - lastValid.t > CONFIG.DASH_GAP_MS) {
-                    // ★ 数据间隔 > 3 小时：虚线跨接
-                    ctx.save();
-                    ctx.setLineDash([4, 2]);
-                    ctx.moveTo(lastValid.x, lastValid.y);
-                    ctx.lineTo(x, y);
-                    ctx.restore();
-                } else {
-                    ctx.lineTo(x, y);
-                }
-                lastValid = { t: raw[a].t, x: x, y: y };
+                seq.push({ x: x, y: y, t: raw[a].t, raw: a, edge: edge });
             }
-            ctx.stroke();
-
-            // ★ 画点
-            ctx.fillStyle = color;
-            ctx.beginPath();
-            var dots = 0;
-            for (var b = firstIn; b <= lastIn; b++) {
-                if (series[b] == null) continue;
-                if (!resSmooth.keepFlags[b]) continue;
-
-                var px = xAt(dcEcg.on ? dcEcg.dt(raw[b].t) : raw[b].t);
-                var py = yAt(resSmooth.flattenedVals[b] !== null ? resSmooth.flattenedVals[b] : series[b]);
-                ctx.moveTo(px + 1.8, py);
-                ctx.arc(px, py, 1.8, 0, Math.PI * 2);
-                dots++;
-            }
-            if (dots) ctx.fill();
+            if (!seq.length) return;
+            dcReadDrawSeq(ctx, seq, {
+                tolPx: globalTolPx, curve: !!dcReadCurve, color: color, dotRadius: 1.8
+            });
         });
         ctx.restore();
 
@@ -5939,10 +5604,10 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         var foot = document.createElement('div');
         foot.style.cssText = 'margin-top:6px;font-size:10px;color:var(--muted,#8b93a3);display:flex;justify-content:space-between;align-items:center;flex:0 0 auto;gap:6px;flex-wrap:nowrap;white-space:nowrap';
 
-        // ★ 左侧：滑块容器
+        // ★ 左下角：只放菜单按钮的容器。「图像平滑」单独在 readCenter 的左侧，右侧工具不动。
         var sliderWrap = document.createElement('div');
         sliderWrap.id = PANEL_ID + '-sliderwrap';
-        sliderWrap.style.cssText = 'display:inline-flex;gap:12px;align-items:center;margin-right:auto;';
+        sliderWrap.style.cssText = 'display:inline-flex;gap:12px;align-items:center;flex:0 0 auto;white-space:nowrap;';
 
         // 容差调节滑块：0 ~ 40%
         var SLIDER_MIN = 0;
@@ -5964,23 +5629,67 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             var n = Math.round(v * 100);
             return Math.max(SLIDER_MIN, Math.min(SLIDER_MAX, n));
         }
+        // ★ 底栏左侧挨着菜单的「图像平滑」总滑块：0 = 原始，1..20 整数档越平滑，按时间选区长度联动容差 / 窗口 / 规则配比 / 画法
+        var readGroup = createSlider('图像平滑', 'slider-read', dcReadLevel, DC_READ_MAX);
+        readGroup.style.flex = '0 0 auto';
+        var readInp = readGroup.querySelector('#' + PANEL_ID + '-slider-read-input');
+        readInp.step = '1';
+        var readVal = readGroup.querySelector('#' + PANEL_ID + '-slider-read-val');
+        readVal.style.cssText = 'display:inline-block;flex:0 0 2.4ch;width:2.4ch;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;';
+        var readState = document.createElement('span');
+        readState.id = PANEL_ID + '-slider-read-state';
+        readState.textContent = '已改单项';
+        readState.style.cssText = 'font-size:9px;line-height:1;white-space:nowrap;color:#4a9eff;';
+        readState.hidden = true;
+        readGroup.appendChild(readState);
+        readGroup.title = '0 = 原始折线；1–20 整数档，数字越大越平顺。按时间选区长度联动像素容差、增速平滑窗口、规则配比和画法；单项在菜单里改过后数字变蓝并标「已改单项」，再拖这里会重新统一四项设置。';
         var ratePxSlider = createSlider('增速', 'slider-rate-px', pctInit(CONFIG.RATE_SMOOTH_TOLERANCE_PX), SLIDER_MAX);
         var ratioPxSlider = createSlider('相对增速', 'slider-ratio-px', pctInit(CONFIG.RATIO_SMOOTH_TOLERANCE_PX), SLIDER_MAX);
         var globalPxSlider = createSlider('全站算力', 'slider-global-px', pctInit(CONFIG.GLOBAL_SMOOTH_TOLERANCE_PX), SLIDER_MAX);
-        // ★ 分差：容差控制贪心斜线去抖的像素带宽（0 = 原始折线）
+        // ★ 分差：折线模式把它当弦误差去抖预算，曲线模式当保边平滑的范围尺度（0 = 原始）
         var diffPxSlider = createSlider('分差', 'slider-diff-px', pctInit(CONFIG.DIFF_SMOOTH_TOLERANCE_PX), SLIDER_MAX);
 
-        // 只使用单个像素容差滑块
         var rateGroup = ratePxSlider;
         var ratioGroup = ratioPxSlider;
         var globalGroup = globalPxSlider;
         var diffGroup = diffPxSlider;
 
-        // ★ 绘图采样间隔滑块（所有模式都显示）：10~120 分钟，每 10 分钟一档；只做前端计算抽稀
+        // ★ 图像平滑自定义调节：增速的平滑窗口、平滑规则和线型（放在菜单打开的弹层里，不占底栏）
+        var smoothRow = document.createElement('div');
+        smoothRow.id = PANEL_ID + '-smoothrow';
+        smoothRow.style.cssText = 'flex:0 0 auto;display:none;align-items:center;gap:8px;font-size:10px;color:var(--muted,#8b93a3);';
+        smoothRow.innerHTML =
+            '<span id="' + PANEL_ID + '-smoothwinwrap" style="display:inline-flex;align-items:center;gap:4px">' +
+            '<span>平滑窗口</span>' +
+            '<input type="range" id="' + PANEL_ID + '-slider-rate-window-input" min="0" max="12" step="0.1" value="' + rateSmoothWindowH + '" style="width:80px">' +
+            '<b id="' + PANEL_ID + '-slider-rate-window-val" style="color:var(--text,#e8eaee);display:inline-block;flex:0 0 36px;width:36px;text-align:left">' + (rateSmoothWindowH > 0 ? rateSmoothWindowH + 'h' : '关闭') + '</b>' +
+            '</span>';
+        var rateRuleBtn = mkBtn('规则：' + dcReadRuleLabel(),
+            '平滑规则。对称：取点前后各半个窗口的数据加权平均。\n向后：前面的窗口最多 30 分钟（小窗口取总宽度的 1/4），其余窗口取点之后的数据。\n联动：总滑块升高时，从对称连续偏向向后看。\nWFSim 要等另一名用户验算通过才发放积分，头部用户算得快时更多的信号来自后面的数据。',
+            function () {
+                dcReadAuto = false;
+                rateSmoothRuleMix = rateSmoothRuleMix >= 0.5 ? 0 : 1;
+                dcReadSave();
+                render(lastRenderHistory);
+            });
+        var lineModeBtn = mkBtn('线条：' + (dcReadCurve ? '曲线' : '折线'),
+            '默认画保形曲线（平滑转折，不会冲出数据点）。切到折线则只保留预算内的拐点并用直线连接。',
+            function () {
+                dcReadAuto = false;
+                dcReadCurve = !dcReadCurve;
+                dcReadSave();
+                render(lastRenderHistory);
+            });
+        smoothRow.appendChild(rateRuleBtn);
+        smoothRow.appendChild(lineModeBtn);
+        var rateWinInp = smoothRow.querySelector('#' + PANEL_ID + '-slider-rate-window-input');
+        var rateWinVal = smoothRow.querySelector('#' + PANEL_ID + '-slider-rate-window-val');
+
+        // ★ 绘图采样间隔滑块：10~120 分钟，每 10 分钟一档；只做前端绘图抽稀
         var computeGroup = document.createElement('div');
         computeGroup.id = PANEL_ID + '-slider-compute-step';
         computeGroup.style.cssText = 'display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;';
-        computeGroup.title = '绘图采样间隔：每 N 分钟取一帧参与计算（按实际采样间隔换算；当前采样每 ' + dcSampleLabel() + '一次）。只抽稀绘图计算，服务端仍按原采样间隔保存。';
+        computeGroup.title = '绘图采样间隔：每 N 分钟取一帧参与绘图计算（按实际采样间隔换算；当前采样每 ' + dcSampleLabel() + '一次）。只抽稀绘图计算，服务端仍按原采样间隔保存。';
         computeGroup.innerHTML =
             '<span>绘图采样间隔</span>' +
             '<input type="range" id="' + PANEL_ID + '-slider-compute-step-input" min="10" max="' + DC_COMPUTE_STEP_MAX + '" step="10" value="' + dcComputeStepMin + '" style="width:75px">' +
@@ -5992,9 +5701,9 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         remarkRow.id = PANEL_ID + '-remarkrow';
         remarkRow.style.cssText = 'position:relative;display:inline-flex;align-items:center;flex:0 0 auto;font-size:10px;color:var(--muted,#8b93a3);';
         remarkRow.innerHTML =
-            '<div id="' + PANEL_ID + '-remarkhead" title="数据菜单：用户备注 / 绕缓存 / 加速豁免 / 导出" ' +
+            '<div id="' + PANEL_ID + '-remarkhead" title="菜单：图像平滑自定义调节 / 用户备注 / 绕缓存 / 加速豁免 / 导出" ' +
             'style="cursor:pointer;user-select:none;color:var(--text-2,#a6adbb);white-space:nowrap;">' +
-            '数据 ▾</div>' +
+            '菜单 ▾</div>' +
             // 二级菜单（默认隐藏，点按钮展开，点外面/按 Esc 收起）
             '<div id="' + PANEL_ID + '-datamenu" style="display:none;position:absolute;left:0;bottom:20px;' +
             'min-width:168px;background:var(--surface,#221b0d);border:1px solid var(--line-strong,#2c323d);border-radius:6px;' +
@@ -6011,12 +5720,8 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             'cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;">采样间隔…</div>' +
             '<div class="' + PANEL_ID + '-mi" data-mi="logline" style="padding:4px 8px;border-radius:4px;' +
             'cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;">纵轴分界 ' + dcLogLineLabel() + '…</div>' +
-            '<div class="' + PANEL_ID + '-mi" data-mi="tolerance" style="padding:4px 8px;border-radius:4px;' +
-            'cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;">容差…</div>' +
-            '<div class="' + PANEL_ID + '-mi" data-mi="smooth" style="padding:4px 8px;border-radius:4px;' +
-            'cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;">平滑窗口与规则…</div>' +
-            '<div class="' + PANEL_ID + '-mi" data-mi="sampling" style="padding:4px 8px;border-radius:4px;' +
-            'cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;">绘图采样间隔…</div>' +
+            '<div class="' + PANEL_ID + '-mi" data-mi="readadvanced" style="padding:4px 8px;border-radius:4px;' +
+            'cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;">图像平滑自定义调节</div>' +
             // 主题（深色 / 浅色）
             '<div class="' + PANEL_ID + '-mi" data-mi="theme" style="padding:4px 8px;border-radius:4px;' +
             'cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;">主题：深色</div>' +
@@ -6052,6 +5757,15 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             mi.addEventListener('mouseenter', function () { mi.style.background = 'var(--hover,#262b35)'; });
             mi.addEventListener('mouseleave', function () { mi.style.background = 'transparent'; });
         });
+
+        // ---- 菜单项：图像平滑自定义调节（在可拖动的弹层里改，底栏位置始终不变）----
+        var readAdvMi = dataMenuEl.querySelector('[data-mi="readadvanced"]');
+        if (readAdvMi) {
+            readAdvMi.addEventListener('click', function (ev) {
+                ev.stopPropagation();
+                openReadDialog();
+            });
+        }
 
         // ---- 菜单项：深色 / 浅色主题 ----
         var themeMi = dataMenuEl.querySelector('[data-mi="theme"]');
@@ -6137,101 +5851,109 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             });
         }
 
-        // ★ 增速平滑设置：窗口长度 + 规则（放进「菜单 → 平滑窗口与规则」设置弹层）
-        var smoothRow = document.createElement('div');
-        smoothRow.id = PANEL_ID + '-smoothrow';
-        smoothRow.style.cssText = 'display:flex;align-items:center;gap:8px;font-size:11px;color:var(--text-2,#a6adbb);flex-wrap:wrap;';
-        smoothRow.innerHTML =
-            '<span>平滑窗口</span>' +
-            '<input type="range" id="' + PANEL_ID + '-slider-rate-window-input" min="0" max="12" step="0.5" value="' + rateSmoothWindowH + '" style="width:120px">' +
-            '<b id="' + PANEL_ID + '-slider-rate-window-val" style="color:var(--text,#e8eaee);display:inline-block;min-width:32px">' + (rateSmoothWindowH > 0 ? rateSmoothWindowH + 'h' : '关闭') + '</b>';
-        var rateRuleBtn = mkBtn('规则：' + (rateSmoothRule === 'fwd' ? '向后' : '对称'),
-            '平滑规则切换。\n对称：取点前后各半个窗口的数据加权平均（原有行为）。\n向后：前面的窗口最多 30 分钟（小窗口取总宽度的 1/4），其余窗口都取点之后的数据。\n因为 WFSim 要等另一名用户验算通过才发放积分，头部用户算得快时，增速的瓶颈在验算速度，点的数值更多由后面的数据反映。',
-            function () {
-                rateSmoothRule = (rateSmoothRule === 'fwd') ? 'sym' : 'fwd';
-                saveRateSmoothSettings();
-                rateRuleBtn.textContent = '规则：' + (rateSmoothRule === 'fwd' ? '向后' : '对称');
-                render(lastRenderHistory);
-            });
-        smoothRow.appendChild(rateRuleBtn);
-        var rateWinInp = smoothRow.querySelector('#' + PANEL_ID + '-slider-rate-window-input');
-        var rateWinVal = smoothRow.querySelector('#' + PANEL_ID + '-slider-rate-window-val');
-        rateWinInp.addEventListener('input', function () {
-            rateSmoothWindowH = parseFloat(this.value);
-            rateWinVal.textContent = rateSmoothWindowH > 0 ? rateSmoothWindowH + 'h' : '关闭';
-            saveRateSmoothSettings();
-            render(lastRenderHistory);
-        });
+        // ★ 底栏中段：总滑块「图像平滑」贴左挨着菜单，状态小字贴右挨着记录点/视角，两端各自顶到按钮旁。
+        var readCenter = document.createElement('div');
+        readCenter.id = PANEL_ID + '-readcenter';
+        readCenter.style.cssText = 'display:flex;flex:1 1 auto;min-width:0;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;row-gap:4px;';
+        readCenter.appendChild(readGroup);
 
-        // ★ 三项显示设置收进「菜单」弹层：容差、平滑窗口与规则、绘图采样间隔。
-        //   底栏只留数据状态和工具按钮，不再常驻滑块。
-        var dcSetMask = document.createElement('div');
-        dcSetMask.id = PANEL_ID + '-settingsmask';
-        dcSetMask.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:100050;display:none;background:rgba(0,0,0,.28);';
-        dcSetMask.innerHTML =
-            '<div id="' + PANEL_ID + '-settingsdlg" role="dialog" aria-modal="true" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(380px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;box-sizing:border-box;padding:12px 14px;background:var(--panel3,#12151b);color:var(--text,#e8eaee);border:1px solid var(--accent,#4a9eff);border-radius:12px;box-shadow:0 20px 56px rgba(0,0,0,.55);font:13px/1.5 system-ui,sans-serif;">' +
-              '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;"><b id="' + PANEL_ID + '-settings-title" style="font-size:13px;"></b><span style="flex:1"></span><button id="' + PANEL_ID + '-settings-close" type="button" style="background:transparent;border:1px solid var(--line,#252a33);color:var(--text-2,#a6adbb);border-radius:8px;padding:2px 8px;font:inherit;font-size:11px;cursor:pointer;">关闭</button></div>' +
-              '<div data-dcset="tolerance" style="display:none;flex-direction:column;gap:6px;"></div>' +
-              '<div data-dcset="smooth" style="display:none;flex-direction:column;gap:6px;"></div>' +
-              '<div data-dcset="sampling" style="display:none;flex-direction:column;gap:6px;"></div>' +
+        // ★ 图像平滑自定义调节收进菜单弹层，打开、拖动和关闭都不改底栏布局。
+        smoothRow.style.display = 'flex';
+        smoothRow.style.flexWrap = 'wrap';
+        smoothRow.style.whiteSpace = 'normal';
+        smoothRow.style.rowGap = '6px';
+        smoothRow.style.fontSize = '11px';
+        smoothRow.style.color = 'var(--text-2,#a6adbb)';
+        var readMask = document.createElement('div');
+        readMask.id = PANEL_ID + '-readmask';
+        readMask.style.cssText = 'position:fixed;left:0;top:0;right:0;bottom:0;z-index:100050;display:none;background:rgba(0,0,0,.28);';
+        readMask.innerHTML =
+            '<div id="' + PANEL_ID + '-readdlg" role="dialog" aria-modal="true" aria-labelledby="' + PANEL_ID + '-readtitle" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(390px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;box-sizing:border-box;padding:12px 14px;background:var(--panel3,#12151b);color:var(--text,#e8eaee);border:1px solid var(--accent,#4a9eff);border-radius:12px;box-shadow:0 20px 56px rgba(0,0,0,.55);font:13px/1.5 system-ui,sans-serif;white-space:normal;text-align:left;">' +
+              '<div id="' + PANEL_ID + '-readdrag" style="display:flex;align-items:center;gap:8px;margin:-6px -8px 6px;padding:6px 8px;cursor:move;touch-action:none;user-select:none;-webkit-user-select:none;"><b id="' + PANEL_ID + '-readtitle" style="font-size:13px;">图像平滑自定义调节</b><span style="flex:1"></span><button id="' + PANEL_ID + '-read-close" type="button" style="background:transparent;border:1px solid var(--line,#252a33);color:var(--text-2,#a6adbb);border-radius:8px;padding:2px 8px;font:inherit;font-size:11px;cursor:pointer;">关闭</button></div>' +
+              '<div style="font-size:11px;line-height:1.6;color:var(--muted,#8b93a3);margin-bottom:8px;">在这里单独改某一项，就按单项值绘图；再拖底栏的「图像平滑」，会按总档位重新统一容差、增速窗口、规则配比和画法。</div>' +
+              '<div style="font-size:11px;color:var(--muted,#8b93a3);margin:2px 0 4px;">像素容差 <span style="opacity:.8">（占图高 0–40%，0 = 关闭）</span></div>' +
+              '<div id="' + PANEL_ID + '-readtols" style="display:flex;flex-direction:column;gap:5px;"></div>' +
+              '<div style="border-top:1px solid var(--line,#252a33);margin:10px 0 6px;"></div>' +
+              '<div style="font-size:11px;color:var(--muted,#8b93a3);margin-bottom:4px;">增速图的窗口、规则与线型</div>' +
+              '<div id="' + PANEL_ID + '-readsmooth" style="display:flex;flex-direction:column;align-items:flex-start;gap:6px;"></div>' +
+              '<div style="border-top:1px solid var(--line,#252a33);margin:10px 0 6px;"></div>' +
+              '<div style="font-size:11px;color:var(--muted,#8b93a3);margin-bottom:4px;">绘图采样间隔（只影响前端取帧，不改原始历史）</div>' +
+              '<div id="' + PANEL_ID + '-readcompute"></div>' +
             '</div>';
-        document.documentElement.appendChild(dcSetMask);
-        var dcSetSecs = dcSetMask.querySelectorAll('[data-dcset]');
-        function dcSetSection(kind) {
-            for (var si = 0; si < dcSetSecs.length; si++) {
-                if (dcSetSecs[si].getAttribute('data-dcset') === kind) return dcSetSecs[si];
-            }
-            return null;
+        document.documentElement.appendChild(readMask);
+        var readDlg = readMask.querySelector('#' + PANEL_ID + '-readdlg');
+        var readDragBar = readDlg.querySelector('#' + PANEL_ID + '-readdrag');
+        readMask.querySelector('#' + PANEL_ID + '-readtols').appendChild(rateGroup);
+        readMask.querySelector('#' + PANEL_ID + '-readtols').appendChild(ratioGroup);
+        readMask.querySelector('#' + PANEL_ID + '-readtols').appendChild(globalGroup);
+        readMask.querySelector('#' + PANEL_ID + '-readtols').appendChild(diffGroup);
+        readMask.querySelector('#' + PANEL_ID + '-readsmooth').appendChild(smoothRow);
+        readMask.querySelector('#' + PANEL_ID + '-readcompute').appendChild(computeGroup);
+        var readLastFocus = null;
+        var readDrag = null;
+        function clampReadDialog() {
+            if (readMask.style.display !== 'block' || readDlg.style.transform !== 'none') return;
+            var dr = readDlg.getBoundingClientRect();
+            var w = dr.width, h = dr.height;
+            var nx = Math.max(0, Math.min(Math.max(0, window.innerWidth - w), parseFloat(readDlg.style.left) || 0));
+            var ny = Math.max(0, Math.min(Math.max(0, window.innerHeight - h), parseFloat(readDlg.style.top) || 0));
+            readDlg.style.left = nx + 'px';
+            readDlg.style.top = ny + 'px';
         }
-        function dcSetHint(sec, text) {
-            var d = document.createElement('div');
-            d.style.cssText = 'font-size:11px;color:var(--muted,#8b93a3);';
-            d.textContent = text;
-            sec.appendChild(d);
+        function openReadDialog() {
+            if (typeof openDataMenu === 'function') openDataMenu(false);
+            readLastFocus = document.activeElement;
+            readMask.style.display = 'block';
+            clampReadDialog();
+            var closeBtn = readMask.querySelector('#' + PANEL_ID + '-read-close');
+            if (closeBtn && closeBtn.focus) { try { closeBtn.focus({ preventScroll: true }); } catch (e) {} }
         }
-        var dcTolSec = dcSetSection('tolerance');
-        dcSetHint(dcTolSec, '按绘图区高度的百分比（0–40%），0 = 关闭；各视图分别保存。');
-        dcTolSec.appendChild(rateGroup);
-        dcTolSec.appendChild(ratioGroup);
-        dcTolSec.appendChild(globalGroup);
-        dcTolSec.appendChild(diffGroup);
-        var dcSmoothSec = dcSetSection('smooth');
-        dcSetHint(dcSmoothSec, '只影响增速图。窗口宽度 0 = 关闭平滑；规则可选前后对称或主要看之后。');
-        dcSmoothSec.appendChild(smoothRow);
-        var dcSamplingSec = dcSetSection('sampling');
-        dcSetHint(dcSamplingSec, '只影响绘图计算，不改服务端采集与保存的原始快照；拖动后立即重画并记住。');
-        dcSamplingSec.appendChild(computeGroup);
-        var dcSetTitles = { tolerance: '容差', smooth: '平滑窗口与规则', sampling: '绘图采样间隔' };
-        function openDcSettings(kind) {
-            if (!dcSetTitles[kind]) return;
-            dcSetMask.querySelector('#' + PANEL_ID + '-settings-title').textContent = dcSetTitles[kind];
-            for (var si = 0; si < dcSetSecs.length; si++) {
-                dcSetSecs[si].style.display = dcSetSecs[si].getAttribute('data-dcset') === kind ? 'flex' : 'none';
-            }
-            dcSetMask.style.display = 'block';
+        function closeReadDialog() {
+            if (readMask.style.display !== 'block') return;
+            readDrag = null;
+            readMask.style.display = 'none';
+            if (readLastFocus && readLastFocus.focus) { try { readLastFocus.focus({ preventScroll: true }); } catch (e) {} }
         }
-        function closeDcSettings() { dcSetMask.style.display = 'none'; }
-        dcSetMask.addEventListener('click', function (ev) {
-            if (ev.target === dcSetMask) closeDcSettings();
+        readMask.querySelector('#' + PANEL_ID + '-read-close').addEventListener('click', closeReadDialog);
+        // 点遮罩空白、点面板空白都不关闭；只能点「关闭」或按 Esc。
+        readDragBar.addEventListener('pointerdown', function (ev) {
+            if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+            if (ev.target && ev.target.closest && ev.target.closest('button')) return;
+            var r = readDlg.getBoundingClientRect();
+            readDlg.style.transform = 'none';
+            readDlg.style.left = r.left + 'px';
+            readDlg.style.top = r.top + 'px';
+            readDrag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, left: r.left, top: r.top };
+            try { readDragBar.setPointerCapture(ev.pointerId); } catch (e) {}
+            ev.preventDefault();
         });
-        dcSetMask.querySelector('#' + PANEL_ID + '-settings-close').addEventListener('click', closeDcSettings);
+        readDragBar.addEventListener('pointermove', function (ev) {
+            if (!readDrag || readDrag.id !== ev.pointerId) return;
+            var dr = readDlg.getBoundingClientRect();
+            var w = dr.width, h = dr.height;
+            var nx = readDrag.left + ev.clientX - readDrag.x;
+            var ny = readDrag.top + ev.clientY - readDrag.y;
+            nx = Math.max(0, Math.min(Math.max(0, window.innerWidth - w), nx));
+            ny = Math.max(0, Math.min(Math.max(0, window.innerHeight - h), ny));
+            readDlg.style.left = nx + 'px';
+            readDlg.style.top = ny + 'px';
+        });
+        function endReadDrag(ev) {
+            if (!readDrag || (ev && ev.pointerId !== readDrag.id)) return;
+            try { readDragBar.releasePointerCapture(readDrag.id); } catch (e) {}
+            readDrag = null;
+        }
+        readDragBar.addEventListener('pointerup', endReadDrag);
+        readDragBar.addEventListener('pointercancel', endReadDrag);
+        window.addEventListener('resize', clampReadDialog);
         document.addEventListener('keydown', function (ev) {
-            if (ev.key === 'Escape' && dcSetMask.style.display === 'block') closeDcSettings();
+            if ((ev.key === 'Escape' || ev.key === 'Esc') && readMask.style.display === 'block') { ev.preventDefault(); closeReadDialog(); }
         });
-        function wireDcSettingMenu(kind) {
-            var mi = dataMenuEl.querySelector('[data-mi="' + kind + '"]');
-            if (!mi) return;
-            mi.addEventListener('click', function (ev) {
-                ev.stopPropagation();
-                openDataMenu(false);
-                openDcSettings(kind);
-            });
-        }
-        wireDcSettingMenu('tolerance');
-        wireDcSettingMenu('smooth');
-        wireDcSettingMenu('sampling');
 
+        // 底栏 DOM 顺序：[左下菜单][中段：左滑杆、右小字（由 shim 填入）][计数（隐藏）][右下工具]。
         foot.appendChild(sliderWrap);
+        foot.appendChild(readCenter);
+
 
         // 原来的 cnt 和 tools 照常添加
         var cnt = document.createElement('span');
@@ -6890,53 +6612,75 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             'opacity:.7';
         panel.appendChild(grip);
 
-        // ★ 滑块事件绑定 (只处理像素容差滑块)
+        // ★ 图像平滑：拖到任意档位都按档位和当前选区重新统一四项设置
+        readInp.addEventListener('input', function () {
+            var v = parseFloat(this.value);
+            if (!isFinite(v)) v = 0;
+            dcReadLevel = Math.max(0, Math.min(DC_READ_MAX, Math.round(v)));
+            dcReadAuto = true;
+            render(lastRenderHistory);
+            dcReadSave();
+        });
+
+        // 以下逐项控制只在菜单的「图像平滑自定义调节」弹层里露出；任一项改动都会标为「已改单项」。
         var ratePxInp = document.querySelector('#' + PANEL_ID + '-slider-rate-px-input');
         var ratePxVal = document.querySelector('#' + PANEL_ID + '-slider-rate-px-val');
-
-        ratePxInp.addEventListener('input', function() {
+        ratePxInp.addEventListener('input', function () {
             var value = parseInt(this.value, 10) / 100;
+            dcReadAuto = false;
             CONFIG.RATE_SMOOTH_TOLERANCE_PX = value;
             RATE_SMOOTH_TOLERANCE_PX = value;
-            ratePxVal.textContent = Math.round(value * 100);
+            if (value > 0) dcReadCurve = true;
+            dcReadSave();
             render(lastRenderHistory);
         });
 
         var ratioPxInp = document.querySelector('#' + PANEL_ID + '-slider-ratio-px-input');
         var ratioPxVal = document.querySelector('#' + PANEL_ID + '-slider-ratio-px-val');
-
-        ratioPxInp.addEventListener('input', function() {
+        ratioPxInp.addEventListener('input', function () {
             var value = parseInt(this.value, 10) / 100;
+            dcReadAuto = false;
             CONFIG.RATIO_SMOOTH_TOLERANCE_PX = value;
             RATIO_SMOOTH_TOLERANCE_PX = value;
-            ratioPxVal.textContent = Math.round(value * 100);
+            if (value > 0) dcReadCurve = true;
+            dcReadSave();
             render(lastRenderHistory);
         });
 
         var globalPxInp = document.querySelector('#' + PANEL_ID + '-slider-global-px-input');
         var globalPxVal = document.querySelector('#' + PANEL_ID + '-slider-global-px-val');
-
-        globalPxInp.addEventListener('input', function() {
+        globalPxInp.addEventListener('input', function () {
             var value = parseInt(this.value, 10) / 100;
+            dcReadAuto = false;
             CONFIG.GLOBAL_SMOOTH_TOLERANCE_PX = value;
             GLOBAL_SMOOTH_TOLERANCE_PX = value;
-            globalPxVal.textContent = Math.round(value * 100);
+            if (value > 0) dcReadCurve = true;
+            dcReadSave();
             render(lastRenderHistory);
         });
 
-        // ★ 分差像素容差滑块：0~40%，只影响分差的贪心斜线去抖
         var diffPxInp = document.querySelector('#' + PANEL_ID + '-slider-diff-px-input');
         var diffPxVal = document.querySelector('#' + PANEL_ID + '-slider-diff-px-val');
-
-        diffPxInp.addEventListener('input', function() {
+        diffPxInp.addEventListener('input', function () {
             var value = parseInt(this.value, 10) / 100;
+            dcReadAuto = false;
             CONFIG.DIFF_SMOOTH_TOLERANCE_PX = value;
             DIFF_SMOOTH_TOLERANCE_PX = value;
-            diffPxVal.textContent = Math.round(value * 100);
+            if (value > 0) dcReadCurve = true;
+            dcReadSave();
             render(lastRenderHistory);
         });
 
-        // ★ 绘图采样间隔滑块事件：改完立即按新粒度重算重画，并记住选择（刷新后仍在）
+        rateWinInp.addEventListener('input', function () {
+            dcReadAuto = false;
+            rateSmoothWindowH = parseFloat(this.value);
+            if (!isFinite(rateSmoothWindowH)) rateSmoothWindowH = 0;
+            if (rateSmoothWindowH > 0) dcReadCurve = true;
+            dcReadSave();
+            render(lastRenderHistory);
+        });
+
+        // 绘图采样间隔是独立的前端抽稀，不参与总滑块的四项联动。
         var computeStepInp = document.querySelector('#' + PANEL_ID + '-slider-compute-step-input');
         var computeStepVal = document.querySelector('#' + PANEL_ID + '-slider-compute-step-val');
         computeStepInp.addEventListener('input', function () {
@@ -6949,8 +6693,34 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             render(lastRenderHistory);
         });
 
-        // 这些控件已经收进「菜单」设置弹层：各视图的容差都在同一个弹层里显示，不再按页签隐藏。
-        function updateSliderVisibility() {}
+        // 总控联动后把派生值回写到滑块 / 文字，逐项视图永远显示当前真正生效的值。
+        function syncReadabilityUi() {
+            readInp.value = String(dcReadLevel);
+            readVal.textContent = String(Math.round(dcReadLevel));
+            readState.hidden = dcReadAuto;
+            // 面板样式给 b 设了 !important 的正文色，这里用行内 important 才能真正让自改状态变色。
+            readVal.style.setProperty('color', dcReadAuto ? '#e8eaee' : '#4a9eff', 'important');
+            ratePxInp.value = String(pctInit(RATE_SMOOTH_TOLERANCE_PX));
+            ratePxVal.textContent = String(pctInit(RATE_SMOOTH_TOLERANCE_PX));
+            ratioPxInp.value = String(pctInit(RATIO_SMOOTH_TOLERANCE_PX));
+            ratioPxVal.textContent = String(pctInit(RATIO_SMOOTH_TOLERANCE_PX));
+            globalPxInp.value = String(pctInit(GLOBAL_SMOOTH_TOLERANCE_PX));
+            globalPxVal.textContent = String(pctInit(GLOBAL_SMOOTH_TOLERANCE_PX));
+            diffPxInp.value = String(pctInit(DIFF_SMOOTH_TOLERANCE_PX));
+            diffPxVal.textContent = String(pctInit(DIFF_SMOOTH_TOLERANCE_PX));
+            rateWinInp.value = String(rateSmoothWindowH);
+            rateWinVal.textContent = rateSmoothWindowH > 0 ? (Math.round(rateSmoothWindowH * 10) / 10) + 'h' : '关闭';
+            rateRuleBtn.textContent = '规则：' + dcReadRuleLabel();
+            lineModeBtn.textContent = '线条：' + (dcReadCurve ? '曲线' : '折线');
+        }
+        dcReadUiSync = syncReadabilityUi;
+
+        // 根据模式控制总滑块显隐；单项与绘图采样间隔始终留在图像平滑自定义调节弹层里。
+        function updateSliderVisibility() {
+            var hasReadability = (viewMode === 'rate' || viewMode === 'ratio' || viewMode === 'global' || viewMode === 'diff');
+            // 底栏只按当前视图决定总滑块是否适用；逐项控件始终留在菜单弹层里，不随视图搬进搬出。
+            readGroup.style.display = hasReadability ? 'inline-flex' : 'none';
+        }
 
         // 初始化显隐
         updateSliderVisibility();
