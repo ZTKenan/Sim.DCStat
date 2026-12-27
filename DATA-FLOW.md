@@ -1,17 +1,15 @@
 # Data flow
 
-This documents what the archived review implementation in this repository reads,
-keeps, for how long, and serves. It describes only this audit snapshot, which
-is not deployed anywhere; it is not the data-flow record of the separately
-maintained live site. The only third-party input is WFSim's public contributor
-feed.
+This documents exactly what the service reads, what it keeps, for how long, and
+what it serves. It pairs with the maintained service on `main`. The only
+third-party input is WFSim's public contributor feed.
 
 ## 1. Sources
 
 | source | what is read | how often | notes |
 | --- | --- | --- | --- |
 | `https://cdn.wfsim.app/stats/contributors.json` | the public leaderboard: rotating `key`, optional `name`, optional `profile`, `points`, `week`, `recent` | once per sampling interval (default 1 hour) | a name shown on the public ranking is the single consent signal (WFSim #46 final policy); named rows enter personal records, anonymous rows contribute to site totals only. The service never asks WFSim for private data |
-| engine release endpoints (`wfsim.app/release.json`, simfleet releases) | release markers only | disabled by default (`engineEnabled: false`, `DC_ENGINE_ENABLED=0` or `enginePollMs: 0`); when enabled, every 5 minutes | kept for the standalone review build; this is the snapshot's default, not a statement about the separately maintained live site |
+| engine release endpoints (`wfsim.app/release.json`, simfleet releases) | release markers only | disabled by default (`engineEnabled: false`, `DC_ENGINE_ENABLED=0` or `enginePollMs: 0`); when enabled, every 5 minutes | kept for the standalone build; the official page at `https://stats.wfsim.app` does not show engine markers |
 
 A row is **public** when the feed publishes a name for it. A row with only a
 `profile` (no name) is treated as anonymous.
@@ -27,9 +25,8 @@ One JSON file (`dataFile`), rewritten atomically after each sample.
 
 There is no deeper archive or export: per-person records older than `keepDays`
 are dropped. Per-person series are read from these snapshots; there is no
-separate curve table or endpoint. This review implementation does not read
-WFSim's official settled archive or serve historical weekly/monthly final
-boards. The file format is `v4`; an older `v3` file is ignored
+separate curve table or endpoint. Weekly/monthly final results come from WFSim's
+official settled archive. The file format is `v4`; an older `v3` file is ignored
 because it stored anonymous contributors per person. `v3` is this service's own
 earlier format, migrated from the author's standalone project — WFSim has never
 published such a file.
@@ -84,9 +81,10 @@ published such a file.
 | `GET /api/leftmarks`, `/api/logline` | display state | public |
 | `GET /api/engine-events` | release markers | public, informational |
 
-The mount is configurable as a root or a prefixed path. This repository is not
-deployed, so nothing here establishes the live service's host, origin or mount.
-The CORS defaults below are the snapshot's configuration, not an operator record.
+The official deployment is `https://stats.wfsim.app/` — a root mount on its own
+browser origin, separate from `https://wfsim.app` (host-only login cookies are
+not shared). `basePath` remains available for a prefixed mount, but the official
+service uses the empty root path.
 
 Every `/api/*` write is `405`; maintenance runs locally through
 `server/tools/dc.js` while the HTTP service is stopped (a lock file prevents

@@ -1,13 +1,13 @@
 # 数据流
 
-本文说明本仓库中留档的评审实现读什么、存什么、存多久、对外提供什么。它只描述这份审计快照，不代表任何已部署服务，也不能作为另行维护的线上站点的数据流记录。唯一的第三方输入是 WFSim 的公开贡献者 feed。
+本文说明该服务读什么、存什么、存多久、对外提供什么，与 `main` 上维护的服务配套。唯一的第三方输入是 WFSim 的公开贡献者 feed。
 
 ## 1. 数据来源
 
 | 来源 | 读取内容 | 频率 | 说明 |
 | --- | --- | --- | --- |
 | `https://cdn.wfsim.app/stats/contributors.json` | 公开榜单：按天轮换的 `key`、可选 `name`、可选 `profile`、`points`、`week`、`recent` | 每个采样周期一次（默认 1 小时） | 在榜上显示名字就是同意公开统计（WFSim #46 最终口径），具名行进个人记录；匿名行只计入合计，不落个人轨迹。服务从不向 WFSim 索取任何非公开数据 |
-| 引擎版本接口（`wfsim.app/release.json`、simfleet releases） | 仅版本标记 | 默认关闭（`engineEnabled: false`、`DC_ENGINE_ENABLED=0` 或 `enginePollMs: 0`）；启用时每 5 分钟 | 仅为独立评审版保留；这是本快照的默认值，不代表另行维护的线上站点 |
+| 引擎版本接口（`wfsim.app/release.json`、simfleet releases） | 仅版本标记 | 默认关闭（`engineEnabled: false`、`DC_ENGINE_ENABLED=0` 或 `enginePollMs: 0`）；启用时每 5 分钟 | 仅为独立版保留；官方页 `https://stats.wfsim.app` 不展示引擎标记 |
 
 feed 为某行发布 `name` 时，该行才算**公开**。只有 `profile` 没有名字的行按匿名处理。
 
@@ -20,7 +20,7 @@ feed 为某行发布 `name` 时，该行才算**公开**。只有 `profile` 没�
 | 快照 `entries[]` | `{t, p, w, r, i, g?}`：只含公开署名的贡献者，`points`/周/月数组按相同顺序加稳定整数 id；`g` 是所有人合成的站点总量 | `keepDays`（默认 400 天），滚动删除；90 天前按 6 小时抽稀 |
 | 本地视图状态 `leftmarks`、`logline` | `leftmarks` 是“时间轴记录点”（图表左界）的时间戳集合；`logline` 是增速纵轴线性/对数的分界值 | 直到重置 |
 
-没有更深的归档或导出：超过 `keepDays` 的逐人记录会被删掉。个人曲线直接由这些快照里的逐人积分还原，没有单独的曲线表或接口；积分分布按贡献者逐个展示（匿名行显示“匿名”），不做分组合并。这份评审实现不读取 WFSim 的官方结期归档，也不提供历史周／月最终榜单。文件格式为 `v4`；旧 `v3` 文件因曾按人保存匿名贡献者而不读——`v3` 是本服务自己的早期格式（从作者的独立项目移植而来），不是上游 WFSim 发布过的格式。
+没有更深的归档或导出：超过 `keepDays` 的逐人记录会被删掉。个人曲线直接由这些快照里的逐人积分还原，没有单独的曲线表或接口；积分分布按贡献者逐个展示（匿名行显示“匿名”），不做分组合并。周/月最终成绩由 WFSim 官方结期归档承担。文件格式为 `v4`；旧 `v3` 文件因曾按人保存匿名贡献者而不读——`v3` 是本服务自己的早期格式（从作者的独立项目移植而来），不是上游 WFSim 发布过的格式。
 
 ## 3. 匿名贡献者
 
@@ -50,7 +50,7 @@ feed 为某行发布 `name` 时，该行才算**公开**。只有 `profile` 没�
 | `GET /api/leftmarks`、`/api/logline` | 展示状态 | 公开 |
 | `GET /api/engine-events` | 版本标记 | 公开，仅作信息展示 |
 
-本快照可以配置成根路径或带前缀的挂载。本仓库没有部署，因此这些配置不能证明线上服务的域名、来源或挂载路径。下方的 CORS 默认值只是快照的配置，不是运维记录。
+官方部署地址是 `https://stats.wfsim.app/`：独立浏览器源的根路径挂载，与 `https://wfsim.app` 隔离（主站 host-only 登录 Cookie 不跨子域共享）。`basePath` 仍可用于带前缀的挂载，但官方服务使用空根路径。
 
 所有 `/api/*` 的写操作一律返回 `405`；维护操作在 HTTP 服务停止后于本机通过 `server/tools/dc.js` 执行（lock 文件防止并发写入）。CORS 只回应 WFSim 的固定 origin（`https://wfsim.app`、`https://www.wfsim.app`、`https://stats.wfsim.app`），绝不为 `*`。
 

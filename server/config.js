@@ -2,8 +2,7 @@
 /**
  * 运行配置：默认值 → server/config.json（若存在）→ 环境变量逐层覆盖。
  *
- * 这是审计快照的本地运行配置，不描述任何线上部署。配置决定端口 / 路径 /
- * 上游地址：
+ * 站点部署成什么形态都只靠这份配置，代码里不再写死端口 / 路径 / 上游地址：
  *   · 本机采集：默认配置即可，数据落在 server/data/dc-data.json
  *   · 上游只读 demo：{ "demo": true, "dataFile": "server/data/sample.json" }，
  *     或者用 DC_DEMO=1 临时起一个只读实例
@@ -11,12 +10,13 @@
  * 采样默认按小时。具名贡献者的快照（含逐人积分）保留 keepDays 天（默认 400），
  * 90 天以前的快照按 6 小时抽稀。
  *
- * basePath 可设成挂载前缀（例如 "/stats"），留空为根路径；页面用相对路径
- * 请求，两种挂载方式都能工作。这只是快照支持的选项，不是部署记录。
+ * 官方部署在独立子域 https://stats.wfsim.app 的根路径（basePath 留空）；
+ * basePath 仍可设成挂载前缀（例如 "/stats"），供需要前缀挂载的部署使用。
+ * 页面用相对路径请求，两种挂载方式都能工作。
  *
  * 后台引擎 / GitHub Releases 轮询默认关闭（engineEnabled: false，或
- * enginePollMs: 0 / DC_ENGINE_ENABLED=0），不需要 GitHub token。启用后仅用于
- * 本地评审展示；这份快照的默认值不代表另行维护的线上服务设置。
+ * enginePollMs: 0 / DC_ENGINE_ENABLED=0）；官方服务不展示引擎标记，也不需要
+ * GitHub token。仅独立版需要时再打开。
  *
  * 字段与默认值见 DEFAULTS；server/config.example.json 是可直接复制的一份示例。
  */
