@@ -23,7 +23,7 @@
     var LOG_LINE_KEY = 'wfsim-hist-logline-v1';     // 增速纵轴「线性/对数」分界（分/分钟），0 = 不用对数段
     var PANEL_ID = 'wfsim-hist-panel';
     // 脚本本体换过一次（apply-patch 重新生成）时改这个号，让浏览器别用缓存里的旧 vendor 脚本
-    var SCRIPT_VER = '20261227e';   // 本地站：0–20 档图像平滑、可拖动自定义面板、线性增速时间轴 + 真实名次具名下拉等部署补丁
+    var SCRIPT_VER = '20261227f';   // 本地站：0–20 档图像平滑、可拖动自定义面板、线性增速时间轴 + 真实名次具名下拉等部署补丁
     var VENDOR_SRC = '/vendor/wfsim-userscript.js?v=' + SCRIPT_VER;
     var TOP_BAR_H = 0;   // dc: 网页顶栏已隐藏，面板从窗口顶部开始
     // ?noclamp=1：截图用。放开「面板必须压在顶栏下面」的限制，允许顶到最上面
@@ -38,6 +38,12 @@
     var isLocal = false;
     var lastMeta = null;
     var scriptLoaded = false;
+
+    // 浏览器默认查看的用户（本地模拟登录态）。只存公开具名用户的数字 id，不是上游会话。
+    var VIEWER_KEY = 'wfsim-dc-viewer-v1';
+    var viewerRows = [];
+    var viewerUi = null;
+    var viewerBootMode = null;
 
     function $(id) { return document.getElementById(id); }
 
@@ -406,6 +412,9 @@
                 try { localStorage.setItem(PROFILES_KEY, JSON.stringify(pmMerge)); } catch (e) {}
             }
 
+            // 默认用户选人器：最新快照 id + 三榜实际名次/积分 + 上游贡献者段位。
+            installViewerRows(d);
+
             paintBoard(d.top);
             applyLocalUi(d.meta && d.meta.local);
             applyServerLeftMarks(d.leftmarks);
@@ -659,6 +668,49 @@
         '#wfsim-hist-panel-x{display:none!important}'
     ].join('\n');
 
+    var VIEWER_CSS = [
+        '#dc-viewer-dialog{position:fixed;inset:0;z-index:200000;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(8,10,14,.72);backdrop-filter:blur(4px)}',
+        '#dc-viewer-dialog[hidden]{display:none}',
+        '#dc-viewer-dialog *{box-sizing:border-box}',
+        '.dcv-card{width:min(720px,100%);max-height:min(820px,calc(100vh - 32px));display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line-strong,#303846);border-radius:16px;background:var(--panel3,#12151b);color:var(--text,#e8eaee);box-shadow:0 26px 80px rgba(0,0,0,.62);font:13px/1.55 system-ui,"Segoe UI",sans-serif}',
+        '.dcv-head{display:flex;align-items:flex-start;gap:12px;padding:18px 22px 8px;flex:0 0 auto}',
+        '.dcv-head h2{margin:0 0 4px;font-size:18px;line-height:1.35;color:var(--text,#f2f4f8)}',
+        '.dcv-sub{margin:0;color:var(--text-2,#a6adbb);font-size:12px}',
+        '.dcv-x{margin-left:auto;flex:none;padding:2px 9px;border:0;border-radius:8px;background:transparent;color:var(--muted,#8b93a3);font-size:20px;line-height:1.2;font-family:inherit;cursor:pointer}',
+        '.dcv-x:hover{background:var(--panel2,#1e222b);color:var(--text,#fff)}',
+        '.dcv-notice{margin:4px 22px 8px;padding:8px 11px;border:1px solid rgba(232,195,122,.3);border-radius:9px;background:rgba(232,195,122,.08);color:var(--gold,#e8c37a);font-size:12px;display:none;flex:0 0 auto}',
+        '.dcv-look{padding:8px 22px 3px;flex:0 0 auto}',
+        '.dcv-look label{display:block;margin-bottom:5px;color:var(--text-2,#a6adbb);font-size:12px}',
+        '#dc-viewer-search{width:100%;padding:10px 12px;border:1px solid var(--line-strong,#303846);border-radius:10px;background:var(--panel2,#1e222b);color:var(--text,#e8eaee);font:14px system-ui,sans-serif;outline:none}',
+        '#dc-viewer-search:focus{border-color:var(--accent,#4a9eff);box-shadow:0 0 0 3px rgba(74,158,255,.13)}',
+        '.dcv-count{padding:6px 22px 4px;color:var(--muted,#8b93a3);font-size:11px;min-height:24px;flex:0 0 auto}',
+        '#dc-viewer-results{flex:1 1 auto;overflow-y:auto;margin:0 12px;padding:2px 6px 6px;scrollbar-width:thin;min-height:120px}',
+        '.dcv-row{display:grid;grid-template-columns:62px minmax(0,1fr);gap:11px;align-items:center;width:100%;margin:4px 0;padding:10px;border:1px solid var(--line,#262c36);border-radius:11px;background:var(--surface,#171a21);color:var(--text,#e8eaee);text-align:left;cursor:pointer;font:inherit}',
+        '.dcv-row:hover,.dcv-row:focus-visible{border-color:var(--accent,#4a9eff);background:var(--panel2,#1e222b);outline:none}',
+        '.dcv-row[data-current="1"]{border-color:var(--accent,#4a9eff);box-shadow:inset 0 0 0 1px var(--accent,#4a9eff)}',
+        '.dcv-badge{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:46px;padding:4px 2px;border:1px solid rgba(74,158,255,.28);border-radius:9px;background:rgba(74,158,255,.08)}',
+        '.dcv-badge small{font-size:9px;letter-spacing:.06em;color:var(--muted,#8b93a3)}',
+        '.dcv-badge b{font-size:21px;line-height:1.18;color:var(--accent,#4a9eff);font-variant-numeric:tabular-nums}',
+        '.dcv-who{display:flex;align-items:baseline;gap:8px;min-width:0;margin-bottom:6px}',
+        '.dcv-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:650;color:var(--text,#f2f4f8)}',
+        '.dcv-current{margin-left:auto;flex:none;padding:1px 6px;border-radius:99px;background:rgba(74,158,255,.15);color:var(--accent,#4a9eff);font-size:10px}',
+        '.dcv-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}',
+        '.dcv-metric{min-width:0;padding:4px 7px;border-radius:6px;background:rgba(255,255,255,.035)}',
+        '.dcv-metric small{display:block;font-size:10px;color:var(--muted,#8b93a3)}',
+        '.dcv-metric b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:600;color:var(--text,#e8eaee);font-variant-numeric:tabular-nums}',
+        '.dcv-empty{padding:22px 10px;color:var(--muted,#8b93a3);text-align:center;font-size:12px}',
+        '.dcv-hint{margin:2px 20px 10px;padding:9px 11px;border-radius:9px;background:rgba(255,255,255,.035);color:var(--text-2,#a6adbb);font-size:11.5px;line-height:1.65;flex:0 0 auto}',
+        '.dcv-hint a{color:var(--accent,#4a9eff);text-decoration:none}',
+        '.dcv-hint a:hover{text-decoration:underline}',
+        '.dcv-hint b{color:var(--text,#e8eaee);font-weight:600}',
+        '.dcv-foot{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 22px 16px;border-top:1px solid var(--line,#252a33);flex:0 0 auto}',
+        '.dcv-foot button{padding:6px 12px;border-radius:8px;border:1px solid var(--line-strong,#303846);background:var(--panel2,#1e222b);color:var(--text-2,#a6adbb);font:12px system-ui,sans-serif;cursor:pointer}',
+        '.dcv-foot button:hover{border-color:var(--accent,#4a9eff);color:var(--text,#f2f4f8)}',
+        '.dcv-foot .dcv-logout{color:#efb0a6;border-color:rgba(239,176,166,.25)}',
+        '.dcv-foot .dcv-esc{margin-left:auto}',
+        '@media (max-width:620px){.dcv-head{padding:14px 14px 6px}.dcv-look{padding:6px 14px 2px}.dcv-count{padding:6px 14px 4px}#dc-viewer-results{margin:0 4px}.dcv-hint{margin:2px 12px 8px}.dcv-foot{padding:10px 14px 14px}.dcv-row{grid-template-columns:54px minmax(0,1fr);gap:8px;padding:8px}.dcv-metrics{gap:3px}.dcv-metric{padding:3px 4px}.dcv-metric b{font-size:10px}}'
+    ].join('\n');
+
     function menuItem(key, label, handler) {
         var it = document.createElement('div');
         it.className = PANEL_ID + '-mi';
@@ -668,6 +720,299 @@
         it.textContent = label;
         it.addEventListener('click', handler);
         return it;
+    }
+
+    // ---------------------------------------------------------------- 默认查看的用户
+    // 浏览器本地的「模拟上游登录」：不上传、不认证、不改 WFSim 账号。只记一个公开具名
+    // 用户的稳定 id，由 vendor 用它把历史窗口居中。撤回/转匿名由最新快照的不存在来判断。
+
+    function readViewerSession() {
+        try {
+            var raw = localStorage.getItem(VIEWER_KEY);
+            if (raw == null) return null;
+            var s = JSON.parse(raw);
+            return (s && s.v === 1) ? s : null;
+        } catch (e) { return null; }
+    }
+    function writeViewerSession(s) {
+        try { localStorage.setItem(VIEWER_KEY, JSON.stringify(s)); return true; }
+        catch (e) { return false; }
+    }
+    function viewerRank(v) {
+        var n = Number(v);
+        return (v != null && isFinite(n) && n > 0) ? n : null;
+    }
+    function viewerBadge(raw) {
+        if (!raw || typeof raw !== 'object') return null;
+        var rank = Number(raw.rank);
+        if (!isFinite(rank) || rank <= 0) return null;
+        var num = function (v) { var n = Number(v); return v == null || !isFinite(n) ? null : n; };
+        return { rank: Math.round(rank), xp: num(raw.xp), xpAtRank: num(raw.xpAtRank != null ? raw.xpAtRank : raw.xp_at_rank), xpAtNext: num(raw.xpAtNext != null ? raw.xpAtNext : raw.xp_at_next) };
+    }
+
+    /** 只把最新快照里仍在公开具名的真实用户放进搜索结果；用 id 对齐三榜和工时。 */
+    function installViewerRows(d) {
+        var es = (d && Array.isArray(d.entries)) ? d.entries : [];
+        var last = es.length ? es[es.length - 1] : null;
+        var names = (d && d.names) || {};
+        var byId = {};
+        if (last && Array.isArray(last.i)) {
+            for (var k = 0; k < last.i.length; k++) {
+                var rawId = last.i[k];
+                if (rawId == null) continue;
+                var id = Number(rawId);
+                if (!isFinite(id)) continue;
+                var nm = names[id] != null ? names[id] : names[String(id)];
+                nm = String(nm == null ? '' : nm).trim();
+                if (!nm || nm.indexOf('匿名') === 0) continue;
+                byId[id] = {
+                    id: id, name: nm,
+                    pts: Number(last.p && last.p[k]) || 0,
+                    week: Number(last.w && last.w[k]) || 0,
+                    recent: Number(last.r && last.r[k]) || 0,
+                    rankAll: viewerRank(last.ra && last.ra[k]),
+                    rankWeek: viewerRank(last.rw && last.rw[k]),
+                    rankRecent: viewerRank(last.rm && last.rm[k]),
+                    contributorRank: null
+                };
+            }
+        }
+        var memberList = (d && Array.isArray(d.members)) ? d.members : ((d && Array.isArray(d.top)) ? d.top : []);
+        if (memberList.length) {
+            for (var j = 0; j < memberList.length; j++) {
+                var m = memberList[j];
+                if (!m || m.id == null) continue;
+                var row = byId[Number(m.id)];
+                if (!row) continue;
+                var mn = String(m.name == null ? '' : m.name).trim();
+                if (mn && mn.indexOf('匿名') !== 0) row.name = mn;
+                if (m.pts != null) row.pts = Number(m.pts) || 0;
+                if (m.week != null) row.week = Number(m.week) || 0;
+                if (m.recent != null) row.recent = Number(m.recent) || 0;
+                row.rankAll = viewerRank(m.rankAll) || row.rankAll;
+                row.rankWeek = viewerRank(m.rankWeek) || row.rankWeek;
+                row.rankRecent = viewerRank(m.rankRecent) || row.rankRecent;
+                row.contributorRank = viewerBadge(m.contributorRank) || row.contributorRank;
+            }
+        }
+        viewerRows = Object.keys(byId).map(function (id) { return byId[id]; });
+        viewerRows.sort(function (a, b) {
+            var ar = a.rankAll == null ? 1e9 : a.rankAll, br = b.rankAll == null ? 1e9 : b.rankAll;
+            return ar - br || b.pts - a.pts || a.id - b.id;
+        });
+    }
+
+    function latestSnapshotHasId(id) {
+        if (id == null) return false;
+        var h = readHistory();
+        var last = h.length ? h[h.length - 1] : null;
+        if (!last || !Array.isArray(last.i)) return false;
+        for (var i = 0; i < last.i.length; i++) if (Number(last.i[i]) === Number(id)) return true;
+        return false;
+    }
+    function viewerDisplayName(s) {
+        if (!s) return '';
+        for (var i = 0; i < viewerRows.length; i++) if (Number(viewerRows[i].id) === Number(s.id)) return viewerRows[i].name;
+        return s.name || ('#' + s.id);
+    }
+    function viewerActiveSession() {
+        var s = readViewerSession();
+        return (s && s.skipped !== true && s.id != null) ? s : null;
+    }
+    function viewerFmtPoints(v) {
+        var n = Number(v) || 0;
+        try { return Math.round(n).toLocaleString('zh-CN'); }
+        catch (e) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+    }
+    function viewerFmtRank(rk) { return rk == null ? '未上榜' : ('第 ' + rk + ' 名'); }
+
+    function updateViewerMenu() {
+        var active = viewerActiveSession();
+        var s = readViewerSession();
+        var change = document.querySelector('[data-dc-viewer]');
+        var out = document.querySelector('[data-dc-viewerlogout]');
+        if (change) {
+            if (active) {
+                change.textContent = '当前默认：' + viewerDisplayName(active) + ' · 更换…';
+                change.title = '更换浏览器默认查看的具名用户（只在本机模拟登录）';
+            } else if (s && s.revokedName) {
+                change.textContent = '重新选择默认用户…';
+                change.title = '上次模拟登录的 ' + s.revokedName + ' 已转为匿名或撤回公开';
+            } else {
+                change.textContent = '设置默认查看的用户…';
+                change.title = '选择浏览器默认查看的具名用户（只在本机模拟登录）';
+            }
+        }
+        if (out) {
+            out.style.display = active ? '' : 'none';
+            out.title = active ? '退出本机的模拟登录，不操作 WFSim 账号' : '';
+        }
+    }
+
+    function buildViewerUi() {
+        if (viewerUi) return viewerUi;
+        var el = document.createElement('div');
+        el.id = 'dc-viewer-dialog';
+        el.hidden = true;
+        el.innerHTML = [
+            '<div class="dcv-card" role="dialog" aria-modal="true" aria-labelledby="dc-viewer-title" aria-describedby="dc-viewer-sub">',
+            '  <div class="dcv-head"><div><h2 id="dc-viewer-title">默认查看的用户</h2>',
+            '    <p class="dcv-sub" id="dc-viewer-sub">用用户名搜索公开具名的贡献者。选中后，历史图会显示以该用户为 0 的相邻 5 位具名用户；换周榜、月榜或总榜时按该榜名次重新居中。</p></div>',
+            '    <button type="button" class="dcv-x" id="dc-viewer-close" aria-label="关闭选人弹窗">×</button></div>',
+            '  <div class="dcv-notice" id="dc-viewer-notice" role="status"></div>',
+            '  <div class="dcv-look"><label for="dc-viewer-search">按用户名搜索</label>',
+            '    <input id="dc-viewer-search" type="search" autocomplete="off" spellcheck="false" placeholder="输入用户名，例如：SuperExboom"></div>',
+            '  <div class="dcv-count" id="dc-viewer-count" role="status" aria-live="polite"></div>',
+            '  <div id="dc-viewer-results" role="listbox" aria-label="公开具名贡献者搜索结果"></div>',
+            '  <div class="dcv-hint">想让自己也能被搜到？可以在 <a href="https://wfsim.app/signup" target="_blank" rel="noopener noreferrer">WFSim 注册 / 登录</a>，再到 <a href="https://wfsim.app/account" target="_blank" rel="noopener noreferrer">账户设置</a>里公开用户名。<br>',
+            '    <b>只有公开具名的贡献者才会被记录个人曲线。</b>仍匿名或改回匿名后，服务端会从下一条快照起清除其个人历史；本页的模拟登录也会退出，图表回到默认前 5 名。<br>',
+            '    这里只是浏览器里的模拟登录，不会登录或修改你的 WFSim 账号。</div>',
+            '  <div class="dcv-foot"><button type="button" class="dcv-logout" id="dc-viewer-logout">退出模拟登录</button>',
+            '    <button type="button" class="dcv-esc" id="dc-viewer-skip">暂不选择</button></div>',
+            '</div>'
+        ].join('');
+        document.body.appendChild(el);
+        viewerUi = el;
+        el.addEventListener('click', function (e) { if (e.target === el) cancelViewerPicker(); });
+        document.getElementById('dc-viewer-close').addEventListener('click', cancelViewerPicker);
+        document.getElementById('dc-viewer-skip').addEventListener('click', cancelViewerPicker);
+        document.getElementById('dc-viewer-logout').addEventListener('click', logoutViewerSession);
+        document.getElementById('dc-viewer-search').addEventListener('input', function () { renderViewerResults(this.value); });
+        document.getElementById('dc-viewer-results').addEventListener('click', function (e) {
+            var btn = e.target && e.target.closest ? e.target.closest('button[data-viewer-id]') : null;
+            if (btn) chooseViewerRow(Number(btn.getAttribute('data-viewer-id')));
+        });
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape' && viewerUi && !viewerUi.hidden) { e.preventDefault(); e.stopPropagation(); cancelViewerPicker(); }
+        }, true);
+        return el;
+    }
+
+    function viewerMetricHtml(label, rank, pts) {
+        var rk = rank == null ? '未上榜' : ('第 ' + rank + ' 名');
+        return '<div class="dcv-metric"><small>' + label + ' · ' + rk + '</small><b>' + viewerFmtPoints(pts) + ' 分</b></div>';
+    }
+    function renderViewerResults(query) {
+        if (!viewerUi) return;
+        var box = document.getElementById('dc-viewer-results');
+        var cnt = document.getElementById('dc-viewer-count');
+        var q = String(query == null ? '' : query).trim();
+        var needle = q.toLowerCase();
+        var matches = needle ? viewerRows.filter(function (r) { return r.name.toLowerCase().indexOf(needle) >= 0; }) : viewerRows.slice(0, 8);
+        if (!viewerRows.length) {
+            cnt.textContent = '还没有公开具名用户的数据';
+            box.innerHTML = '<div class="dcv-empty">首条具名贡献者快照同步后，就可以在这里搜索选人。</div>';
+            return;
+        }
+        if (!needle) {
+            cnt.textContent = '共 ' + viewerRows.length + ' 位公开具名贡献者；输入用户名搜索，目前先列出总榜前 8 位。';
+        } else {
+            cnt.textContent = matches.length ? ('找到 ' + matches.length + ' 位匹配的用户' + (matches.length > 100 ? '，先显示前 100 位，请继续输入缩小范围。' : '。')) : ('没有找到用户名包含「' + q + '」的公开具名贡献者。');
+        }
+        if (!matches.length) {
+            box.innerHTML = '<div class="dcv-empty">' + (needle ? '换个关键词试试；也可以到 WFSim 注册并公开用户名。' : '') + '</div>';
+            return;
+        }
+        var active = viewerActiveSession();
+        var shown = matches.slice(0, 100);
+        var html = '';
+        for (var i = 0; i < shown.length; i++) {
+            var r = shown[i];
+            var cr = r.contributorRank;
+            var tierTitle = cr ? ('WFSim 贡献者段位 rank ' + cr.rank + (cr.xp == null ? '' : ' · 经验 ' + viewerFmtPoints(cr.xp))) : '这份数据没有提供贡献者段位 rank';
+            var current = active && Number(active.id) === Number(r.id);
+            html += '<button type="button" class="dcv-row" role="option" data-viewer-id="' + r.id + '"' +
+                (current ? ' data-current="1" aria-selected="true"' : '') + ' title="设为默认查看：' + esc(r.name) + '">' +
+                '<span class="dcv-badge" title="' + esc(tierTitle) + '"><small>段位 RANK</small><b>' + (cr ? esc(String(cr.rank)) : '—') + '</b></span>' +
+                '<span><span class="dcv-who"><span class="dcv-name">' + esc(r.name) + '</span>' +
+                (current ? '<span class="dcv-current">当前默认</span>' : '') + '</span>' +
+                '<span class="dcv-metrics">' + viewerMetricHtml('总榜', r.rankAll, r.pts) + viewerMetricHtml('周榜', r.rankWeek, r.week) + viewerMetricHtml('月榜', r.rankRecent, r.recent) + '</span></span>' +
+                '</button>';
+        }
+        box.innerHTML = html;
+    }
+
+    function openViewerPicker(opts) {
+        opts = opts || {};
+        buildViewerUi();
+        var active = viewerActiveSession();
+        var s = readViewerSession();
+        var mode = opts.reason || (active ? 'change' : 'choose');
+        var title = mode === 'first' ? '第一次来，想默认查看谁的曲线？' : (mode === 'revoked' ? '模拟登录已结束' : (active ? '更换默认查看的用户' : '设置默认查看的用户'));
+        document.getElementById('dc-viewer-title').textContent = title;
+        var notice = document.getElementById('dc-viewer-notice');
+        if (mode === 'revoked') {
+            var old = opts.name || (s && s.revokedName) || '所选用户';
+            notice.textContent = '「' + old + '」已不再公开具名。服务端从下一条快照起清除了此人的个人历史，这里的模拟登录也已退出。你可以重新选一位，或先按排名浏览。';
+            notice.style.display = 'block';
+        } else {
+            notice.textContent = '';
+            notice.style.display = 'none';
+        }
+        document.getElementById('dc-viewer-logout').style.display = active ? '' : 'none';
+        document.getElementById('dc-viewer-skip').textContent = active ? '取消' : '暂不选择，按排名浏览';
+        document.getElementById('dc-viewer-search').value = '';
+        viewerUi.hidden = false;
+        renderViewerResults('');
+        setTimeout(function () {
+            if (!viewerUi || viewerUi.hidden) return;
+            var inp = document.getElementById('dc-viewer-search');
+            if (inp) inp.focus();
+        }, 30);
+    }
+
+    function closeViewerPickerUi() { if (viewerUi) viewerUi.hidden = true; }
+    function cancelViewerPicker() {
+        // 首次访问点了「暂不选择」、关闭、按 Esc 或点遮罩，都记下来，不每次刷新都追问。
+        if (readViewerSession() === null) writeViewerSession({ v: 1, skipped: true });
+        closeViewerPickerUi();
+        updateViewerMenu();
+    }
+    function chooseViewerRow(id) {
+        var row = null;
+        for (var i = 0; i < viewerRows.length; i++) if (Number(viewerRows[i].id) === Number(id)) { row = viewerRows[i]; break; }
+        if (!row) return;
+        if (!latestSnapshotHasId(row.id)) {
+            document.getElementById('dc-viewer-count').textContent = '这位用户已不在最新公开榜单，请刷新页面后再试。';
+            return;
+        }
+        var applied = window.__dcViewerApi ? window.__dcViewerApi.setViewer(row.id) : false;
+        if (!applied) {
+            document.getElementById('dc-viewer-count').textContent = '暂时无法切换（图表还没准备好），请刷新页面后再试。';
+            return;
+        }
+        window.__dcViewer = { id: Number(row.id) };
+        writeViewerSession({ v: 1, skipped: false, id: Number(row.id), name: row.name });
+        closeViewerPickerUi();
+        updateViewerMenu();
+        toast('默认查看：' + row.name + ' · ' + viewerFmtRank(row.rankAll), 3000);
+    }
+    function logoutViewerSession() {
+        var s = viewerActiveSession();
+        if (!s) { toast('当前没有模拟登录', 2000); closeViewerPickerUi(); return; }
+        var oldName = viewerDisplayName(s);
+        writeViewerSession({ v: 1, skipped: true });
+        window.__dcViewer = null;
+        if (window.__dcViewerApi) window.__dcViewerApi.clearViewer();
+        closeViewerPickerUi();
+        updateViewerMenu();
+        toast('已退出模拟登录：' + oldName + '；图表回到默认前 5 名', 3500);
+    }
+    function markViewerRevoked(s) {
+        var oldName = viewerDisplayName(s);
+        writeViewerSession({ v: 1, skipped: true, revokedName: oldName, revokedAt: Date.now() });
+        window.__dcViewer = null;
+        return oldName;
+    }
+    /** 下一条快照里没有这个 id（已转匿名/撤回公开）→ 清除模拟会话并提示。 */
+    function checkViewerInvalidation() {
+        var s = viewerActiveSession();
+        if (!s || latestSnapshotHasId(s.id)) return false;
+        var oldName = markViewerRevoked(s);
+        if (window.__dcViewerApi) window.__dcViewerApi.clearViewer();
+        updateViewerMenu();
+        setTimeout(function () { openViewerPicker({ reason: 'revoked', name: oldName }); }, 0);
+        return true;
     }
 
     /** 顶栏那些按钮收进面板左下角菜单：弹层标题改成「菜单」，项插在最前面 */
@@ -683,9 +1028,13 @@
                     break;
                 }
             }
-            head.title = '面板菜单：说明 / 重置 / 下载脚本 / 导入导出 / 清空历史';
+            head.title = '面板菜单：默认用户 / 说明 / 重置 / 下载脚本 / 导入导出 / 清空历史';
         }
         var items = [
+            menuItem('viewer', '设置默认查看的用户…', function () {
+                openViewerPicker({ reason: viewerActiveSession() ? 'change' : 'choose' });
+            }),
+            menuItem('viewerlogout', '退出模拟登录', logoutViewerSession),
             menuItem('hint', '说明…', function () {
                 var h = $('hint');
                 if (h) h.classList.toggle('show');
@@ -702,13 +1051,14 @@
             items.push(menuItem('clear', '清空服务端历史…', function () { doClear(); }));
         }
         for (var j = items.length - 1; j >= 0; j--) dm.insertBefore(items[j], dm.firstChild);
+        updateViewerMenu();
     }
 
     function injectPanelCss() {
         if (document.getElementById('dc-panel-css')) return;
         var st = document.createElement('style');
         st.id = 'dc-panel-css';
-        st.textContent = PANEL_CSS + EXTRA_CSS;
+        st.textContent = PANEL_CSS + EXTRA_CSS + VIEWER_CSS;
         document.head.appendChild(st);
     }
 
@@ -754,6 +1104,7 @@
         }
         decorateDataMenu(lastMeta);
         injectMenuExtras();
+        updateViewerMenu();
     }
 
     // ---------------------------------------------------------------- 面板尺寸
@@ -862,6 +1213,16 @@
             setTimeout(decoratePanel, 600);
             // 视口尺寸可能晚一拍才定下来，补一次「只收不放」的检查
             setTimeout(clampPanelIntoView, 800);
+            // 首次访问先问默认用户；已选的人若撤回公开，也已由启动检查记下了原因。
+            if (viewerBootMode === 'first') openViewerPicker({ reason: 'first' });
+            else if (viewerBootMode === 'revoked') {
+                var rv = readViewerSession();
+                openViewerPicker({ reason: 'revoked', name: rv && rv.revokedName });
+            } else if (window.__dcViewer && window.__dcViewerApi) {
+                window.__dcViewerApi.setViewer(window.__dcViewer.id);
+                updateViewerMenu();
+            }
+            viewerBootMode = null;
         };
         document.body.appendChild(s);
     }
@@ -1000,6 +1361,8 @@
             var before = readHistory().length;
             var after = r.data.entries.length;
             writeHistory(r.data.entries);
+            // 服务端已清掉转匿名者的行：下一条快照一到，模拟登录立即作废，窗口回到前 5 名。
+            checkViewerInvalidation();
             applyNames(r.data.names);
             if (r.data.profiles && typeof r.data.profiles === 'object') {
                 var pmMerge2 = {};
@@ -1325,6 +1688,20 @@
         // dc: 网页版数据以服务端为准 —— 脚本不再自己抓上游、自己写历史（省 CPU，也不会再和张冠李戴的历史打架）
         window.__dcServerMode = true;
         boot.then(function () {
+            var s = readViewerSession();
+            if (s === null) {
+                viewerBootMode = 'first';
+            } else if (s.skipped !== true && s.id != null) {
+                if (latestSnapshotHasId(s.id)) {
+                    window.__dcViewer = { id: Number(s.id) };
+                    viewerBootMode = 'active';
+                } else {
+                    markViewerRevoked(s);
+                    viewerBootMode = 'revoked';
+                }
+            } else {
+                viewerBootMode = 'skipped';
+            }
             loadUserscript();
         });
     }

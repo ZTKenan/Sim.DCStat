@@ -71,6 +71,7 @@ const state = {
     idMap: {},          // 上游 key -> 稳定整数 id
     profiles: {},       // 上游 profile -> 稳定整数 id（改名 / key 每日轮换都不会断）
     names: {},          // id -> 用户名（导出 v2 的 names 表；导入时以文件为准）
+    currentMembers: [], // 最新一条成功快照的公开具名成员（三榜名次、积分、贡献者段位；只用于选人）
     leftmarks: {},      // 记录点（左界）：slot('rate|total' 等) -> 时间戳，本机设置后给所有人当默认值
     leftmarksAt: 0,     // 记录点最后一次更新时间
     logline: null,      // 增速纵轴「线性/对数」分界（分/分钟），本机设置后给所有访客当默认值
@@ -126,6 +127,17 @@ function loadState() {
         state.idMap = raw.idMap && typeof raw.idMap === 'object' ? raw.idMap : {};
         state.profiles = raw.profiles && typeof raw.profiles === 'object' ? raw.profiles : {};
         state.names = raw.names && typeof raw.names === 'object' ? raw.names : {};
+        // 旧版曾把匿名占位写成个人行；加载时按隐私口径清掉，具名历史保留。
+        const anonIds = Object.keys(state.names).filter(id => /^匿名/.test(state.names[id] || '')).map(Number);
+        state.currentMembers = cleanCurrentMembers(raw.currentMembers).filter(p => {
+            if (/^匿名/.test(p.name || '')) return false;
+            const mid = p.profile ? state.profiles['p:' + p.profile] : state.idMap[p.key];
+            return mid == null || anonIds.indexOf(Number(mid)) < 0;
+        });
+        if (anonIds.length) {
+            anonIds.forEach(purgePerson);
+            log('[load] 清除旧版匿名个人行 ' + anonIds.length + ' 人（具名历史保留）');
+        }
         state.leftmarks = raw.leftmarks && typeof raw.leftmarks === 'object' ? raw.leftmarks : {};
         state.leftmarksAt = Number(raw.leftmarksAt) || 0;
         state.logline = (raw.logline === 0 || (typeof raw.logline === "number" && raw.logline > 0)) ? Number(raw.logline) : null;
@@ -136,6 +148,7 @@ function loadState() {
         state.upstreamDay = raw.upstreamDay || null;
         state.lastError = raw.lastError || null;
         log('[load] 已载入历史 ' + state.entries.length + ' 条，id 水位 ' + state.nextId);
+        if (anonIds.length) save(true);   // 立即落盘，不把旧匿名个人行留在下一轮采样之前
     } catch (e) {
         log('[load] 读取数据失败：' + e.message);
     }
@@ -156,6 +169,7 @@ function save(now = false) {
             idMap: state.idMap,
             profiles: state.profiles,
             names: state.names,
+            currentMembers: state.currentMembers,
             leftmarks: state.leftmarks,
             leftmarksAt: state.leftmarksAt || 0,
             logline: state.logline,
@@ -229,11 +243,21 @@ async function getUpstream(force) {
     return json;
 }
 
-/** 把上游 rankings 拆成「快照成员（总榜前 N + 周榜前 N + 月榜前 N 去重）」和全站合计 */
+/** 一次上游抓取：公开具名的贡献者逐人记录；匿名只累进全站合计，不保留个人历史。 */
 function buildSnapshot(json) {
     const all = (json && json.rankings && json.rankings.all) || [];
-    if (!Array.isArray(all) || all.length < TOP_N) throw new Error('上游数据不完整（rankings.all 只有 ' + (all ? all.length : 0) + ' 条）');
-
+    if (!Array.isArray(all) || !all.length) throw new Error('上游数据不完整（rankings.all 为空）');
+    const rankings = (json && json.rankings) || {};
+    const rankMapOf = list => {
+        const out = Object.create(null);
+        if (!Array.isArray(list)) return out;
+        for (let i = 0; i < list.length; i++) {
+            const c = list[i];
+            if (c && c.key != null) out[String(c.key)] = i + 1;
+        }
+        return out;
+    };
+    const rankAll = rankMapOf(rankings.all), rankWeek = rankMapOf(rankings.week), rankRecent = rankMapOf(rankings.recent);
     const seen = Object.create(null);
     const people = [];
     for (const c of all) {
@@ -241,39 +265,54 @@ function buildSnapshot(json) {
         const key = String(c.key);
         if (seen[key]) continue;
         seen[key] = 1;
-        const name = (typeof c.name === 'string' && c.name.trim()) ? c.name : ('匿名_' + key.slice(0, 4));
+        const publicName = typeof c.name === 'string' && !!c.name.trim();
         people.push({
-            key,
-            name,
+            key, name: publicName ? c.name.trim() : '', publicName,
             profile: c.profile ? String(c.profile) : null,
             pts: Number(c.points) || 0,
             week: Number(c.week) || 0,
-            recent: Number(c.recent) || 0
+            recent: Number(c.recent) || 0,
+            rankAll: rankAll[key] || null,
+            rankWeek: rankWeek[key] || null,
+            rankRecent: rankRecent[key] || null,
+            contributorRank: contributorRankOf(c)
         });
     }
-
-    const byPts = people.slice().sort((a, b) => b.pts - a.pts);
-    const top = byPts.slice(0, TOP_N);
-    const used = Object.create(null);
-    top.forEach(p => { used[p.key] = 1; });
-    const addBy = field => {
-        const arr = people.filter(p => typeof p[field] === 'number').sort((a, b) => b[field] - a[field]);
-        let added = 0;
-        for (let i = 0; i < arr.length && added < TOP_N; i++) {
-            const p = arr[i];
-            if (used[p.key]) continue;
-            used[p.key] = 1;
-            top.push(p);
-            added++;
-        }
-    };
-    addBy('week');
-    addBy('recent');
-
     const g = { t: 0, w: 0, r: 0 };
     for (const p of people) { g.t += p.pts; g.w += p.week; g.r += p.recent; }
+    const named = people.filter(p => p.publicName).sort((a, b) => b.pts - a.pts);
+    return { top: named, members: named, g, people, at: json.at || null, day: json.day || null };
+}
 
-    return { top, g, people: byPts, at: json.at || null, day: json.day || null };
+/** 上游 contributor_rank 的段位徽章；只保留页面显示需要的字段。 */
+function contributorRankOf(c) {
+    const cr = c && c.contributor_rank;
+    if (!cr || typeof cr !== 'object') return null;
+    const rank = Number(cr.rank);
+    if (!Number.isFinite(rank) || rank <= 0) return null;
+    const num = v => (v == null || !Number.isFinite(Number(v))) ? null : Number(v);
+    return { rank: Math.round(rank), xp: num(cr.xp), xpAtRank: num(cr.xp_at_rank), xpAtNext: num(cr.xp_at_next) };
+}
+function publicCurrentMembers(members) {
+    return (Array.isArray(members) ? members : []).map(p => ({
+        key: String(p.key), name: p.name || '', profile: p.profile == null ? null : String(p.profile),
+        pts: Number(p.pts) || 0, week: Number(p.week) || 0, recent: Number(p.recent) || 0,
+        rankAll: p.rankAll == null ? null : Number(p.rankAll),
+        rankWeek: p.rankWeek == null ? null : Number(p.rankWeek),
+        rankRecent: p.rankRecent == null ? null : Number(p.rankRecent),
+        contributorRank: p.contributorRank || null
+    }));
+}
+function cleanCurrentMembers(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(p => p && p.key != null && p.name).map(p => ({
+        key: String(p.key), name: String(p.name), profile: p.profile == null ? null : String(p.profile),
+        pts: Number(p.pts) || 0, week: Number(p.week) || 0, recent: Number(p.recent) || 0,
+        rankAll: Number.isFinite(Number(p.rankAll)) ? Number(p.rankAll) : null,
+        rankWeek: Number.isFinite(Number(p.rankWeek)) ? Number(p.rankWeek) : null,
+        rankRecent: Number.isFinite(Number(p.rankRecent)) ? Number(p.rankRecent) : null,
+        contributorRank: p.contributorRank && Number.isFinite(Number(p.contributorRank.rank)) ? p.contributorRank : null
+    }));
 }
 
 // ---------------------------------------------------------------- 快照记录
@@ -392,48 +431,90 @@ function allocateIds(top, lastEntry) {
     return out;
 }
 
-/** 用一次上游快照更新历史；返回 {added, updated} */
+/** 撤回：转匿名或删号的人在下一次采样停记，名字、认人表和所有历史点位一起清掉。 */
+function reconcileNamed(people) {
+    const presentP = Object.create(null), presentN = Object.create(null), activeIds = new Set();
+    for (const p of people) {
+        if (!p || !p.publicName) continue;
+        if (p.profile) presentP[p.profile] = 1;
+        if (p.name) presentN[p.name.trim()] = 1;
+        let id = p.profile ? state.profiles['p:' + p.profile] : undefined;
+        if (id == null) id = state.idMap[p.key];
+        if (id != null) activeIds.add(Number(id));
+    }
+    for (const k of Object.keys(state.names)) {
+        const id = Number(k);
+        if (!activeIds.has(id) && presentN[state.names[k]]) activeIds.add(id);
+    }
+    const known = new Set();
+    for (const id of Object.values(state.profiles)) if (id != null) known.add(Number(id));
+    for (const id of Object.values(state.idMap)) if (id != null) known.add(Number(id));
+    for (const k of Object.keys(state.names)) known.add(Number(k));
+    let withdrawn = 0;
+    for (const id of known) if (!activeIds.has(id)) { purgePerson(id); withdrawn++; }
+    if (withdrawn) log('[withdraw] 撤回 ' + withdrawn + ' 人的个人历史（上游已不具名），对应历史已清除');
+    return withdrawn;
+}
+function purgePerson(id) {
+    if (id == null || !Number.isFinite(Number(id))) return;
+    id = Number(id);
+    for (const e of state.entries) {
+        if (!Array.isArray(e.i) || e.i.indexOf(id) < 0) continue;
+        const drop = e.i.map((v, k) => (v === id ? k : -1)).filter(k => k >= 0);
+        for (const f of ['p', 'w', 'r', 'i', 'ra', 'rw', 'rm']) {
+            if (Array.isArray(e[f])) e[f] = e[f].filter((_, k) => drop.indexOf(k) < 0);
+        }
+    }
+    delete state.names[id];
+    delete state.names[String(id)];
+    for (const k of Object.keys(state.idMap)) if (state.idMap[k] === id) delete state.idMap[k];
+    for (const k of Object.keys(state.profiles)) if (state.profiles[k] === id) delete state.profiles[k];
+}
+
+/** 用一次上游快照更新历史；匿名只进 g，不产生个人行。 */
 function recordSnapshot(snap, opts = {}) {
     const now = opts.t || Date.now();
-    const top = snap.top;
-    const p = top.map(r => r.pts);
-    const w = top.map(r => r.week);
-    const r = top.map(r => r.recent);
+    const recorded = (snap.members || snap.top || []).filter(m => m && m.publicName);
+    const p = recorded.map(r => r.pts);
+    const w = recorded.map(r => r.week);
+    const r = recorded.map(r => r.recent);
+    const ra = recorded.map(r => r.rankAll == null ? null : r.rankAll);
+    const rw = recorded.map(r => r.rankWeek == null ? null : r.rankWeek);
+    const rm = recorded.map(r => r.rankRecent == null ? null : r.rankRecent);
     const last = state.entries[state.entries.length - 1];
-
-    if (isZeroSnapshot(p)) {
+    const withdrawn = snap.people ? reconcileNamed(snap.people) : 0;
+    if (snap.g ? snap.g.t === 0 : isZeroSnapshot(p)) {
         log('[sample] 上游返回全 0 榜单（疑似站点故障），本次快照丢弃');
         state.lastError = '上游返回全 0 榜单，已丢弃';
         save();
-        return { added: false, updated: false, skipped: 'zero' };
+        return { added: false, updated: false, skipped: 'zero', withdrawn };
     }
-
-    const sameTop = last && Array.isArray(last.p) && last.p.length >= TOP_N && top.length >= TOP_N &&
-        pointsEqual(last.p.slice(0, TOP_N), p.slice(0, TOP_N));
-
+    const nextMembers = publicCurrentMembers(snap.members || []);
+    const membersChanged = JSON.stringify(nextMembers) !== JSON.stringify(state.currentMembers || []);
+    state.currentMembers = nextMembers;
+    const sameTop = last && Array.isArray(last.p) && last.p.length === p.length && pointsEqual(last.p, p);
     if (sameTop && !opts.forceNew && now - last.t < DUP_HEARTBEAT_MS) {
-        // 上游还没刷新：不新增快照，只把周榜/月榜/全站字段就地更新
         let dirty = false;
         if (!arraysEqual(last.w, w)) { last.w = w; dirty = true; }
         if (!arraysEqual(last.r, r)) { last.r = r; dirty = true; }
+        if (!arraysEqual(last.ra, ra)) { last.ra = ra; dirty = true; }
+        if (!arraysEqual(last.rw, rw)) { last.rw = rw; dirty = true; }
+        if (!arraysEqual(last.rm, rm)) { last.rm = rm; dirty = true; }
         if (snap.g) {
             const ng = { t: snap.g.t, w: snap.g.w, r: snap.g.r };
             if (!last.g || last.g.t !== ng.t || last.g.w !== ng.w || last.g.r !== ng.r) { last.g = ng; dirty = true; }
         }
-        if (dirty) save();
-        return { added: false, updated: dirty };
+        if (dirty || withdrawn || membersChanged) save();
+        return { added: false, updated: dirty || membersChanged, withdrawn };
     }
-
-    const resets = detectResets(last, top, now);
-    const ids = allocateIds(top, last);
-
-    const entry = { t: now, p, w, r, i: ids };
+    const resets = detectResets(last, recorded, now);
+    const ids = allocateIds(recorded, last);
+    const entry = { t: now, p, w, r, i: ids, ra, rw, rm };
     if (snap.g) entry.g = { t: snap.g.t, w: snap.g.w, r: snap.g.r };
     if (resets.dropped > 2) entry.x = 1;
     if (resets.clearWeek) entry.xw = 1;
     if (resets.clearMonth) entry.xr = 1;
     if (last && last.t && utcDay(last.t) !== utcDay(now)) entry.nf = 1;
-
     state.entries.push(entry);
     state.lastSampleAt = now;
     state.upstreamAt = snap.at;
@@ -441,7 +522,7 @@ function recordSnapshot(snap, opts = {}) {
     state.lastError = null;
     compact();
     save();
-    return { added: true, updated: false };
+    return { added: true, updated: false, withdrawn };
 }
 
 /** 最近 7 天全留；7~90 天按小时；更早按 6 小时；超过 400 天丢弃 */
@@ -881,6 +962,7 @@ function resetHistory() {
     state.idMap = {};
     state.profiles = {};
     state.names = {};
+    state.currentMembers = [];
     state.nextId = 0;
     state.lastSampleAt = 0;
     state.upstreamAt = null;
@@ -928,6 +1010,20 @@ function readBody(req) {
         req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
         req.on('error', reject);
     });
+}
+
+function clientMember(p) {
+    let rawId = p.profile ? state.profiles['p:' + p.profile] : undefined;
+    if (rawId == null) rawId = state.idMap[p.key];
+    return {
+        id: Number.isFinite(Number(rawId)) ? Number(rawId) : null,
+        key: String(p.key), name: p.name || '', profile: p.profile == null ? null : String(p.profile),
+        pts: Number(p.pts) || 0, week: Number(p.week) || 0, recent: Number(p.recent) || 0,
+        rankAll: p.rankAll == null ? null : Number(p.rankAll),
+        rankWeek: p.rankWeek == null ? null : Number(p.rankWeek),
+        rankRecent: p.rankRecent == null ? null : Number(p.rankRecent),
+        contributorRank: p.contributorRank || null
+    };
 }
 
 function metaPayload(req) {
@@ -994,10 +1090,12 @@ const server = http.createServer(async (req, res) => {
             let top = [];
             try {
                 const snap = buildSnapshot(await getUpstream(false));
-                top = snap.top.map(p => ({ key: p.key, name: p.name, profile: p.profile, pts: p.pts, week: p.week, recent: p.recent }));
+                top = snap.top.map(clientMember);
             } catch (e) {
                 state.lastError = e.message;
             }
+            // 上游临时失联时，最近一次成功快照的公开成员仍可用来选人看历史。
+            if (!top.length) top = (state.currentMembers || []).map(clientMember);
             const days = queryDays(query, BOOTSTRAP_DAYS);
             const entries = entriesWithin(days);
             return sendJson(res, 200, {

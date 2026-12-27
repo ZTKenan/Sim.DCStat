@@ -183,6 +183,20 @@ window.__dcSetView = function (opts) {
 页面侧入口是 `?view=&scope=&range=&span=`（见 `DC-SITE-README.md` 的「截图参数」一节），
 `shim.js` 解析完会调它，并在 `window.__dcViewApplied` 留下应用记录供截图侧轮询。
 
+## 补丁 48：浏览器默认查看的具名用户
+
+`patch48.js` 接在 patch47 之后，由 `apply-patch.js` 作为第 48 个补丁调用。它是托管基线 `feat/viewer-session-hosted` 的个人版适配，生成后的 `wfsim-userscript.js` 和 `download/wfsim-contrib-stats.user.js` 都由生成器产出，不要手改生成物。
+
+- `rankByCurrentScope`、`scopeRankedEntry`、分差锚定和顶部前五名改用最新快照的 `ra` / `rw` / `rm` 真实名次（允许 `null`）；`loadHistory` 的内存白名单也必须保留这三个数组，缺数组的旧导入数据才回退到旧的密集排序。
+- `window.__dcViewer` 的 id 是五人窗口的 0：`dcViewerWindow` 按当前榜的具名顺序取滑动五名，头尾不足从另一端补；`dcViewerButtons` 生成相对编号的十个快捷按钮，`data-pick-a/b` 仍是实际名次。个人版另有 `diffFrom` / `diffTo` 两条滑块，默认取本人与紧邻上方具名者，换榜重新居中。
+- 用户在当前榜没有名次（例如只在总榜具名）时不伪造名次：提示“当前周榜未上榜”，暂按该榜最靠前的五个具名名次显示，分差暂取最靠前两位具名者；切到有排名的榜后恢复正常以该用户为中心的窗口。
+- 个人版分差可手选任意名次区间。边界落在匿名空位时不会借用邻位用户的名字，也不会保留上一组统计：图例显示“匿名（未公开具名）”和“暂无分差数据”。
+- `window.__dcViewerApi.info/setViewer/clearViewer` 是自动化入口；`setViewer` 对最新快照里认可的在榜具名 id 生效，即使此人在当前榜未上榜。`__dcSetView` 等个人版原有入口保留。
+
+`dc-site/shim.js` 负责首次访问弹窗、按用户名搜索、贡献者段位徽章与三榜真实名次/积分、本地模拟登录（`wfsim-dc-viewer-v1`）、菜单里的更换/退出，以及新快照撤回具名后的自动退出。它只根据服务端的具名成员表渲染，不含账号登录、Cookie 或上游私有接口。
+
+个人版服务端的同名口径：`buildSnapshot` 从上游全部榜项读取具名者的三榜真实名次与 `contributor_rank`，匿名只计入全站合计；`recordSnapshot` 只写具名个人行和真实名次数组；转匿名/撤回公开的人在下一次采样由 `reconcileNamed` / `purgePerson` 清除名字、认人映射、全部历史列和 `currentMembers`。加载旧数据时还会清除旧版 `匿名_…` 占位个人行并立即保存，具名历史和全站合计不变。
+
 ## 注意
 
 - `dc.jiuuvd.cn.conf` 里 `/vendor/` 特意设成 `Cache-Control: no-cache`（走 ETag/304 校验），
