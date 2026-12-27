@@ -1,7 +1,7 @@
-# Data flow (review copy)
+# Data flow
 
 This documents exactly what the service reads, what it keeps, for how long, and
-what it serves. It pairs with a fixed review version of the fork. The only
+what it serves. It pairs with the maintained service on `main`. The only
 third-party input is WFSim's public contributor feed.
 
 ## 1. Sources
