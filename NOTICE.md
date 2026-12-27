@@ -1,19 +1,12 @@
 # NOTICE
 
-Sim.DCStat is a deployment copy of the contributor-points statistics tool
-maintained by kenan. Distributed under AGPL-3.0 (`LICENSE`). Copyright remains
-with the author; contribution terms follow the WFSim project CLA.
+Sim.DCStat is an independently maintained contributor-statistics web project
+by kenan, distributed under AGPL-3.0 (see `LICENSE`).
 
 Derived material:
 
-- `site/vendor/` contains the WFSim contributor-stats userscript and its
-  deployment patches (`apply-patch.js`), generated from the upstream userscript
-  of the same project.
-- `site/download/wfsim-contrib-stats.user.js` is a packaged copy of that
-  userscript.
-- No npm package or vendored library beyond those files: `server/server.js`
-  uses Node.js built-ins only.
+- `dc-site/vendor/wfsim-userscript.orig.js` is the upstream WFSim contributor-stats userscript. `dc-site/vendor/apply-patch.js` and the patch modules build the local deployment version from it.
+- `dc-site/vendor/wfsim-userscript.js` and `dc-site/download/wfsim-contrib-stats.user.js` are generated from that source.
+- The server uses Node.js built-in modules only; there is no npm dependency tree.
 
-No user data, credential, deployment path or service configuration of the
-production instance is included. `server/data/sample.json` is synthetic and
-produced by `server/tools/make-sample.mjs`.
+The repository contains source code and runtime configuration templates only. Live snapshots, logs, operator paths and service configuration belong to the deployment and are not committed here.

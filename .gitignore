@@ -1,9 +1,8 @@
-# Runtime state and logs never belong in the audit copy.
-server/data/dc-data.json
-server/data/*.log
-server/data/*.lock
-server/config.json
-.tmp/
+# Live snapshots, logs and local overrides are runtime data, never repository content.
+dc-server/data/
+dc-server/*.log
 *.out.log
 *.err.log
+.tmp/
 node_modules/
+.DS_Store
