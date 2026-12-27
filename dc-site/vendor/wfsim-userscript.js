@@ -2005,8 +2005,8 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         // 所有模式共用纯线性时间轴；不再为任何视图保留单独放大的最近一小时。
         function xAt(t) {
             if (span <= 0) return padL + plotW / 2;
-            var tt = t < t0 ? t0 : (t > t1 ? t1 : t);
-            return padL + ((tt - t0) / span) * plotW;
+            // Plot outside samples at their true position; the chart clip trims them.
+            return padL + ((t - t0) / span) * plotW;
         }
 
         if (viewMode === 'diff') {
@@ -4522,7 +4522,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                         if (!ivs[j].ok) continue;                  // ★ 跨缺口的间隔不算（增量是缺口期间攒的）
                         seg.push(ivs[j]);
                     }
-                    var act = 0, del = 0;
+                    var act = 0, del = 0, activeStart = null, activeEnd = null;
                     for (var k = 0; k < seg.length; k++) {
                         var iv = seg[k];
                         if (iv.dv <= 0) continue;                  // 没产出的间隔：不算活跃时长
@@ -4530,6 +4530,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                         //   否则首个间隔会被整段计入，活跃时长能超过窗口本身（占比 >100%）
                         var dtIn = Math.min(iv.dt, (iv.t - wStart) / 60000);
                         if (!(dtIn > 0)) continue;
+                        var segStart = Math.min(iv.t - iv.dt * 60000, ts); if (activeStart == null || segStart < activeStart) activeStart = segStart; if (activeEnd == null || iv.t > activeEnd) activeEnd = iv.t;
                         var frac = dtIn / iv.dt;
                         del += iv.dv * frac;
                         // ★ 只有「活跃期的首尾」才按高峰速率折算 —— 也就是紧邻的前/后一个
@@ -4547,10 +4548,10 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                         out.push({ t: ts, x: 0, y: 0, act: 0, eff: 0 });
                         continue;
                     }
-                    var spanMin = Math.max(1, (ts - wStart) / 60000);  // 实际窗口长度（首段会短一些）
-                    var eff = del / act;                 // 平均效率（分/分钟）
-                    var actPct = Math.min(100, act / spanMin * 100);   // 活跃时间占该段的比例
-                    out.push({ t: ts, x: eff, y: actPct, act: act, eff: eff });
+                    var spanMin = Math.max(1, (ts - wStart) / 60000);
+                    var eff = del / act;
+                    var actPct = Math.min(100, act / spanMin * 100);
+                    out.push({ t: ts, x: eff, y: actPct, act: act, eff: eff, workStart: activeStart, workEnd: activeEnd });
                 }
                 return out;
             }
@@ -4561,9 +4562,23 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             var win = ACT_WINDOW_MS;
             var pts = computePts(win);
             var guard = 0;
-            while (guard++ < 8 && win < ACT_WINDOW_MAX_MS && hasSandwichedZero(pts)) {
+            while (guard++ < 10 && win < ACT_WINDOW_MAX_MS && pts.some(function (p) { return p.eff <= 0; })) {
                 win = Math.min(ACT_WINDOW_MAX_MS, win * 1.8);
                 pts = computePts(win);
+            }
+            // The longest sensible window still has a true dry spell. Keep its
+            // activity at zero, but use the nearest working windows for average
+            // efficiency; when both sides have work, average those two values.
+            var working = pts.filter(function (p) { return p.eff > 0; });
+            if (!working.length) pts = [];
+            else if (working.length < pts.length) {
+                pts = pts.map(function (p) {
+                    if (p.eff > 0) return p;
+                    var before = null, after = null;
+                    for (var wi = 0; wi < working.length; wi++) { if (working[wi].t < p.t) before = working[wi]; else if (!after) after = working[wi]; }
+                    var efficiency = before && after ? (before.eff + after.eff) / 2 : (before || after).eff;
+                    return { t: p.t, x: efficiency, y: 0, act: 0, eff: efficiency, idle: true };
+                });
             }
             track.windowMs = win;
             track.pts = pts;

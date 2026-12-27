@@ -32,7 +32,7 @@
     var pubDialog = null;
     var memoryPublication = null;
     var pubBusy = false, pubNotice = '', pubError = '', pubSyncPromise = null;
-    var chartState = { range: '30d', mode: 'hour', hidden: Object.create(null), geom: null, hover: null, modelInfo: null };
+    var chartState = { mode: 'hour', hidden: Object.create(null), threshold: 0, smooth: 6, selection: null, removedOpen: false, drag: null, geom: null, hover: null, modelInfo: null };
     var themeObserver = null;
 
     function ss() { try { return window.sessionStorage; } catch (e) { return null; } }
@@ -186,12 +186,8 @@
         };
     }
 
-    function startAuto() {
-        if (autoTimer) clearInterval(autoTimer);
-        autoTimer = setInterval(function () {
-            if (isViewing() && privateData && document.visibilityState !== 'hidden') refresh({ quiet: true });
-        }, 5 * 60 * 1000);
-    }
+    // Private hours are refreshed when the view is opened or becomes visible, never on a timer.
+    function startAuto() { stopAuto(); }
     function stopAuto() { if (autoTimer) { clearInterval(autoTimer); autoTimer = null; } }
 
     async function connectToken(token, method, remember) {
@@ -322,8 +318,8 @@
         if (c.meta.viewing !== true) updateSelfMeta({ viewing: true });
         ensureOwnUi(); root.hidden = false;
         document.documentElement.classList.add('dc-self-viewing');
-        renderSelf(); startAuto(); changeViewHook();
-        if (!privateData) refresh({ quiet: true });
+        renderSelf(); changeViewHook();
+        refresh({ quiet: true });
         requestAnimationFrame(function () { drawSelfChart(); });
         return true;
     }
@@ -532,7 +528,7 @@
         try { var st = ls(); if (st) st.removeItem(PUB_KEY); } catch (e) {}
     }
     function publicationFromLedger(l, manageToken, ownerSub) {
-        return { v: 1, id: l.id, manageToken: manageToken, label: l.label, username: l.username, publishedAt: l.publishedAt, updatedAt: l.updatedAt, expiresAt: l.expiresAt, startHour: l.startHour, hoursCount: l.hoursCount, points: l.points, firstHour: l.firstHour || null, lastHour: l.lastHour || null, ownerSub: typeof ownerSub === 'string' ? ownerSub : '' };
+        return { v: 1, id: l.id, manageToken: manageToken, label: l.label, username: l.username, publishedAt: l.publishedAt, updatedAt: l.updatedAt, expiresAt: l.expiresAt, startHour: l.firstHour || null, hoursCount: l.hoursCount, points: l.points, firstHour: l.firstHour || null, lastHour: l.lastHour || null, ownerSub: typeof ownerSub === 'string' ? ownerSub : '' };
     }
     // Public sync must never cross account boundaries. The local site capability alone can manage an old record, but only its owning WFSim account may supply new hours.
     function publicationMatchesOwner(p) {
@@ -598,7 +594,7 @@
         if (p) {
             $id('dc-pub-on-summary').textContent = (p.label || '已授权的本人') + ' · 从 ' + fmtHourUTC(parseHourMs(p.startHour)) + ' 起公开 · ' + fmtNum(p.hoursCount || 0) + ' 个小时记录 · 合计 ' + fmtNum(p.points || 0) + ' 分';
             $id('dc-pub-on-expiry').textContent = '最后更新：' + localClock(p.updatedAt) + '（本机时间）。30 天内没有更新会自动隐藏并删除；在本站刷新本人账本时会自动更新。' + (publicationMatchesOwner(p) ? '' : ' 注意：这份公开记录不属于当前连接的 WFSim 账号，当前账号不会更新它；请切回原账号，或在这里取消并删除旧副本。');
-            $id('dc-pub-view').href = '/public-ledgers.html#' + encodeURIComponent(p.id);
+            $id('dc-pub-view').href = '/';
         } else {
             var why = '';
             if (!c) why = '尚未连接 WFSim 只读授权，请先连接。';
@@ -621,7 +617,7 @@
             '<p class="dcs-pub-pre" id="dc-pub-precondition" hidden></p>',
             '<div class="dcs-pub-actions"><button type="button" class="dcs-btn primary" id="dc-pub-enable">公开我的曲线</button><button type="button" class="dcs-btn dcs-ghost" id="dc-pub-later">暂不公开</button></div></div>',
             '<div id="dc-pub-on-panel" hidden><div class="dcs-connected"><b>已公开</b><small id="dc-pub-on-summary"></small><small id="dc-pub-on-expiry"></small></div>',
-            '<p><a id="dc-pub-view" href="/public-ledgers.html" target="_blank" rel="noopener">打开公开页</a></p>',
+            '<p><a id="dc-pub-view" href="/" target="_blank" rel="noopener">到主站积分图像查看公开状态</a></p>',
             '<p class="dcs-help">只有你明确开启之后的小时才会出现在这里；“取消公开”会立即从本站公开页、列表和公开数据文件里删除这条记录，但已下载或截图保存的副本无法收回。若 WFSim 授权失效，本站下次刷新得知后会停止更新并取消公开。</p>',
             '<div class="dcs-pub-actions"><button type="button" class="dcs-btn primary" id="dc-pub-refresh">立即更新公开曲线</button><button type="button" class="dcs-btn danger" id="dc-pub-disable">取消公开并删除本站副本</button></div></div>',
             '</div><div class="dcs-modal-foot"><span class="dcs-spacer"></span><button type="button" class="dcs-btn dcs-ghost" id="dc-pub-close">关闭</button></div></div>'
@@ -644,10 +640,10 @@
         if (oldPub) { pubError = publicationMatchesOwner(oldPub) ? '当前已有公开记录，请直接管理。' : '这个浏览器还保存着另一个账号的公开记录。请先取消并删除那条旧记录，再用当前账号公开。'; renderPubDialog(); return; }
         if (!privateData || privateData.identityRestricted || !privateData.me || !privateData.me.username || !privateData.me.sub) { pubError = '公开需要身份读取（identity:read）；当前连接仍可私下使用，但没有可署名的身份。'; renderPubDialog(); return; }
         pubBusy = true; pubError = ''; pubNotice = '正在请 WFSim 核对身份并读取账本…'; renderPubDialog();
-        localPost('/api/public-ledgers/publish', {}, { Authorization: 'Bearer ' + c.token }).then(function (r) {
+        localPost('/api/public-ledgers/publish', { includeHistory: true, historyDays: 0 }, { Authorization: 'Bearer ' + c.token }).then(function (r) {
             pubBusy = false; if (!r.ok) { pubNotice = ''; pubError = publicationError(r); renderPubDialog(); renderPublicationState(); return; }
-            var p = publicationFromLedger(r.body.ledger, r.body.manageToken, privateData && privateData.me && privateData.me.sub), stored = storePublication(p);
-            pubError = ''; pubNotice = stored ? '已公开。将从下一个完整 UTC 小时开始显示，刷新本人账本时会自动更新。' : '已公开，但浏览器禁止本机存储，无法记住撤回凭据。请保持本页开启，或重新连接后再点公开获取新凭据。';
+            var p = publicationFromLedger(r.body.info, r.body.manageToken, privateData && privateData.me && privateData.me.sub), stored = storePublication(p);
+            pubError = ''; pubNotice = stored ? '已公开。已授权的逐小时合计会合入本站公开图像；以后读取这份积分历史时会自动更新。' : '已公开，但浏览器禁止本机存储，无法记住管理凭据。请保持本页开启，或重新连接后再点公开获取新凭据。';
             renderPublicationState(); renderPubDialog(); notify(stored ? '已公开我的小时曲线；在公开设置里可随时取消。' : pubNotice, 4000);
         });
     }
@@ -662,9 +658,10 @@
     function syncPublicationFromPrivate() {
         if (pubSyncPromise) return pubSyncPromise; var p = readPublication(); if (!p || !privateData || !getSelfConn()) return Promise.resolve({ ok: false });
         if (!publicationMatchesOwner(p)) return Promise.resolve({ ok: false, foreign: true });
-        var rows = aggregateForPublic(privateData.ledger, p.startHour);
-        pubSyncPromise = localPost('/api/public-ledgers/update', { id: p.id, manageToken: p.manageToken, hours: rows }).then(function (r) {
-            if (r.ok) { var np = publicationFromLedger(r.body.ledger, p.manageToken, p.ownerSub); storePublication(np); renderPublicationState(); if (pubDialog && !pubDialog.hidden) renderPubDialog(); return { ok: true }; }
+        var rows = aggregateForPublic(privateData.ledger, '0000');
+        var officialPoints = privateData.contribution && Number.isFinite(Number(privateData.contribution.points)) ? Number(privateData.contribution.points) : null;
+        pubSyncPromise = localPost('/api/public-ledgers/update', { id: p.id, manageToken: p.manageToken, hours: rows, public: true, includeHistory: true, historyDays: 0, officialPoints: officialPoints }).then(function (r) {
+            if (r.ok) { var np = publicationFromLedger(r.body.info, r.body.manageToken || p.manageToken, p.ownerSub); storePublication(np); renderPublicationState(); if (pubDialog && !pubDialog.hidden) renderPubDialog(); return { ok: true }; }
             if (r.status === 410 || (r.body && r.body.error === 'not_published')) { clearPublication(); notify('本站的公开记录已经过期或被移除。需要时可在公开设置里重新开启。', 4200); renderPublicationState(); if (pubDialog && !pubDialog.hidden) renderPubDialog(); return { ok: false, expired: true }; }
             var msg = publicationError(r); if (pubDialog && !pubDialog.hidden) { pubNotice = ''; pubError = msg; renderPubDialog(); } notify('公开曲线暂未更新：' + msg, 4200); return { ok: false, error: msg };
         }).catch(function () { return { ok: false }; }).then(function (res) { pubSyncPromise = null; return res; });
@@ -724,10 +721,12 @@
             '<div class="dcs-reconcile" id="dcs-reconcile"></div>',
             '<section class="dcs-publiccard" id="dcs-publiccard" aria-labelledby="dcs-pub-title"><div><h3 id="dcs-pub-title">公开我的曲线（可选）</h3><p id="dcs-pub-state"></p></div><button type="button" class="dcs-btn" id="dcs-public-open">公开设置…</button></section>',
             '<section class="dcs-chartcard" aria-labelledby="dcs-charttitle">',
-            '<div class="dcs-chartbar"><div><h3 id="dcs-charttitle">小时积分曲线</h3><div class="dcs-note" id="dcs-note"></div></div>',
-            '<div class="dcs-controls"><div class="dcs-seg" id="dcs-ranges" role="group" aria-label="时间范围"><button type="button" data-dcs-range="7d" aria-pressed="false">7 天</button><button type="button" data-dcs-range="30d" aria-pressed="true">30 天</button><button type="button" data-dcs-range="90d" aria-pressed="false">90 天</button><button type="button" data-dcs-range="all" aria-pressed="false">全部</button></div>',
-            '<div class="dcs-seg" id="dcs-modes" role="group" aria-label="曲线类型"><button type="button" data-dcs-mode="hour" aria-pressed="true">每小时积分</button><button type="button" data-dcs-mode="cum" aria-pressed="false">累计积分</button></div></div></div>',
-            '<div class="dcs-plot" id="dcs-plot"><canvas id="dcs-canvas" role="img" aria-label="我的小时积分曲线"></canvas><div class="dcs-empty" id="dcs-empty" hidden></div><div class="dcs-tip" id="dcs-tip" hidden></div></div>',
+            '<div class="dcs-chartbar"><div><h3 id="dcs-charttitle">每分钟积分图像</h3><div class="dcs-note" id="dcs-note"></div></div>',
+            '<div class="dcs-controls"><div class="dcs-seg" id="dcs-modes" role="group" aria-label="图像类型"><button type="button" data-dcs-mode="hour" aria-pressed="true">每分钟积分</button><button type="button" data-dcs-mode="cum" aria-pressed="false">累计积分</button></div><button type="button" class="dcs-btn dcs-ghost" id="dcs-clear-sel">全部历史</button></div></div>',
+            '<div class="dcs-filters"><span id="dcs-brushtext">拖动图像选择一段时间；拖动边缘可重新选择</span>',
+            '<label>设备累计积分低于 <input type="number" min="0" step="100" value="0" id="dcs-threshold" aria-label="过滤低于此累计积分的设备"> 分就不画</label>',
+            '<label>平滑 <input type="range" id="dcs-smooth" min="0" max="24" step="1" value="6" aria-label="图像平滑小时数"><span id="dcs-smoothval">6 小时</span></label></div>',
+            '<div class="dcs-plot" id="dcs-plot"><canvas id="dcs-canvas" role="img" aria-label="我的每分钟积分图像"></canvas><div class="dcs-empty" id="dcs-empty" hidden></div><div class="dcs-tip" id="dcs-tip" hidden></div></div>',
             '<div class="dcs-legend" id="dcs-legend" aria-label="设备曲线图例，可点击显示或隐藏"></div></section>',
             '<details class="dcs-details" id="dcs-tablebox"><summary id="dcs-tablesummary">查看最近记录表</summary><div class="dcs-tablewrap"><table class="dcs-table"><thead><tr><th scope="col">UTC 小时</th><th scope="col">设备</th><th scope="col" class="num">积分</th></tr></thead><tbody id="dcs-tablebody"></tbody></table></div></details>',
             '<details class="dcs-details" id="dcs-privacy"><summary>隐私、授权与撤回方法</summary><div class="dcs-detailbody">',
@@ -749,15 +748,18 @@
         $id('dcs-public-open').addEventListener('click', function () { pubError = ''; pubNotice = ''; openPubDialog(); });
         $id('dcs-disconnect').addEventListener('click', function () { disconnectSelfLocal().then(function () { if (dialog && !dialog.hidden) renderDialogState(); }); });
         $id('dcs-revoke').addEventListener('click', function () { if (revokeBusy) return; setBanner('正在请求 WFSim 撤回当前令牌…', ''); revokeCurrent().then(function (r) { if (!r.ok) renderSelf(); }); });
-        $id('dcs-ranges').addEventListener('click', function (e) { var b = e.target && e.target.closest ? e.target.closest('button[data-dcs-range]') : null; if (!b) return; chartState.range = b.getAttribute('data-dcs-range'); chartState.hover = null; $id('dcs-tip').hidden = true; renderSelf(); });
+        $id('dcs-clear-sel').addEventListener('click', function () { chartState.selection = null; chartState.hover = null; $id('dcs-tip').hidden = true; renderSelf(); });
+        $id('dcs-threshold').addEventListener('input', function () { var v = Number(this.value); chartState.threshold = isFinite(v) && v > 0 ? v : 0; chartState.hover = null; $id('dcs-tip').hidden = true; renderSelf(); });
+        $id('dcs-smooth').addEventListener('input', function () { var v = Number(this.value); chartState.smooth = isFinite(v) ? Math.max(0, Math.min(24, Math.round(v))) : 0; $id('dcs-smoothval').textContent = chartState.smooth ? chartState.smooth + ' 小时' : '关闭'; chartState.hover = null; $id('dcs-tip').hidden = true; renderSelf(); });
         $id('dcs-modes').addEventListener('click', function (e) { var b = e.target && e.target.closest ? e.target.closest('button[data-dcs-mode]') : null; if (!b) return; chartState.mode = b.getAttribute('data-dcs-mode'); chartState.hover = null; $id('dcs-tip').hidden = true; renderSelf(); });
-        $id('dcs-legend').addEventListener('click', function (e) {
-            var b = e.target && e.target.closest ? e.target.closest('button[data-dcs-device]') : null; if (!b) return;
-            var id = b.getAttribute('data-dcs-device'); chartState.hidden[id] = !chartState.hidden[id];
-            chartState.hover = null; $id('dcs-tip').hidden = true; renderSelf();
-        });
         var canvas = $id('dcs-canvas');
-        canvas.addEventListener('pointermove', function (ev) { onChartPointer(ev); });
+        canvas.style.touchAction = 'none';
+        canvas.addEventListener('pointermove', function (ev) { if (chartState.drag) { updateChartDrag(ev); return; } onChartPointer(ev); });
+        canvas.addEventListener('pointerdown', function (ev) { var g = chartState.geom; if (!g || ev.button && ev.button !== 0) return; var r = canvas.getBoundingClientRect(), x = ev.clientX - r.left; if (x < g.left || x > g.right) return; ev.preventDefault(); try { canvas.setPointerCapture(ev.pointerId); } catch (e) {} chartState.drag = { x0: x, x1: x }; chartState.hover = null; $id('dcs-tip').hidden = true; drawSelfChart(); });
+        canvas.addEventListener('pointerup', function (ev) { finishChartDrag(ev); });
+        canvas.addEventListener('pointercancel', function () { chartState.drag = null; drawSelfChart(); });
+        canvas.addEventListener('dblclick', function () { chartState.selection = null; renderSelf(); });
+        canvas.addEventListener('pointerleave', function () { if (chartState.drag) return; chartState.hover = null; chartState.pointer = null; var t = $id('dcs-tip'); if (t) t.hidden = true; drawSelfChart(); });
         canvas.addEventListener('pointerleave', function () { chartState.hover = null; chartState.pointer = null; var t = $id('dcs-tip'); if (t) t.hidden = true; drawSelfChart(); });
         window.addEventListener('resize', function () { if (isViewing()) { cancelAnimationFrame(drawSelfChart._raf || 0); drawSelfChart._raf = requestAnimationFrame(function () { drawSelfChart(); }); } });
         return el;
@@ -828,61 +830,68 @@
             else { cells[key] = { t: t, id: h.id, points: Number(h.points) || 0 }; records.push(cells[key]); }
         });
         records.sort(function (a, b) { return a.t - b.t || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0); });
+        devices.sort(function (a, b) { return Number(a.removed) - Number(b.removed); });
+        devices.forEach(function (d) { d.totalPoints = 0; }); records.forEach(function (r) { if (by[r.id]) by[r.id].totalPoints += r.points; });
         var minT = records.length ? records[0].t : 0, maxT = records.length ? records[records.length - 1].t : 0;
         return { devices: devices, byId: by, records: records, minT: minT, maxT: maxT };
     }
-    function rangeDays(k) { return k === '7d' ? 7 : k === '30d' ? 30 : k === '90d' ? 90 : 0; }
     function buildChartModel(ledger) {
         if (!ledger || !ledger.records.length) return null;
         var ids = ledger.devices.map(function (d) { return d.id; });
         var firstT = ledger.minT, maxT = ledger.maxT, hour = HOUR_MS;
-        var days = rangeDays(chartState.range);
-        var startT = days ? Math.max(firstT, maxT - (days * 24 - 1) * hour) : firstT;
-        if (startT > maxT) startT = maxT;
-        var count = Math.round((maxT - startT) / hour) + 1;
-        if (count < 1) return null;
+        var startT = firstT, endT = maxT;
+        if (chartState.selection) { startT = Math.max(firstT, Math.min(maxT, chartState.selection.start)); endT = Math.max(startT, Math.min(maxT, chartState.selection.end)); }
+        var count = Math.round((endT - startT) / hour) + 1; if (count < 1) return null;
         var times = [], i; for (i = 0; i < count; i++) times.push(startT + i * hour);
-        var arrays = Object.create(null), visibleIds = ids.filter(function (id) { return !chartState.hidden[id]; });
+        var arrays = Object.create(null);
+        var removedCount = ledger.devices.filter(function (d) { return d.removed; }).length;
+        var removedFolded = removedCount > 0 && (removedCount >= 4 || ledger.devices.length > 12) && !chartState.removedOpen;
+        var eligible = ids.filter(function (id) { var d = ledger.byId[id]; return !chartState.hidden[id] && (d.totalPoints || 0) >= chartState.threshold && !(d.removed && removedFolded); });
         if (chartState.mode === 'cum') {
-            // 累计只把实际返回的小时行加起来；官方没返回的小时没有增加量，不创造 0 点。
-            var fullLen = Math.round((maxT - firstT) / hour) + 1;
-            var full = Object.create(null);
+            var fullLen = Math.round((maxT - firstT) / hour) + 1, full = Object.create(null);
             ids.forEach(function (id) { full[id] = new Float64Array(fullLen); });
-            ledger.records.forEach(function (r) { var at = Math.round((r.t - firstT) / hour); if (at >= 0 && at < fullLen) full[r.id][at] += r.points; });
-            ids.forEach(function (id) { var a = full[id], run = 0; for (var j = 0; j < a.length; j++) { run += a[j]; a[j] = run; } });
+            ledger.records.forEach(function (r) { var at = Math.round((r.t - firstT) / hour); if (at >= 0 && at < fullLen && full[r.id]) full[r.id][at] += r.points; });
+            ids.forEach(function (id) { var arr = full[id], run = 0; for (var j = 0; j < arr.length; j++) { run += arr[j]; arr[j] = run; } });
             var offset = Math.round((startT - firstT) / hour);
             ids.forEach(function (id) { arrays[id] = full[id].slice(offset, offset + count); });
         } else {
-            // 小时模式：只有官方实际返回的 (小时,设备,积分) 才有数；NaN = 没有返回记录，不能当作 0。
             ids.forEach(function (id) { arrays[id] = new Float64Array(count); arrays[id].fill(NaN); });
-            ledger.records.forEach(function (r) { if (r.t < startT || r.t > maxT) return; var at = Math.round((r.t - startT) / hour); if (at < 0 || at >= count) return; var a = arrays[r.id]; if (a) a[at] = Number.isNaN(a[at]) ? r.points : a[at] + r.points; });
+            ledger.records.forEach(function (r) { if (r.t < startT || r.t > endT) return; var at = Math.round((r.t - startT) / hour); if (at < 0 || at >= count) return; var arr = arrays[r.id]; if (arr) arr[at] = Number.isNaN(arr[at]) ? r.points / 60 : arr[at] + r.points / 60; });
         }
-        var total = new Float64Array(count);
-        if (chartState.mode === 'hour') total.fill(NaN);
+        if (chartState.smooth > 0) {
+            var sigma = chartState.smooth, reach = Math.ceil(sigma * 2.5);
+            ids.forEach(function (id) { var src = arrays[id], out = new Float64Array(count); out.fill(NaN); for (var j = 0; j < count; j++) { if (Number.isNaN(src[j])) continue; var sw = 0, sv = 0; for (var k = Math.max(0, j - reach); k <= Math.min(count - 1, j + reach); k++) { if (Number.isNaN(src[k])) continue; var w = Math.exp(-0.5 * Math.pow((k - j) / sigma, 2)); sw += w; sv += w * src[k]; } out[j] = sw ? sv / sw : src[j]; } arrays[id] = out; });
+        }
+        var total = new Float64Array(count); if (chartState.mode === 'hour') total.fill(NaN);
         for (i = 0; i < count; i++) {
             var any = false, sum = 0;
-            visibleIds.forEach(function (id) { var v = arrays[id] ? arrays[id][i] : NaN; if (!Number.isNaN(v)) { any = true; sum += v; } });
-            if (chartState.mode === 'cum') total[i] = sum;
-            else if (any) total[i] = sum;
+            eligible.forEach(function (id) { var v = arrays[id] ? arrays[id][i] : NaN; if (!Number.isNaN(v)) { any = true; sum += v; } });
+            if (chartState.mode === 'cum') total[i] = sum; else if (any) total[i] = sum;
         }
-        return { times: times, arrays: arrays, total: total, visibleIds: visibleIds, devices: ledger.devices, mode: chartState.mode, range: chartState.range, startT: startT, maxT: maxT };
+        return { times: times, arrays: arrays, total: total, visibleIds: eligible, devices: ledger.devices, mode: chartState.mode, startT: startT, endT: endT, maxT: maxT, threshold: chartState.threshold, smooth: chartState.smooth, selection: chartState.selection };
     }
 
     function renderLegend(ledger) {
         var box = $id('dcs-legend'); box.textContent = '';
-        var total = document.createElement('span'); total.className = 'dcs-leg dcs-leg-total';
-        var sw = document.createElement('span'); sw.className = 'sw'; sw.style.background = 'var(--accent,#4a9eff)'; total.appendChild(sw);
-        var tn = document.createElement('span'); tn.className = 'nm'; tn.textContent = '总计'; total.appendChild(tn); box.appendChild(total);
-        ledger.devices.forEach(function (d) {
+        var head = document.createElement('div'); head.className = 'dcs-leg-head';
+        var total = document.createElement('span'); total.className = 'dcs-leg dcs-leg-total'; var sw = document.createElement('span'); sw.className = 'sw'; sw.style.background = 'var(--accent,#4a9eff)'; total.appendChild(sw); var tn = document.createElement('span'); tn.className = 'nm'; tn.textContent = '总计'; total.appendChild(tn); head.appendChild(total);
+        var removed = ledger.devices.filter(function (d) { return d.removed; }), active = ledger.devices.filter(function (d) { return !d.removed; });
+        var collapse = removed.length > 0 && (removed.length >= 4 || ledger.devices.length > 12);
+        if (removed.length && collapse) { var fold = document.createElement('button'); fold.type = 'button'; fold.id = 'dcs-removed-toggle'; fold.className = 'dcs-btn dcs-ghost dcs-removed-toggle'; fold.setAttribute('aria-expanded', chartState.removedOpen ? 'true' : 'false'); fold.textContent = (chartState.removedOpen ? '收起' : '展开') + '已移除的设备（' + removed.length + '）'; fold.addEventListener('click', function () { chartState.removedOpen = !chartState.removedOpen; chartState.hover = null; $id('dcs-tip').hidden = true; renderSelf(); }); head.appendChild(fold); }
+        box.appendChild(head);
+        active.concat(removed).forEach(function (d) {
+            if (d.removed && collapse && !chartState.removedOpen) return;
             var btn = document.createElement('button'); btn.type = 'button'; btn.className = 'dcs-leg'; btn.setAttribute('data-dcs-device', d.id);
-            var on = !chartState.hidden[d.id]; btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+            var hidden = !!chartState.hidden[d.id], low = d.totalPoints < chartState.threshold, on = !hidden && !low;
+            btn.setAttribute('aria-pressed', on ? 'true' : 'false'); if (low) btn.classList.add('dcs-below');
             var s = document.createElement('span'); s.className = 'sw'; s.style.background = d.color; btn.appendChild(s);
             var name = document.createElement('span'); name.className = 'nm'; name.textContent = d.label || ('设备 ' + d.id); btn.appendChild(name);
             if (d.removed) { var rm = document.createElement('small'); rm.textContent = '已移除'; btn.appendChild(rm); }
             if (d.refused) { var rf = document.createElement('small'); rf.textContent = '已拒绝'; btn.appendChild(rf); }
+            if (low) { var lowMark = document.createElement('small'); lowMark.textContent = '低于 ' + fmtNum(chartState.threshold) + ' 分'; btn.appendChild(lowMark); }
             if (d.label) { var id = document.createElement('small'); id.style.background = 'transparent'; id.style.color = 'var(--muted,#8b93a3)'; id.textContent = d.id; btn.appendChild(id); }
-            btn.title = (d.label || ('设备 ' + d.id)) + ' · 六字符 ID ' + d.id + (d.removed ? ' · 已从设备列表移除（历史仍归你）' : '') + (d.refused ? ' · 设备被拒绝' : '') + ' · 点击显示/隐藏这条曲线';
-            box.appendChild(btn);
+            btn.title = (d.label || ('设备 ' + d.id)) + ' · 累计 ' + fmtNum(d.totalPoints) + ' 分' + (d.removed ? ' · 已移除（历史仍归你）' : '') + (d.refused ? ' · 已拒绝' : '') + ' · 点击显示或隐藏';
+            btn.addEventListener('click', function () { chartState.hidden[d.id] = !chartState.hidden[d.id]; chartState.hover = null; $id('dcs-tip').hidden = true; renderSelf(); }); box.appendChild(btn);
         });
     }
 
@@ -905,8 +914,7 @@
         ensureOwnUi();
         var c = getSelfConn();
         syncOwnBusy();
-        var rgs = root.querySelectorAll('#dcs-ranges button'), mds = root.querySelectorAll('#dcs-modes button');
-        Array.prototype.forEach.call(rgs, function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-dcs-range') === chartState.range ? 'true' : 'false'); });
+        var mds = root.querySelectorAll('#dcs-modes button');
         Array.prototype.forEach.call(mds, function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-dcs-mode') === chartState.mode ? 'true' : 'false'); });
         if (!privateData) {
             $id('dcs-title').textContent = '我的小时账本';
@@ -928,16 +936,19 @@
         renderLegend(ledger); renderTable(ledger);
         var m = c && c.meta || {};
         $id('dcs-footinfo').textContent = '数据来自 wfsim.app 官方只读接口 · 上次读取 ' + localClock(privateData.fetchedAt) + '（本机时间）· 连接方式：' + (m.method === 'oauth' ? 'WFSim OAuth（PKCE 只读）' : '只读 PAT') + ' · ' + (m.remember ? 'Authorization 记在此浏览器 localStorage' : 'Authorization 仅在当前标签页 sessionStorage');
-        var days = rangeDays(chartState.range);
-        var spanLabel = days ? '最近 ' + days + ' 天（以账本最新小时为终点）' : '全部可用历史';
-        var modeLabel = chartState.mode === 'hour' ? '每小时积分：只画官方账本实际返回的小时行；按可见设备汇总，未返回的小时不补 0。' : '累计积分：只累加官方实际返回的小时行；未返回的小时不加点数，切换范围不重置累计。';
-        $id('dcs-note').textContent = spanLabel + ' · ' + modeLabel + ' · 横轴为 UTC；点击设备图例可显示或隐藏该设备';
+        $id('dcs-threshold').value = String(chartState.threshold);
+        $id('dcs-smooth').value = String(chartState.smooth);
+        $id('dcs-smoothval').textContent = chartState.smooth ? chartState.smooth + ' 小时' : '关闭';
+        var spanLabel = chartState.selection ? '已选择 ' + fmtHourUTC(chartState.selection.start) + ' 至 ' + fmtHourUTC(chartState.selection.end) : '全部可用历史';
+        $id('dcs-brushtext').textContent = chartState.selection ? spanLabel + '；拖动图像重新选择，双击恢复全部历史' : '拖动图像选择一段时间；拖动边缘可重新选择';
+        var modeLabel = chartState.mode === 'hour' ? '每分钟积分 = 该小时获得的积分 ÷ 60。只画官方返回的小时，没有记录的小时不补 0；平滑仅影响显示。' : '累计积分只累加官方返回的小时行；未返回的小时不加点数，切换范围不重置累计。';
+        $id('dcs-note').textContent = modeLabel + ' 按 UTC；鼠标悬停查看各设备当前值。';
         var ledgerSum = 0, ledRows = privateData.ledger.hours || []; for (var li = 0; li < ledRows.length; li++) ledgerSum += Number(ledRows[li].points) || 0;
         var officialSum = Number(privateData.contribution && privateData.contribution.points) || 0;
         var gap = officialSum - ledgerSum;
         $id('dcs-reconcile').textContent = gap === 0
-            ? '摘要与逐小时账本合计一致：' + fmtNum(officialSum) + ' 分。' + (chartState.mode === 'hour' ? '曲线仍只画官方实际返回的小时行。' : '')
-            : '口径提示：官方账户摘要 ' + fmtNum(officialSum) + ' 分（总工作量最后取整）；逐小时返回的行相加为 ' + fmtNum(ledgerSum) + ' 分（每小时分别取整）。摘要比行合计' + (gap > 0 ? '多 ' : '少 ') + fmtNum(Math.abs(gap)) + ' 分。摘要照官方数显示，曲线不补差额，也不把它摊进某一小时。';
+            ? '官方总积分与逐小时合计相同：' + fmtNum(officialSum) + ' 分。'
+            : '官方总积分为 ' + fmtNum(officialSum) + ' 分，逐小时行合计为 ' + fmtNum(ledgerSum) + ' 分，相差 ' + fmtNum(Math.abs(gap)) + ' 分。差额来自官方汇总的取整或范围差异，图像不补差额，也不把它摊进某一小时。';
         drawSelfChart();
         renderPublicationState();
     }
@@ -988,6 +999,7 @@
         if (!(topY > 0)) topY = 1;
         function xAt(k) { return n === 1 ? left + plotW / 2 : left + (k / (n - 1)) * plotW; }
         function yAt(v) { return bottom - Math.max(0, Math.min(topY, v)) / topY * plotH; }
+        function gCoord(px) { return Math.max(left, Math.min(right, px)); }
         ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.font = '10.5px system-ui, "Segoe UI", sans-serif';
         // 水平网格和纵轴
         for (var tv = 0; tv <= topY + step * 1e-6; tv += step) {
@@ -1018,14 +1030,15 @@
                 var px = xAt(k), py = yAt(v); if (prev === k - 1) ctx.lineTo(px, py); else ctx.moveTo(px, py); prev = k;
             }
             ctx.stroke();
-            if (dots) { ctx.fillStyle = color; for (var q = 0; q < n; q++) { var dv = arr[q]; if (Number.isNaN(dv)) continue; ctx.beginPath(); ctx.arc(xAt(q), yAt(dv), 1.45, 0, Math.PI * 2); ctx.fill(); } }
+            if (dots && n <= 400) { ctx.fillStyle = color; for (var q = 0; q < n; q++) { var dv = arr[q]; if (Number.isNaN(dv)) continue; ctx.beginPath(); ctx.arc(xAt(q), yAt(dv), 1.45, 0, Math.PI * 2); ctx.fill(); } }
             ctx.globalAlpha = 1;
         }
         model.visibleIds.forEach(function (id) {
             var dev = ledger.byId[id], arr = model.arrays[id]; if (!arr) return;
-            drawSeries(arr, dev ? dev.color : accent, multi ? 0.72 : 0.95, multi ? 1.3 : 2, model.mode === 'hour');
+            drawSeries(arr, dev ? dev.color : accent, multi ? 0.72 : 0.95, multi ? 1.3 : 2, model.mode === 'hour' && !chartState.smooth);
         });
         drawSeries(model.total, accent, 1, 2.4, model.mode === 'hour');
+        if (chartState.drag) { var da = gCoord(chartState.drag.x0), db = gCoord(chartState.drag.x1); ctx.save(); ctx.fillStyle = accent; ctx.globalAlpha = 0.14; ctx.fillRect(Math.min(da, db), top, Math.abs(db - da), plotH); ctx.globalAlpha = 0.9; ctx.strokeStyle = accent; ctx.strokeRect(Math.min(da, db) + 0.5, top + 0.5, Math.abs(db - da), plotH - 1); ctx.restore(); }
         chartState.geom = { left: left, right: right, top: top, bottom: bottom, plotW: plotW, plotH: plotH, xAt: xAt, yAt: yAt, model: model, topY: topY };
         // 当前悬停列：竖线 + 总点圈
         var hi = chartState.hover;
@@ -1048,17 +1061,34 @@
         if (chartState.hover !== idx) { chartState.hover = idx; drawSelfChart(); }
         if (chartState.geom) showChartTip(idx); else { chartState.hover = null; $id('dcs-tip').hidden = true; }
     }
+    function chartDragIndex(px) {
+        var g = chartState.geom; if (!g) return 0; var n = g.model.times.length;
+        return n === 1 ? 0 : Math.round((Math.max(g.left, Math.min(g.right, px)) - g.left) / g.plotW * (n - 1));
+    }
+    function updateChartDrag(ev) {
+        var d = chartState.drag, g = chartState.geom; if (!d || !g) return; var r = $id('dcs-canvas').getBoundingClientRect(); d.x1 = ev.clientX - r.left; drawSelfChart();
+        var a = g.model.times[chartDragIndex(Math.min(d.x0, d.x1))], b = g.model.times[chartDragIndex(Math.max(d.x0, d.x1))];
+        $id('dcs-brushtext').textContent = '选择 ' + fmtHourUTC(a) + ' 至 ' + fmtHourUTC(b);
+    }
+    function finishChartDrag(ev) {
+        var d = chartState.drag, g = chartState.geom; if (!d || !g) return; var r = $id('dcs-canvas').getBoundingClientRect(); d.x1 = ev.clientX - r.left; chartState.drag = null;
+        if (Math.abs(d.x1 - d.x0) < 4) { drawSelfChart(); return; }
+        var a = chartDragIndex(Math.min(d.x0, d.x1)), b = chartDragIndex(Math.max(d.x0, d.x1)); var m = g.model;
+        chartState.selection = { start: Math.min(m.times[a], m.times[b]), end: Math.max(m.times[a], m.times[b]) }; chartState.hover = null; $id('dcs-tip').hidden = true; renderSelf();
+    }
     function showChartTip(idx) {
         var g = chartState.geom; if (!g) return;
         var m = g.model, i = Math.max(0, Math.min(m.times.length - 1, idx));
         var tip = $id('dcs-tip'); var ledger = buildLedgerModel();
-        var html = '<div class="dcs-tip-head">' + fmtHourUTC(m.times[i]) + '</div>';
+        var html = '<div class="dcs-tip-head">' + fmtHourUTC(m.times[i]) + ' · ' + (m.mode === 'cum' ? '累计积分' : '每分钟积分') + '</div>';
         function row(color, nm, val) { return '<div class="dcs-tip-row"><span class="sw" style="background:' + color + '"></span><span class="nm">' + escHtml(nm) + '</span><b>' + escHtml(fmtNum(val)) + '</b></div>'; }
         if (m.mode === 'hour' && Number.isNaN(m.total[i])) {
             html += '<div class="dcs-tip-row" style="color:var(--muted,#8b93a3)">这一小时官方账本没有返回记录；不按 0 推算，也不补点。</div>';
         } else {
             html += row(cssColor('--accent', '#4a9eff'), m.mode === 'cum' ? '累计（可见设备）' : '合计（可见设备）', m.total[i]);
-            m.visibleIds.forEach(function (id) { var dev = ledger.byId[id]; var v = m.arrays[id] ? m.arrays[id][i] : NaN; if (Number.isNaN(v)) return; html += row(dev ? dev.color : '#888', dev ? (dev.label || '设备 ' + id) : id, v); });
+            var items = []; m.visibleIds.forEach(function (id) { var dev = ledger.byId[id]; var v = m.arrays[id] ? m.arrays[id][i] : NaN; if (!Number.isNaN(v)) items.push({ dev: dev, id: id, v: v }); });
+            items.sort(function (a, b) { return b.v - a.v; });
+            items.forEach(function (it) { html += row(it.dev ? it.dev.color : '#888', it.dev ? (it.dev.label || '设备 ' + it.id) : it.id, it.v); });
             if (m.mode === 'hour' && m.total[i] === 0) html += '<div class="dcs-tip-row" style="color:var(--muted,#8b93a3)">官方返回了这一小时的 0 分记录（与没有记录不同）</div>';
         }
         tip.innerHTML = html; tip.hidden = false;
@@ -1096,7 +1126,8 @@
             publication: (function () { var p = readPublication(); return p ? { published: true, belongsToCurrent: publicationMatchesOwner(p), id: p.id, startHour: p.startHour, updatedAt: p.updatedAt, expiresAt: p.expiresAt, hoursCount: p.hoursCount, points: p.points, label: p.label, manageStored: true } : { published: false }; })(),
             deviceCount: model ? model.devices.length : 0,
             devices: model ? model.devices.map(function (d) { return { id: d.id, label: d.label, removed: d.removed, refused: d.refused, visible: !chartState.hidden[d.id] }; }) : [],
-            range: chartState.range, mode: chartState.mode,
+            mode: chartState.mode, threshold: chartState.threshold, smoothing: chartState.smooth, selector: chartState.selection ? { start: chartState.selection.start, end: chartState.selection.end } : null, selection: chartState.selection, removedCount: model ? model.devices.filter(function (d) { return d.removed; }).length : 0, removedOpen: chartState.removedOpen,
+            renderedIds: cm ? cm.visibleIds.slice() : [],
             rangePoints: cm ? Array.prototype.map.call(cm.total, function (v) { return Number.isNaN(v) ? null : v; }) : [],
             rangeTimes: cm ? cm.times.map(function (t) { return new Date(t).toISOString().slice(0, 13); }) : [],
             toasts: document.getElementById('toast') ? document.getElementById('toast').textContent : ''
@@ -1110,7 +1141,7 @@
             try { themeObserver = new MutationObserver(function () { if (isViewing()) drawSelfChart(); }); themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-dc-theme'] }); } catch (e) {}
         }
         document.addEventListener('visibilitychange', function () {
-            if (document.visibilityState === 'visible' && isViewing() && privateData && Date.now() - privateData.fetchedAt > 60 * 1000) refresh({ quiet: true });
+            if (document.visibilityState === 'visible' && isViewing()) refresh({ quiet: true });
         });
         return Promise.resolve();
     }
@@ -1126,6 +1157,6 @@
         startOAuth: startOAuth,
         refresh: refresh, revokeCurrent: revokeCurrent,
         disconnectLocal: function () { return disconnectSelfLocal(); },
-        info: info
+        info: info, chartState: chartState, model: function () { return buildChartModel(privateData ? buildLedgerModel() : null); }, tip: showChartTip
     };
 })();

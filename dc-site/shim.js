@@ -23,7 +23,7 @@
     var LOG_LINE_KEY = 'wfsim-hist-logline-v1';     // 增速纵轴「线性/对数」分界（分/分钟），0 = 不用对数段
     var PANEL_ID = 'wfsim-hist-panel';
     // 脚本本体换过一次（apply-patch 重新生成）时改这个号，让浏览器别用缓存里的旧 vendor 脚本
-    var SCRIPT_VER = '20261229b';   // 本地站：0–20 档图像平滑、可拖动自定义面板、线性增速时间轴 + 真实名次具名下拉等部署补丁
+    var SCRIPT_VER = '20261229c';   // 本地站：0–20 档图像平滑、可拖动自定义面板、线性增速时间轴 + 真实名次具名下拉等部署补丁
     var VENDOR_SRC = '/vendor/wfsim-userscript.js?v=' + SCRIPT_VER;
     var TOP_BAR_H = 0;   // dc: 网页顶栏已隐藏，面板从窗口顶部开始
     // ?noclamp=1：截图用。放开「面板必须压在顶栏下面」的限制，允许顶到最上面
@@ -630,8 +630,9 @@
         'width:100%!important;max-width:100%!important;padding-bottom:2px!important;scrollbar-width:none!important}',
         '#wfsim-hist-panel-tribox::-webkit-scrollbar{display:none!important}',
         '#wfsim-hist-panel-tribox > div{display:contents!important}',
-        '#wfsim-hist-panel-tribox button{flex:0 0 auto!important;width:auto!important;',
-        'white-space:nowrap!important;padding:2px 8px!important}',
+        '#wfsim-hist-panel [data-mi="import"],#wfsim-hist-panel [data-mi="export"]{display:none!important}',
+        '#wfsim-hist-panel-tribox button{flex:0 0 38px!important;width:38px!important;min-width:38px!important;max-width:38px!important;box-sizing:border-box!important;text-align:center!important;overflow:hidden!important;',
+        'white-space:nowrap!important;padding:2px 0!important}',
         '}',
         // 窄屏底栏分两排：第一排从左到右是菜单、图像平滑滑块、记录点/视角，滑块紧跟菜单；状态小字整行靠右排在第二排。
         '@media (max-width:700px){',
@@ -1077,9 +1078,6 @@
                 if (sl.isConnected() && !sl.isViewing()) { sl.activateView(); updateViewerMenu(); return; }
                 sl.openDialog({ reason: 'menu' });
             }),
-            menuItem('publicview', '公开的小时曲线…', function () {
-                window.open('/public-ledgers.html', '_blank', 'noopener');
-            }),
             menuItem('hint', '关于…', function () {
                 var h = $('hint');
                 if (h) h.classList.toggle('show');
@@ -1099,6 +1097,15 @@
         updateViewerMenu();
     }
 
+    // The vendor rebuilds the quick buttons with inline @media widths. Keep
+    // all ten selection buttons equal regardless of their labels or viewport.
+    function equalizeQuickButtons() {
+        var box = document.getElementById(PANEL_ID + '-tribox'); if (!box) return;
+        var rows = Array.from(box.querySelectorAll('button[data-pick-a][data-pick-b]')); if (!rows.length) return;
+        var size = '38px';
+        rows.forEach(function (button) { button.style.setProperty('width', size, 'important'); button.style.setProperty('min-width', size, 'important'); button.style.setProperty('max-width', size, 'important'); button.style.setProperty('flex', '0 0 ' + size, 'important'); button.style.setProperty('padding', '2px 0', 'important'); button.style.setProperty('text-align', 'center', 'important'); });
+    }
+
     function injectPanelCss() {
         if (document.getElementById('dc-panel-css')) return;
         var st = document.createElement('style');
@@ -1108,48 +1115,52 @@
     }
 
     /** 给脚本生成的 DOM 挂上主站的类名（只加类，不改结构，脚本重绘也不会乱） */
+    var quickObserver = new MutationObserver(equalizeQuickButtons);
     function decoratePanel() {
-        var p = $(PANEL_ID);
-        if (!p) return;
-        p.classList.add('jump', 'open', 'jump-panel');
-
-        var bar = $(PANEL_ID + '-bar');
-        if (bar) {
-            bar.classList.add('jump-head');
-            var title = bar.firstElementChild;
-            // 「积分变化图」这五个字顶栏已经有位置信息了，删掉重复标题
-            if (title && title.tagName === 'SPAN' && /^\s*积分变化图\s*$/.test(title.textContent || '')) {
-                title.parentNode.removeChild(title);
+            var p = $(PANEL_ID);
+            if (!p) return;
+            p.classList.add('jump', 'open', 'jump-panel');
+    
+            var bar = $(PANEL_ID + '-bar');
+            if (bar) {
+                bar.classList.add('jump-head');
+                var title = bar.firstElementChild;
+                // 「积分变化图」这五个字顶栏已经有位置信息了，删掉重复标题
+                if (title && title.tagName === 'SPAN' && /^\s*积分变化图\s*$/.test(title.textContent || '')) {
+                    title.parentNode.removeChild(title);
+                }
+                var box = $(PANEL_ID + '-scopebox');
+                var tabsBox = bar.children.length ? Array.prototype.slice.call(bar.children).filter(function (n) {
+                    return n !== box && n.querySelector && n.querySelector('.wfsim-tab');
+                }) : [];
+                for (var i = 0; i < tabsBox.length; i++) tabsBox[i].classList.add('module-tabs');
+                if (box) box.classList.add('module-tabs');
             }
-            var box = $(PANEL_ID + '-scopebox');
-            var tabsBox = bar.children.length ? Array.prototype.slice.call(bar.children).filter(function (n) {
-                return n !== box && n.querySelector && n.querySelector('.wfsim-tab');
-            }) : [];
-            for (var i = 0; i < tabsBox.length; i++) tabsBox[i].classList.add('module-tabs');
-            if (box) box.classList.add('module-tabs');
-        }
-
-        var body = $(PANEL_ID + '-body');
-        if (body) body.classList.add('jump-body');
-        var x = $(PANEL_ID + '-x');
-        if (x) x.classList.add('jump-x');
-        var grip = $(PANEL_ID + '-grip');
-        if (grip) grip.classList.add('jump-grip');
-
-        var tabs = p.querySelectorAll('.wfsim-tab');
-        for (var j = 0; j < tabs.length; j++) tabs[j].classList.add('seg');
-
-        // 菜单里那几条分隔线：导入/导出藏起来之后它们会留下一条空线
-        var dm = $(PANEL_ID + '-datamenu');
-        if (dm) {
-            for (var k = 0; k < dm.children.length; k++) {
-                var c = dm.children[k];
-                if (c.tagName === 'DIV' && !c.classList.contains('wfsim-hist-panel-mi')) c.style.display = 'none';
+    
+            var body = $(PANEL_ID + '-body');
+            if (body) body.classList.add('jump-body');
+            var x = $(PANEL_ID + '-x');
+            if (x) x.classList.add('jump-x');
+            var grip = $(PANEL_ID + '-grip');
+            if (grip) grip.classList.add('jump-grip');
+    
+            var tabs = p.querySelectorAll('.wfsim-tab');
+            for (var j = 0; j < tabs.length; j++) tabs[j].classList.add('seg');
+    
+            // 菜单里那几条分隔线：导入/导出藏起来之后它们会留下一条空线
+            var dm = $(PANEL_ID + '-datamenu');
+            if (dm) {
+                for (var k = 0; k < dm.children.length; k++) {
+                    var c = dm.children[k];
+                    if (c.tagName === 'DIV' && !c.classList.contains('wfsim-hist-panel-mi')) c.style.display = 'none';
+                }
             }
-        }
-        decorateDataMenu(lastMeta);
-        injectMenuExtras();
-        updateViewerMenu();
+            decorateDataMenu(lastMeta);
+            injectMenuExtras();
+            updateViewerMenu();
+        quickObserver.disconnect();
+        quickObserver.observe(p, { childList: true, subtree: true });
+        equalizeQuickButtons();
     }
 
     // ---------------------------------------------------------------- 面板尺寸
@@ -1374,7 +1385,7 @@
             renderStatus(r.data, r.data.count != null ? r.data.count : n);
             applyLocalUi(r.data.local);
             // dc: 服务端有了新快照就拉下来重画（网页版不再让脚本自己采样，省 CPU）
-            if (prev && (prev.count !== r.data.count || prev.last !== r.data.last)) syncHistoryFromServer();
+            if (prev && (prev.count !== r.data.count || prev.last !== r.data.last || prev.historyRevision !== r.data.historyRevision)) syncHistoryFromServer();
         }).catch(function () {});
     }
 
@@ -1383,7 +1394,7 @@
     //   两者不完全等价，合起来才覆盖“人离开页面”的所有常见情况。
     var awayMetaStamp = null;
     function metaStamp(meta) {
-        return meta ? String(meta.count != null ? meta.count : '') + '|' + String(meta.last != null ? meta.last : '') : '';
+        return meta ? String(meta.count != null ? meta.count : '') + '|' + String(meta.last != null ? meta.last : '') + '|' + String(meta.historyRevision != null ? meta.historyRevision : '') : '';
     }
     function notePageAway() {
         if (awayMetaStamp == null) awayMetaStamp = metaStamp(lastMeta);

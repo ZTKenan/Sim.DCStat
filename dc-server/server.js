@@ -49,10 +49,9 @@ const ENGINE_URL = process.env.DC_ENGINE_URL || 'https://wfsim.app/release.json'
 const ENGINE_RELEASES_URL = 'https://api.github.com/repos/superexboom/simfleet/releases?per_page=40';
 const ENGINE_POLL_MS = Math.max(60e3, Number(process.env.DC_ENGINE_POLL_MS || 5 * 60 * 1000));
 const {createPublicLedgers} = require('./public-ledgers');
-const publicLedgers = createPublicLedgers({
-    file: process.env.DC_PUBLIC_LEDGER_FILE || path.join(DATA_DIR, 'published-ledgers.json'),
-    apiBase: process.env.DC_WFSIM_API || 'https://wfsim.app'
-});
+const {createHourlyHistory} = require('./hourly-history');
+const {createPublicHistory} = require('./public-history');
+let historyRevision = 0;
 
 // ---------------------------------------------------------------- 日志
 
@@ -91,6 +90,18 @@ const state = {
     upstreamDay: null,
     createdAt: Date.now()
 };
+const hourlyHistory = createHourlyHistory({ file: process.env.DC_HOURLY_HISTORY_FILE || path.join(DATA_DIR, 'hourly-history.json') });
+const publicLedgers = createPublicLedgers({
+    file: process.env.DC_PUBLIC_LEDGER_FILE || path.join(DATA_DIR, 'published-ledgers.json'),
+    apiBase: process.env.DC_WFSIM_API || 'https://wfsim.app',
+    history: {
+        beforeRecall() { return { floor: null }; },
+        replace(pid, hours, before, rec) { return hourlyHistory.replace(pid, hours, rec); },
+        apply(pid, hours, rec, tombstone) { hourlyHistory.apply(pid, hours, rec, tombstone); }
+    },
+    onMerge() { historyRevision++; setTimeout(() => save(), 0); }
+});
+const publicHistory = createPublicHistory(state, hourlyHistory);
 
 /**
  * 上游偶尔会返回「整张榜分数全是 0」的坏快照（2026-11-11 08:43、11-12 00:37 这类），
@@ -148,6 +159,7 @@ function loadState() {
         state.logline = (raw.logline === 0 || (typeof raw.logline === "number" && raw.logline > 0)) ? Number(raw.logline) : null;
         state.loglineAt = Number(raw.loglineAt) || 0;
         state.nextId = Math.max(Number(raw.nextId) || 0, ...state.entries.flatMap(e => (e.i || [])).filter(n => typeof n === 'number').map(n => n + 1), 0);
+        state.nextId = Math.max(state.nextId, ...Object.values(state.idMap).map(Number).filter(Number.isFinite).map(n => n + 1));
         state.lastSampleAt = Number(raw.lastSampleAt) || 0;
         state.upstreamAt = raw.upstreamAt || null;
         state.upstreamDay = raw.upstreamDay || null;
@@ -453,7 +465,7 @@ function reconcileNamed(people) {
     }
     const known = new Set();
     for (const id of Object.values(state.profiles)) if (id != null) known.add(Number(id));
-    for (const id of Object.values(state.idMap)) if (id != null) known.add(Number(id));
+    for (const k of Object.keys(state.idMap)) if (!k.startsWith('hourly-history:')) { const id = state.idMap[k]; if (id != null) known.add(Number(id)); }
     for (const k of Object.keys(state.names)) known.add(Number(k));
     let withdrawn = 0;
     for (const id of known) if (!activeIds.has(id)) { purgePerson(id); withdrawn++; }
@@ -1054,6 +1066,7 @@ function metaPayload(req) {
         count: es.length,
         first: es.length ? es[0].t : null,
         last: es.length ? es[es.length - 1].t : null,
+        historyRevision: hourlyHistory.revision + ':' + historyRevision,
         sampleMs: SAMPLE_MS,
         lastSampleAt: state.lastSampleAt || null,
         lastAttemptAt: lastAttemptAt || null,
@@ -1117,35 +1130,19 @@ const server = http.createServer(async (req, res) => {
             if (!top.length) top = (state.currentMembers || []).map(clientMember);
             const days = queryDays(query, BOOTSTRAP_DAYS);
             const entries = entriesWithin(days);
+            const mergedEntries = publicHistory.project(entries, days);
+            const hourlyMembers = publicHistory.members(entriesWithin(0));
             return sendJson(res, 200, {
                 ok: true,
-                meta: Object.assign(metaPayload(req), { windowDays: days, windowCount: entries.length }),
-                entries,
+                meta: Object.assign(metaPayload(req), { windowDays: days, windowCount: mergedEntries.length }),
+                entries: mergedEntries,
                 names: state.names,
                 leftmarks: state.leftmarks,
                 logline: state.logline,
                 keys: { day: utcDay(Date.now()), next: state.nextId, map: state.idMap },
                 profiles: state.profiles,
-                top
+                top: top.concat(hourlyMembers.filter(h => !top.some(t => t.id != null && Number(t.id) === Number(h.id))))
             });
-        }
-
-        // 导出：与脚本 v2 导出同格式 {v,exported,history,names,keys?}
-        if (url === '/api/export' && method === 'GET') {
-            const today = utcDay(Date.now());
-            // 下载前先按采样间隔抽稀：同一个 SAMPLE_MS 桶里只留最后一条
-            const days = queryDays(query, 0);
-            const history = thinByInterval(entriesWithin(days), SAMPLE_MS);
-            const payload = {
-                v: 2,
-                exported: new Date().toISOString(),
-                sampleMs: SAMPLE_MS,
-                history,
-                names: state.names,
-                profiles: state.profiles
-            };
-            if (Object.keys(state.idMap).length) payload.keys = { day: today, next: state.nextId, map: state.idMap };
-            return sendJson(res, 200, payload);
         }
 
         if (url === '/api/history' && method === 'GET') {
@@ -1153,7 +1150,7 @@ const server = http.createServer(async (req, res) => {
             let entries = entriesWithin(days);
             if (query.get('thin') === '1') entries = thinByInterval(entries, SAMPLE_MS);
             // names / profiles 一并下发：长开页面的名字表也能随历史刷新（匿名 show「匿名」、不出现 #id）
-            return sendJson(res, 200, { ok: true, meta: metaPayload(req), entries, names: state.names, profiles: state.profiles });
+            return sendJson(res, 200, { ok: true, meta: metaPayload(req), entries: publicHistory.project(entries, days), names: state.names, profiles: state.profiles });
         }
 
         // 记录点（左界）：GET 公开读；POST 只有本机能写（规则不变）。
@@ -1214,31 +1211,23 @@ const server = http.createServer(async (req, res) => {
             });
         }
 
-        // ---- 可选公开账本：只含本人明确开启后的小时合计；私有令牌从不写进本站存储。
-        if (url === '/api/public-ledgers' && method === 'GET') {
-            return sendJson(res, 200, { ok: true, ledgers: publicLedgers.list() });
-        }
-        const publicOne = /^\/api\/public-ledgers\/([a-f0-9]{32})$/.exec(url);
-        if (publicOne && method === 'GET') {
-            const ledger = publicLedgers.detail(publicOne[1]);
-            if (!ledger) return sendJson(res, 404, { ok: false, error: 'not_published' });
-            return sendJson(res, 200, { ok: true, ledger });
-        }
+        // Hours are public only after an explicit choice by the signed-in owner.
         if (url === '/api/public-ledgers/publish' && method === 'POST') {
             if (!requestIsSecure(req)) return sendJson(res, 403, { ok: false, error: 'https_required' });
-            const out = await publicLedgers.publish(req.headers.authorization);
+            const body = await readJsonSmall(req);
+            const out = await publicLedgers.publish(req.headers.authorization, body);
             return sendJson(res, out.status, out.body);
         }
         if (url === '/api/public-ledgers/update' && method === 'POST') {
             if (!requestIsSecure(req)) return sendJson(res, 403, { ok: false, error: 'https_required' });
             const b = await readJsonSmall(req);
-            const out = publicLedgers.update(b.id, b.manageToken, b.hours);
+            const out = publicLedgers.update(b.id, b.manageToken, b.hours, b);
             return sendJson(res, out.status, out.body);
         }
         if (url === '/api/public-ledgers/unpublish' && method === 'POST') {
             if (!requestIsSecure(req)) return sendJson(res, 403, { ok: false, error: 'https_required' });
             const b = await readJsonSmall(req);
-            const out = publicLedgers.unpublish(b.id, b.manageToken);
+            const out = publicLedgers.unpublish(b.id, b.manageToken, b.remember);
             return sendJson(res, out.status, out.body);
         }
 
@@ -1249,31 +1238,6 @@ const server = http.createServer(async (req, res) => {
             } catch (e) {
                 return sendJson(res, 502, { ok: false, error: e.message });
             }
-        }
-
-        if (url === '/api/import' && method === 'POST') {
-            if (!isLocal(req)) return sendJson(res, 403, { ok: false, error: '导入只允许在本机（127.0.0.1）操作' });
-            const text = (await readBody(req)).replace(/^\uFEFF/, ''); // 去掉 Windows 记事本/PowerShell 可能带的 BOM
-            let payload;
-            try { payload = JSON.parse(text); } catch (e) { return sendJson(res, 400, { ok: false, error: '不是合法 JSON：' + e.message }); }
-            // 裸数组 = v1 导出；{history|h|entries} = v2 外壳（服务端自己的 /api/export 也认）
-            const list = Array.isArray(payload) ? payload
-                : (payload && (payload.history || payload.h || payload.entries));
-            if (!Array.isArray(list)) return sendJson(res, 400, { ok: false, error: 'JSON 里没有快照数组（history / h / entries）' });
-            const replace = !!(payload && (payload.replace || payload.mode === 'replace'));
-            const extras = importExtras(payload);
-            const out = importEntries(list, { replace, extras });
-            // 名字已在 importEntries 里按重映射后的 id 并过，这里只并 profile 与当日 key 表
-            const ex = applyImportExtras({ names: {}, profiles: extras.profiles, keys: extras.keys });
-            save(true);
-            return sendJson(res, 200, Object.assign({ ok: true }, out, {
-                namesMerged: ex.names,
-                profilesMerged: ex.profiles,
-                keysMerged: ex.keys,
-                keysSkipped: ex.keysSkipped,
-                keysDay: extras.keys ? extras.keys.day : null,
-                nextId: state.nextId
-            }));
         }
 
         if (url === '/api/sample' && method === 'POST') {

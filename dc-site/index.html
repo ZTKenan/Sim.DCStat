@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>WFSim 贡献者积分统计</title>
-<link rel="stylesheet" href="/self-ledger.css?v=20261229b">
+<link rel="stylesheet" href="/self-ledger.css?v=20261229c">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2312151b'/%3E%3Cpath d='M6 23 L12 14 L17 19 L26 8' fill='none' stroke='%234a9eff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <meta name="description" content="WFSim 社区项目：贡献者积分统计网页版。功能有：增速、相对增速、分差、积分、区间柱、积分分布、活跃画像、全站算力。">
 <script>
@@ -208,12 +208,9 @@
     <span id="status">正在连接服务器…</span>
     <span class="spacer"></span>
     <button id="btn-hint" class="ghost-btn" title="显示关于（Esc 或再点一次关闭）">关于</button>
-    <button id="btn-export" class="ghost-btn" title="导出服务端全部历史（脚本 1.74 的 v2 格式，含名字映射与当日 key 映射）">导出 JSON</button>
-    <button id="btn-import" class="ghost-btn local-only" title="导入脚本导出的 JSON（v2 外壳或旧的裸数组都认），写进服务端">导入 JSON</button>
     <button id="btn-reset-ui" class="ghost-btn" title="把图表窗口的位置和大小恢复成默认">重置面板</button>
     <button id="btn-clear" class="ghost-btn danger local-only" title="清空服务端保存的历史快照">清空历史</button>
     <a id="btn-script" class="ghost-btn" href="/download/wfsim-contrib-stats.user.js" download="WFSim 贡献者积分统计.user.js" title="下载原始油猴脚本（装到 Tampermonkey / Violentmonkey 后用）">油猴脚本</a>
-    <input type="file" id="file-input" accept=".json,application/json" hidden>
   </div>
 </header>
 
@@ -265,7 +262,7 @@
 
 <!-- self-ledger：只读本人账本（默认仅当前浏览器私有；公开是本人额外选择）。shim 先跑：补 GM 接口、铺好面板几何、从 /api/bootstrap 取共享历史写进 localStorage，
      然后才动态加载脚本本体（脚本是同步立即初始化的，早于数据写入就画不出东西） -->
-<script src="/self-ledger.js?v=20261229b"></script>
-<script src="/shim.js?v=20261229b"></script>
+<script src="/self-ledger.js?v=20261229c"></script>
+<script src="/shim.js?v=20261229c"></script>
 </body>
 </html>
