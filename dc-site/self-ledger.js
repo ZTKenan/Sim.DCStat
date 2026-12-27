@@ -13,6 +13,7 @@
     var META_KEY = 'wfsim-dc-self-v1';
     var TOKEN_KEY = 'wfsim-dc-self-token-v1';
     var PENDING_KEY = 'wfsim-dc-self-oauth-v1';
+    var PUB_KEY = 'wfsim-dc-publication-v1';   // 仅本人明确公开后才写：本站公开记录 id + 撤回凭据（不是 WFSim 令牌）
     var HOUR_MS = 3600 * 1000;
     var HOUR_RE = /^\d{4}-\d\d-\d\dT\d\d$/;
     var COLORS = ['#3987e5', '#d95926', '#199e70', '#c98500', '#d55181', '#008300', '#9085e9', '#e66767', '#00a7c4', '#9c6b30'];
@@ -28,6 +29,9 @@
     var autoTimer = null;
     var root = null;
     var dialog = null;
+    var pubDialog = null;
+    var memoryPublication = null;
+    var pubBusy = false, pubNotice = '', pubError = '', pubSyncPromise = null;
     var chartState = { range: '30d', mode: 'hour', hidden: Object.create(null), geom: null, hover: null, modelInfo: null };
     var themeObserver = null;
 
@@ -210,6 +214,7 @@
         if (typeof hooks.onFirstRunSettled === 'function') hooks.onFirstRunSettled();
         closeSelfDialog();
         activateView();
+        if (readPublication()) syncPublicationFromPrivate();
         return { ok: true, label: meta.label };
     }
 
@@ -225,13 +230,22 @@
             privateData = loaded;
             setBanner('', '');
             renderSelf();
+            if (readPublication()) syncPublicationFromPrivate();
             return { ok: true };
         }).catch(function (e) {
             var msg = userMessage(e);
             if (e && e.userKind === 'invalid') {
+                var hadPublic = !!readPublication() && publicationMatchesOwner(readPublication());
                 dropSelfConnection();
                 authNotice = msg;
                 openSelfDialog({ notice: msg });
+                if (hadPublic) {
+                    return retirePublication().then(function (gone) {
+                        if (gone) notify(msg + ' 本站的公开副本也已取消并删除。', 5600);
+                        else notify('WFSim 授权已失效，已断开本机连接；但本站的公开副本暂未能取消。恢复网络后重新连接并在公开设置里取消，或等它过期。', 6800);
+                        return { ok: false, invalid: true, error: msg, publicRetired: !!gone };
+                    });
+                }
                 notify(msg, 4500);
                 return { ok: false, invalid: true, error: msg };
             }
@@ -253,7 +267,14 @@
         var r = await apiRequest('/api/oauth/revoke', token, { method: 'POST' });
         setOwnBusy(false);
         if (r.httpOk && r.body && r.body.ok === true) {
+            var hadPublic = !!readPublication() && publicationMatchesOwner(readPublication());
             dropSelfConnection();
+            if (hadPublic) {
+                var gone = await retirePublication();
+                if (!gone) { notify('已在 WFSim 撤回当前令牌并清除了本机连接；但本站的公开副本暂未能取消。恢复网络后重新连接并在公开设置里取消，或等它 30 天内过期删除。', 6800); return { ok: true, unpublishFailed: true }; }
+                notify('已在 WFSim 撤回当前令牌，并清除了本机连接；本站的公开副本也已取消并删除。', 5400);
+                return { ok: true, removedPublic: true };
+            }
             notify('已在 WFSim 撤回当前令牌，并清除了本机连接。', 4500);
             return { ok: true };
         }
@@ -271,10 +292,29 @@
         changeViewHook();
         try { window.dispatchEvent(new Event('resize')); } catch (e) {}
     }
-    function disconnectSelfLocal() {
-        if (!getSelfConn()) return;
+    async function retirePublication() {
+        var p = readPublication(); if (!p) return true;
+        var r = await localPost('/api/public-ledgers/unpublish', { id: p.id, manageToken: p.manageToken });
+        if (r.ok || (r.status === 410) || (r.body && r.body.error === 'not_published')) {
+            clearPublication(); renderPublicationState(); if (pubDialog && !pubDialog.hidden) renderPubDialog();
+            return true;
+        }
+        if (pubDialog && !pubDialog.hidden) { pubNotice = ''; pubError = publicationError(r); renderPubDialog(); }
+        return false;
+    }
+    async function disconnectSelfLocal() {
+        if (!getSelfConn()) return { ok: false };
+        var hadPublic = !!readPublication() && publicationMatchesOwner(readPublication());
+        if (hadPublic) {
+            var gone = await retirePublication();
+            dropSelfConnection();
+            if (!gone) { notify('已断开本机私有连接并清除 WFSim 令牌；但本站的公开副本暂未能取消。恢复网络后重新连接并取消公开，或等它过期。', 6000); return { ok: true, unpublishFailed: true }; }
+            notify('已断开本机连接并清除 WFSim 令牌；本站的公开副本也已取消并删除。WFSim 账户里的授权未改变。', 5200);
+            return { ok: true, removedPublic: true };
+        }
         dropSelfConnection();
         notify('已断开本机连接并清除此浏览器保存的令牌；WFSim 账户里的授权未改变。', 4200);
+        return { ok: true };
     }
     function activateView() {
         var c = getSelfConn();
@@ -375,11 +415,11 @@
         el.innerHTML = [
             '<div class="dcs-modal" role="dialog" aria-modal="true" aria-labelledby="dc-self-dialog-title" aria-describedby="dc-self-dialog-sub">',
             '<div class="dcs-modal-head"><div><h2 id="dc-self-dialog-title">我的授权小时账本</h2>',
-            '<p class="dcs-modal-sub" id="dc-self-dialog-sub">只读授权 · 仅此浏览器可见 · 不进入公开榜单或排名</p></div>',
+            '<p class="dcs-modal-sub" id="dc-self-dialog-sub">只读授权 · 默认仅本人可见 · 公开需另行开启</p></div>',
             '<button type="button" class="dcs-modal-x" id="dc-self-dialog-x" aria-label="关闭授权窗口">×</button></div>',
             '<div class="dcs-modal-scroll">',
             '<div id="dc-self-authmsg" class="dcs-authmsg" role="status" aria-live="polite"></div>',
-            '<div class="dcs-privnote"><b>这是只读的本人视图。</b> 用你的 WFSim 只读授权查看自己逐小时的贡献账本。就算你在 WFSim 是匿名，本人授权也能看自己的曲线；账本只在此浏览器内存中绘图，不上传到本站服务器，不进公共历史、榜单或排名，匿名授权不会公开身份。</div>',
+            '<div class="dcs-privnote"><b>这是只读的本人视图。</b> 用 WFSim 只读授权查看自己的小时账本。即使你在 WFSim 榜单上未具名，只要授权含 identity:read，本站也会知道 WFSim 提供的显示名和用户名；默认仍只有你自己看得到。<b>不公开时</b>，账本只在此浏览器内存中绘图，不发送给本站，不进公共历史、榜单或排名。授权只允许读取，不等于同意公开；要公开，请连接到账本后点“公开设置”另行开启。</div>',
             '<div id="dc-self-connected" hidden><div class="dcs-connected"><b id="dc-self-who"></b><small id="dc-self-how"></small>',
             '<button type="button" class="dcs-btn primary" id="dc-self-open">查看我的账本</button>',
             '<button type="button" class="dcs-btn dcs-ghost" id="dc-self-dialog-localout">仅断开本机</button>',
@@ -393,10 +433,10 @@
             '<form id="dc-self-pat-form" autocomplete="off"><div class="dcs-field"><label for="dc-self-pat">只读个人访问令牌</label>',
             '<div class="dcs-field-row"><input id="dc-self-pat" type="password" name="wfsim-pat" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="粘贴 wfsim_pat_…" aria-describedby="dc-self-authmsg">',
             '<button type="submit" class="dcs-btn primary" id="dc-self-pat-submit">连接并查看</button></div></div></form>',
-            '<p class="dcs-help">令牌只会在 Authorization 请求头里发给 <code>https://wfsim.app</code>；不会进入网址、本站日志或公共历史。只读作用域：<code>identity:read</code> 与 <code>contribution:read</code>。</p></div>',
+            '<p class="dcs-help">仅连接和私有查看时，令牌只会放在 Authorization 请求头里发给 <code>https://wfsim.app</code>，不会进入网址、本站日志或公共历史。只读作用域：<code>identity:read</code> 与 <code>contribution:read</code>。若之后主动开启公开，令牌会再发给本站一次做核对，详见公开设置。</p></div>',
             '<div class="dcs-tabpanel" id="dc-self-panel-oauth" role="tabpanel" aria-labelledby="dc-self-tab-oauth" hidden>',
             '<div class="dcs-oauthbox"><p>用你在 wfsim.app 的已登录会话完成只读同意。Sim.DCStat 已预注册本机回调，不会接触主站 Cookie 或登录密码；授权码只在本机换取令牌。</p>',
-            '<ul><li>请求作用域只有 <b>identity:read</b> 与 <b>contribution:read</b></li><li>授权码有效期很短且只能使用一次；PKCE S256 防止被截获后冒用</li><li>返回本机页面后，凭据默认只保存在此标签页；账本仅用于内存绘图；勾选记住才把凭据写入本机</li></ul>',
+            '<ul><li>请求作用域只有 <b>identity:read</b> 与 <b>contribution:read</b></li><li>授权码有效期很短且只能使用一次；PKCE S256 防止被截获后冒用</li><li>返回本机页面后，凭据默认只保存在此标签页；不公开时账本仅在内存中绘图；勾选记住才把凭据写入本机</li></ul>',
             '<button type="button" class="dcs-btn primary" id="dc-self-oauth-start">前往 WFSim 授权</button>',
             '<div class="dcs-oauthoff" id="dc-self-oauth-off" hidden>当前网址不是本机 HTTP loopback（127.0.0.1 / localhost 且带端口）。线上回调域名尚未注册，请在这个页面上使用只读 PAT；在本机预览地址打开时可用一键授权。</div></div>',
             '<p class="dcs-help">回调地址：<code id="dc-self-redirect"></code>（仅本机回环，不经过第三方中转）。</p></div>',
@@ -425,7 +465,7 @@
             connectToken(raw, 'pat', rem).then(function () { setAuthMessage('', ''); }).catch(function (e) { setAuthMessage(userMessage(e), 'err'); });
         });
         $id('dc-self-open').addEventListener('click', function () { closeSelfDialog(); activateView(); });
-        $id('dc-self-dialog-localout').addEventListener('click', function () { disconnectSelfLocal(); renderDialogState(); });
+        $id('dc-self-dialog-localout').addEventListener('click', function () { disconnectSelfLocal().then(function () { renderDialogState(); }); });
         $id('dc-self-dialog-revoke').addEventListener('click', function () { setAuthMessage('正在请求 WFSim 撤回当前令牌…', ''); revokeCurrent().then(function (r) { if (r.ok) setAuthMessage('已撤回当前令牌并断开本机连接。', 'ok'); else setAuthMessage(r.error || '撤回没有完成。', 'err'); renderDialogState(); }); });
         document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && dialog && !dialog.hidden) { e.preventDefault(); e.stopPropagation(); closeSelfDialog(); } }, true);
         return el;
@@ -474,6 +514,163 @@
     }
     function closeSelfDialog() { if (dialog) dialog.hidden = true; }
 
+    // ---------------------------------------------------------------- 可选公开（本站的独立选择）
+    function readPublication() {
+        if (memoryPublication) return memoryPublication;
+        var p = readJson(ls(), PUB_KEY);
+        if (!p || p.v !== 1 || !/^[a-f0-9]{32}$/.test(String(p.id || '')) || typeof p.manageToken !== 'string' || p.manageToken.indexOf('wfsim_dc_pub_') !== 0) return null;
+        return p;
+    }
+    function storePublication(p) {
+        memoryPublication = p;
+        var st = ls(), ok = false;
+        try { if (st) { st.setItem(PUB_KEY, JSON.stringify(p)); ok = true; } } catch (e) {}
+        return ok;
+    }
+    function clearPublication() {
+        memoryPublication = null;
+        try { var st = ls(); if (st) st.removeItem(PUB_KEY); } catch (e) {}
+    }
+    function publicationFromLedger(l, manageToken, ownerSub) {
+        return { v: 1, id: l.id, manageToken: manageToken, label: l.label, username: l.username, publishedAt: l.publishedAt, updatedAt: l.updatedAt, expiresAt: l.expiresAt, startHour: l.startHour, hoursCount: l.hoursCount, points: l.points, firstHour: l.firstHour || null, lastHour: l.lastHour || null, ownerSub: typeof ownerSub === 'string' ? ownerSub : '' };
+    }
+    // Public sync must never cross account boundaries. The local site capability alone can manage an old record, but only its owning WFSim account may supply new hours.
+    function publicationMatchesOwner(p) {
+        if (!p || !privateData || !privateData.me || typeof privateData.me.sub !== 'string' || !privateData.me.sub) return false;
+        return typeof p.ownerSub === 'string' && p.ownerSub === privateData.me.sub;
+    }
+
+    function aggregateForPublic(ledger, minHour) {
+        var sums = Object.create(null), rows = ledger && Array.isArray(ledger.hours) ? ledger.hours : [];
+        for (var i = 0; i < rows.length; i++) {
+            var h = rows[i]; if (!h || typeof h.hour !== 'string' || !HOUR_RE.test(h.hour) || h.hour < minHour) continue;
+            var v = Number(h.points); if (!Number.isSafeInteger(v) || v < 0) continue;
+            sums[h.hour] = (sums[h.hour] || 0) + v;
+        }
+        return Object.keys(sums).sort().map(function (hour) { return { hour: hour, points: sums[hour] }; });
+    }
+    function localPost(path, payload, headers) {
+        return fetch(path, { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json', 'Accept': 'application/json' }, headers || {}), body: JSON.stringify(payload || {}), credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' }).then(function (res) {
+            return res.text().then(function (text) { var body = null; try { body = JSON.parse(text); } catch (e) {} return { ok: res.ok && body && body.ok === true, status: res.status, body: body }; });
+        }).catch(function () { return { ok: false, status: 0, body: null, network: true }; });
+    }
+    function publicationError(r) {
+        if (!r || r.network) return '连接本站失败，公开状态没有改变。请检查网络后再试。';
+        var code = r.body && r.body.error;
+        if (code === 'identity_required') return '公开需要 identity:read，让本站确认要署名的账号。当前授权仍可私下查看；请改用同时含 identity:read 与 contribution:read 的只读授权。';
+        if (code === 'contribution_required') return '公开还需要 contribution:read 来读取小时账本。当前授权仍可私下查看，但不能发布。';
+        if (code === 'invalid_token' || r.status === 401) return 'WFSim 授权无效或已过期，没有公开。请重新连接后再试。';
+        if (code === 'upstream_busy' || r.status === 429) return 'WFSim 现在限制了请求频率，没有修改公开状态。请稍后再试。';
+        if (code === 'upstream_unavailable' || r.status === 503) return 'WFSim 的账本服务暂时不可用，没有修改公开状态。请稍后再试。';
+        if (code === 'upstream_unreachable') return '本站连不上 WFSim，没有修改公开状态。请检查网络后再试。';
+        if (code === 'https_required') return '公开只能通过 HTTPS 或本机预览提交；当前地址不安全，没有发出授权。';
+        if (code === 'bad_manage_token') return '本机的本站撤回凭据已失效（可能在别处重新公开过）。请重新连接 WFSim 后，再点一次“公开”获取新凭据，或直接取消公开。';
+        if (code === 'not_published') return '本站的公开记录已经过期或被移除。';
+        if (code === 'invalid_rows') return '提交的小时行格式不对，公开内容没有改动。';
+        return '公开操作没有完成（HTTP ' + (r.status || '未知') + '），请稍后再试。';
+    }
+    function pubToggleBusy() { if (pubDialog) { var pp = readPublication(); $id('dc-pub-enable').disabled = pubBusy || !!pp || !privateData || !privateData.me || !privateData.me.sub || !!privateData.identityRestricted; $id('dc-pub-disable').disabled = pubBusy; $id('dc-pub-refresh').disabled = pubBusy || !pp || !publicationMatchesOwner(pp); } if (root) { var b = $id('dcs-public-open'); if (b) b.disabled = pubBusy; } }
+    function renderPublicationState() {
+        if (!root) return;
+        var p = readPublication(), card = $id('dcs-publiccard'); if (!card) return;
+        var own = !!p && publicationMatchesOwner(p);
+        card.classList.toggle('is-public', own);
+        if (p && own) {
+            $id('dcs-pub-title').textContent = '我的小时账本已选择公开';
+            $id('dcs-pub-state').textContent = '公开页只显示 ' + (p.label || '已授权的本人') + ' 的逐小时合计：从 ' + fmtHourUTC(parseHourMs(p.startHour)) + ' 起，已收到 ' + fmtNum(p.hoursCount || 0) + ' 个小时，合计 ' + fmtNum(p.points || 0) + ' 分。上次更新 ' + localClock(p.updatedAt) + '（本机时间），30 天内不更新会自动隐藏。';
+            $id('dcs-public-open').textContent = '管理公开设置…';
+        } else if (p) {
+            $id('dcs-pub-title').textContent = '这个浏览器保存着另一份公开设置';
+            $id('dcs-pub-state').textContent = '这条公开记录署名 ' + (p.label || '已授权的本人') + '，不属于当前连接的 WFSim 账号。当前账号不会更新它，也不会沿用它署名；可以切回原账号管理，或在这里取消并删除旧副本。30 天内不更新会自动过期删除。';
+            $id('dcs-public-open').textContent = '管理已保存的公开设置…';
+        } else {
+            $id('dcs-pub-title').textContent = '公开我的曲线（可选）';
+            $id('dcs-pub-state').textContent = '默认只在自己浏览器里可见。公开是单独的明确选择：只会显示账号名和开启之后的逐小时合计，不含设备或此前历史。';
+            $id('dcs-public-open').textContent = '公开设置…';
+        }
+    }
+    function renderPubDialog() {
+        if (!pubDialog) return;
+        var p = readPublication(), c = getSelfConn();
+        $id('dc-pub-off-panel').hidden = !!p; $id('dc-pub-on-panel').hidden = !p;
+        var msg = pubError || pubNotice || '';
+        $id('dc-pub-msg').textContent = msg; $id('dc-pub-msg').className = 'dcs-authmsg' + (msg ? ' show' : '') + (pubError ? ' err' : (pubNotice ? ' ok' : ''));
+        if (p) {
+            $id('dc-pub-on-summary').textContent = (p.label || '已授权的本人') + ' · 从 ' + fmtHourUTC(parseHourMs(p.startHour)) + ' 起公开 · ' + fmtNum(p.hoursCount || 0) + ' 个小时记录 · 合计 ' + fmtNum(p.points || 0) + ' 分';
+            $id('dc-pub-on-expiry').textContent = '最后更新：' + localClock(p.updatedAt) + '（本机时间）。30 天内没有更新会自动隐藏并删除；在本站刷新本人账本时会自动更新。' + (publicationMatchesOwner(p) ? '' : ' 注意：这份公开记录不属于当前连接的 WFSim 账号，当前账号不会更新它；请切回原账号，或在这里取消并删除旧副本。');
+            $id('dc-pub-view').href = '/public-ledgers.html#' + encodeURIComponent(p.id);
+        } else {
+            var why = '';
+            if (!c) why = '尚未连接 WFSim 只读授权，请先连接。';
+            else if (!privateData) why = '正在读取账本，请稍候再公开。';
+            else if (privateData.identityRestricted || !privateData.me || !privateData.me.username) why = '当前授权没有读到身份（identity:read），本站不知道要公开在谁名下。它仍可作为默认私有的本人账本；要公开请改用同时含 identity:read 与 contribution:read 的只读授权。';
+            $id('dc-pub-precondition').textContent = why; $id('dc-pub-precondition').hidden = !why;
+        }
+        pubToggleBusy();
+    }
+    function ensurePublicDialog() {
+        if (pubDialog) return pubDialog;
+        var el = document.createElement('div'); el.id = 'dc-pub-dialog'; el.hidden = true;
+        el.innerHTML = [
+            '<div class="dcs-modal" role="dialog" aria-modal="true" aria-labelledby="dc-pub-dialog-title">',
+            '<div class="dcs-modal-head"><div><h2 id="dc-pub-dialog-title">公开我的小时积分曲线</h2><p class="dcs-modal-sub">可选 · 默认不公开 · 只发布开启后的逐小时合计</p></div><button type="button" class="dcs-modal-x" id="dc-pub-x" aria-label="关闭公开设置">×</button></div>',
+            '<div class="dcs-modal-scroll">',
+            '<div class="dcs-authmsg" id="dc-pub-msg" role="status" aria-live="polite"></div>',
+            '<div id="dc-pub-off-panel"><div class="dcs-privnote"><b>授权只允许读取，不等于同意公开。</b> 不点“公开”按钮，本站不会发布这份账本。</div>',
+            '<ul class="dcs-pub-list"><li><b>会公开：</b>你的 WFSim 显示名（没有显示名则用用户名），以及开启之后官方账本实际返回的逐小时合计积分。</li><li><b>不会公开：</b>设备名称、设备 ID、每台设备的分数、开启之前的历史、排名、邮箱或登录状态。</li><li>从开启后的下一个完整 UTC 小时开始，不补以前的历史。官方没返回的小时不按 0 记；在本站刷新本人账本时会更新公开页。30 天内没有更新，公开记录会自动过期并删除。</li><li>开启时只读令牌会随请求发给本站一次，用来向 WFSim 确认身份并读取账本；本站不保存令牌、不写日志。之后更新只用保存在本机网站数据里的撤回凭据，它不是你的 WFSim 令牌。</li><li>即使你在 WFSim 榜单上未具名，开启后本站仍会显示 WFSim 在 identity:read 里给出的显示名或用户名。这只影响 Sim.DCStat 的公开页，不会改变 WFSim 的署名或匿名设置。</li><li>要立即停止公开，请在这里点“取消公开并删除本站副本”；公开页也能由本机取消。断开本机或撤回令牌时会先尝试一起删除公开副本；“仅断开本机”仍不会改变 WFSim 账户里的授权。30 天无更新的公开记录会自动过期删除。</li></ul>',
+            '<p class="dcs-pub-pre" id="dc-pub-precondition" hidden></p>',
+            '<div class="dcs-pub-actions"><button type="button" class="dcs-btn primary" id="dc-pub-enable">公开我的曲线</button><button type="button" class="dcs-btn dcs-ghost" id="dc-pub-later">暂不公开</button></div></div>',
+            '<div id="dc-pub-on-panel" hidden><div class="dcs-connected"><b>已公开</b><small id="dc-pub-on-summary"></small><small id="dc-pub-on-expiry"></small></div>',
+            '<p><a id="dc-pub-view" href="/public-ledgers.html" target="_blank" rel="noopener">打开公开页</a></p>',
+            '<p class="dcs-help">只有你明确开启之后的小时才会出现在这里；“取消公开”会立即从本站公开页、列表和公开数据文件里删除这条记录，但已下载或截图保存的副本无法收回。若 WFSim 授权失效，本站下次刷新得知后会停止更新并取消公开。</p>',
+            '<div class="dcs-pub-actions"><button type="button" class="dcs-btn primary" id="dc-pub-refresh">立即更新公开曲线</button><button type="button" class="dcs-btn danger" id="dc-pub-disable">取消公开并删除本站副本</button></div></div>',
+            '</div><div class="dcs-modal-foot"><span class="dcs-spacer"></span><button type="button" class="dcs-btn dcs-ghost" id="dc-pub-close">关闭</button></div></div>'
+        ].join('');
+        document.body.appendChild(el); pubDialog = el;
+        el.addEventListener('click', function (e) { if (e.target === el) closePubDialog(); });
+        $id('dc-pub-x').addEventListener('click', closePubDialog); $id('dc-pub-close').addEventListener('click', closePubDialog); $id('dc-pub-later').addEventListener('click', closePubDialog);
+        $id('dc-pub-enable').addEventListener('click', function () { enablePublication(); });
+        $id('dc-pub-disable').addEventListener('click', function () { disablePublication(); });
+        $id('dc-pub-refresh').addEventListener('click', function () { refresh({ quiet: true }); });
+        document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && pubDialog && !pubDialog.hidden) { e.preventDefault(); e.stopPropagation(); closePubDialog(); } }, true);
+        return el;
+    }
+    function openPubDialog() { ensurePublicDialog(); if (!pubError) pubNotice = ''; renderPubDialog(); pubDialog.hidden = false; setTimeout(function () { if (pubDialog && !pubDialog.hidden) { var b = $id('dc-pub-enable'); if (b && !b.hidden && !b.disabled && !$id('dc-pub-off-panel').hidden) b.focus(); } }, 30); }
+    function closePubDialog() { if (pubDialog) pubDialog.hidden = true; }
+    function enablePublication() {
+        if (pubBusy) return; var c = getSelfConn();
+        if (!c || !c.token) { pubError = '先连接你的 WFSim 只读授权。'; renderPubDialog(); return; }
+        var oldPub = readPublication();
+        if (oldPub) { pubError = publicationMatchesOwner(oldPub) ? '当前已有公开记录，请直接管理。' : '这个浏览器还保存着另一个账号的公开记录。请先取消并删除那条旧记录，再用当前账号公开。'; renderPubDialog(); return; }
+        if (!privateData || privateData.identityRestricted || !privateData.me || !privateData.me.username || !privateData.me.sub) { pubError = '公开需要身份读取（identity:read）；当前连接仍可私下使用，但没有可署名的身份。'; renderPubDialog(); return; }
+        pubBusy = true; pubError = ''; pubNotice = '正在请 WFSim 核对身份并读取账本…'; renderPubDialog();
+        localPost('/api/public-ledgers/publish', {}, { Authorization: 'Bearer ' + c.token }).then(function (r) {
+            pubBusy = false; if (!r.ok) { pubNotice = ''; pubError = publicationError(r); renderPubDialog(); renderPublicationState(); return; }
+            var p = publicationFromLedger(r.body.ledger, r.body.manageToken, privateData && privateData.me && privateData.me.sub), stored = storePublication(p);
+            pubError = ''; pubNotice = stored ? '已公开。将从下一个完整 UTC 小时开始显示，刷新本人账本时会自动更新。' : '已公开，但浏览器禁止本机存储，无法记住撤回凭据。请保持本页开启，或重新连接后再点公开获取新凭据。';
+            renderPublicationState(); renderPubDialog(); notify(stored ? '已公开我的小时曲线；在公开设置里可随时取消。' : pubNotice, 4000);
+        });
+    }
+    function disablePublication() {
+        if (pubBusy) return; var p = readPublication(); if (!p) { pubNotice = '当前没有公开记录。'; renderPubDialog(); return; }
+        pubBusy = true; pubError = ''; pubNotice = '正在取消公开并删除本站副本…'; renderPubDialog();
+        localPost('/api/public-ledgers/unpublish', { id: p.id, manageToken: p.manageToken }).then(function (r) {
+            pubBusy = false; if (!r.ok) { pubNotice = ''; pubError = publicationError(r); renderPubDialog(); return; }
+            clearPublication(); pubError = ''; pubNotice = '已取消公开，本站的列表、公开页和保存的数据里都已删除这条记录。'; renderPublicationState(); renderPubDialog(); notify('已取消公开并删除本站副本。', 3800);
+        });
+    }
+    function syncPublicationFromPrivate() {
+        if (pubSyncPromise) return pubSyncPromise; var p = readPublication(); if (!p || !privateData || !getSelfConn()) return Promise.resolve({ ok: false });
+        if (!publicationMatchesOwner(p)) return Promise.resolve({ ok: false, foreign: true });
+        var rows = aggregateForPublic(privateData.ledger, p.startHour);
+        pubSyncPromise = localPost('/api/public-ledgers/update', { id: p.id, manageToken: p.manageToken, hours: rows }).then(function (r) {
+            if (r.ok) { var np = publicationFromLedger(r.body.ledger, p.manageToken, p.ownerSub); storePublication(np); renderPublicationState(); if (pubDialog && !pubDialog.hidden) renderPubDialog(); return { ok: true }; }
+            if (r.status === 410 || (r.body && r.body.error === 'not_published')) { clearPublication(); notify('本站的公开记录已经过期或被移除。需要时可在公开设置里重新开启。', 4200); renderPublicationState(); if (pubDialog && !pubDialog.hidden) renderPubDialog(); return { ok: false, expired: true }; }
+            var msg = publicationError(r); if (pubDialog && !pubDialog.hidden) { pubNotice = ''; pubError = msg; renderPubDialog(); } notify('公开曲线暂未更新：' + msg, 4200); return { ok: false, error: msg };
+        }).catch(function () { return { ok: false }; }).then(function (res) { pubSyncPromise = null; return res; });
+        return pubSyncPromise;
+    }
+
     // ---------------------------------------------------------------- 私有账本面板
     var revokeBusy = false;
     function escHtml(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
@@ -514,16 +711,18 @@
         if (root) return root;
         var el = document.createElement('section');
         el.id = 'dc-self-view'; el.hidden = true;
-        el.setAttribute('aria-label', '我的授权小时账本（仅此浏览器可见）');
+        el.setAttribute('aria-label', '我的授权小时账本（默认仅本人可见，公开需另行开启）');
         el.innerHTML = [
             '<div class="dcs-shell">',
-            '<header class="dcs-head"><div><div class="dcs-kicker"><span class="dcs-priv">私有 · 仅此浏览器可见</span><span>只读授权 · 官方小时账本</span></div>',
+            '<header class="dcs-head"><div><div class="dcs-kicker"><span class="dcs-priv">默认私有 · 公开可选</span><span>只读授权 · 官方小时账本</span></div>',
             '<h2 id="dcs-title">我的小时账本</h2><div class="dcs-ident" id="dcs-ident"></div></div>',
             '<div class="dcs-headacts"><button type="button" class="dcs-btn" id="dcs-refresh" title="重新读取 WFSim 只读接口，不写入任何公共历史">刷新</button>',
             '<button type="button" class="dcs-btn primary" id="dcs-return">返回公开榜单</button></div></header>',
             '<div class="dcs-banner" id="dcs-banner" role="status" aria-live="polite"></div>',
             '<div class="dcs-scroll" id="dcs-scroll">',
             '<div class="dcs-summary" id="dcs-summary" aria-label="我的贡献摘要"></div>',
+            '<div class="dcs-reconcile" id="dcs-reconcile"></div>',
+            '<section class="dcs-publiccard" id="dcs-publiccard" aria-labelledby="dcs-pub-title"><div><h3 id="dcs-pub-title">公开我的曲线（可选）</h3><p id="dcs-pub-state"></p></div><button type="button" class="dcs-btn" id="dcs-public-open">公开设置…</button></section>',
             '<section class="dcs-chartcard" aria-labelledby="dcs-charttitle">',
             '<div class="dcs-chartbar"><div><h3 id="dcs-charttitle">小时积分曲线</h3><div class="dcs-note" id="dcs-note"></div></div>',
             '<div class="dcs-controls"><div class="dcs-seg" id="dcs-ranges" role="group" aria-label="时间范围"><button type="button" data-dcs-range="7d" aria-pressed="false">7 天</button><button type="button" data-dcs-range="30d" aria-pressed="true">30 天</button><button type="button" data-dcs-range="90d" aria-pressed="false">90 天</button><button type="button" data-dcs-range="all" aria-pressed="false">全部</button></div>',
@@ -532,8 +731,8 @@
             '<div class="dcs-legend" id="dcs-legend" aria-label="设备曲线图例，可点击显示或隐藏"></div></section>',
             '<details class="dcs-details" id="dcs-tablebox"><summary id="dcs-tablesummary">查看最近记录表</summary><div class="dcs-tablewrap"><table class="dcs-table"><thead><tr><th scope="col">UTC 小时</th><th scope="col">设备</th><th scope="col" class="num">积分</th></tr></thead><tbody id="dcs-tablebody"></tbody></table></div></details>',
             '<details class="dcs-details" id="dcs-privacy"><summary>隐私、授权与撤回方法</summary><div class="dcs-detailbody">',
-            '<p><b>这是只读的本人视图。</b> 你授权后，这里用 WFSim 官方只读接口画你自己的逐小时账本；即使你在 WFSim 是匿名贡献者，本人授权也能查看自己的账本。匿名授权只影响你本人这次读取，不会公开你的身份，也不会生成公共具名记录。</p>',
-            '<p><b>私有边界：</b> 账本响应只在此标签页的内存中绘图，不写入本站服务端、公共快照或浏览器历史缓存，不参与现有公开榜单、五名窗口、名次或积分。本站只请求 <code>identity:read</code> 与 <code>contribution:read</code>；不读取 WFSim 登录 Cookie、邮箱或密码，也没有任何写权限。</p>',
+            '<p><b>这是只读的本人视图。</b> 你授权后，这里用 WFSim 官方只读接口画你自己的逐小时账本；即使你在 WFSim 榜单上未具名，本人授权也能查看自己的账本。只要授权含 identity:read，本站就会知道 WFSim 提供的显示名和用户名：你可以看到自己的署名，但默认仍只有本人可见，不会因为授权而自动公开，也不会生成公共具名记录。</p>',
+            '<p><b>默认私有：</b> 不公开时，账本响应只在此标签页的内存中绘图，不发送给本站，也不写入公共快照或浏览器历史缓存；它不参与现有公开榜单、五名窗口、名次或积分。要公开，必须在页面上方点「公开设置」另行确认：本站只保存开启后的逐小时合计与账号名，不保存设备明细。本站只请求 <code>identity:read</code> 与 <code>contribution:read</code>；不读取 WFSim 登录 Cookie、邮箱或密码，也没有任何写权限。</p>',
             '<p><b>令牌在哪：</b> 默认只在当前标签页的 <code>sessionStorage</code>，关闭标签即清除；只有你明确勾选“在本浏览器记住”时才放本机 <code>localStorage</code>。账本本身和令牌都不会进入本项目的公共历史或导出 JSON。</p>',
             '<p><b>撤回授权：</b> 到 <a href="' + ACCOUNT_URL + '" target="_blank" rel="noopener noreferrer">WFSim 账户 → OAuth 与个人访问令牌</a> 撤销 Sim.DCStat 的应用授权或删除对应只读 PAT，之后回到这里刷新或重连即可。也可以点下方“撤回当前令牌并断开”，它会请求官方只读 <code>/api/oauth/revoke</code> 并在成功后清除本机令牌；“仅断开本机”只清此浏览器的副本，不会改变 WFSim 账户里的授权。</p>',
             '<p>撤销、过期或权限不足时，这里只会显示明确的错误提示，不会回退显示别人的数据。协议与 scope 见 <a href="' + DOC_URL + '" target="_blank" rel="noopener noreferrer">WFSim OAuth 文档</a>。</p>',
@@ -547,7 +746,8 @@
         document.body.appendChild(el); root = el;
         $id('dcs-return').addEventListener('click', function () { deactivateView(); notify('已返回公开榜单。授权仍只保存在本机，可在菜单里再次打开。', 3200); });
         $id('dcs-refresh').addEventListener('click', function () { refresh().then(function (r) { if (r && r.ok) notify('已读取最新的只读小时账本。', 2400); }); });
-        $id('dcs-disconnect').addEventListener('click', function () { disconnectSelfLocal(); });
+        $id('dcs-public-open').addEventListener('click', function () { pubError = ''; pubNotice = ''; openPubDialog(); });
+        $id('dcs-disconnect').addEventListener('click', function () { disconnectSelfLocal().then(function () { if (dialog && !dialog.hidden) renderDialogState(); }); });
         $id('dcs-revoke').addEventListener('click', function () { if (revokeBusy) return; setBanner('正在请求 WFSim 撤回当前令牌…', ''); revokeCurrent().then(function (r) { if (!r.ok) renderSelf(); }); });
         $id('dcs-ranges').addEventListener('click', function (e) { var b = e.target && e.target.closest ? e.target.closest('button[data-dcs-range]') : null; if (!b) return; chartState.range = b.getAttribute('data-dcs-range'); chartState.hover = null; $id('dcs-tip').hidden = true; renderSelf(); });
         $id('dcs-modes').addEventListener('click', function (e) { var b = e.target && e.target.closest ? e.target.closest('button[data-dcs-mode]') : null; if (!b) return; chartState.mode = b.getAttribute('data-dcs-mode'); chartState.hover = null; $id('dcs-tip').hidden = true; renderSelf(); });
@@ -579,7 +779,7 @@
         var pill = document.createElement('span');
         if (privateData && privateData.identityRestricted) { pill.className = 'dcs-pill anon'; pill.textContent = '身份读取未授权'; }
         else if (m.named) { pill.className = 'dcs-pill'; pill.textContent = '具名贡献者'; }
-        else { pill.className = 'dcs-pill anon'; pill.textContent = '匿名 · 仅本人可见'; }
+        else { pill.className = 'dcs-pill anon'; pill.textContent = 'WFSim 未具名 · 仅本人可见'; }
         ident.appendChild(pill);
         if (m.developer_honors && m.developer_honors.length) {
             var h = document.createElement('span'); h.textContent = '· 社区开发者'; ident.appendChild(h);
@@ -639,28 +839,32 @@
         var days = rangeDays(chartState.range);
         var startT = days ? Math.max(firstT, maxT - (days * 24 - 1) * hour) : firstT;
         if (startT > maxT) startT = maxT;
-        var times = [], i;
-        var arrays = Object.create(null);
+        var count = Math.round((maxT - startT) / hour) + 1;
+        if (count < 1) return null;
+        var times = [], i; for (i = 0; i < count; i++) times.push(startT + i * hour);
+        var arrays = Object.create(null), visibleIds = ids.filter(function (id) { return !chartState.hidden[id]; });
         if (chartState.mode === 'cum') {
+            // 累计只把实际返回的小时行加起来；官方没返回的小时没有增加量，不创造 0 点。
             var fullLen = Math.round((maxT - firstT) / hour) + 1;
             var full = Object.create(null);
             ids.forEach(function (id) { full[id] = new Float64Array(fullLen); });
             ledger.records.forEach(function (r) { var at = Math.round((r.t - firstT) / hour); if (at >= 0 && at < fullLen) full[r.id][at] += r.points; });
             ids.forEach(function (id) { var a = full[id], run = 0; for (var j = 0; j < a.length; j++) { run += a[j]; a[j] = run; } });
             var offset = Math.round((startT - firstT) / hour);
-            var count = fullLen - offset;
-            for (i = 0; i < count; i++) times.push(startT + i * hour);
-            ids.forEach(function (id) { arrays[id] = full[id].slice(offset); });
+            ids.forEach(function (id) { arrays[id] = full[id].slice(offset, offset + count); });
         } else {
-            var count2 = Math.round((maxT - startT) / hour) + 1;
-            if (count2 < 1) return null;
-            ids.forEach(function (id) { arrays[id] = new Float64Array(count2); });
-            ledger.records.forEach(function (r) { if (r.t < startT || r.t > maxT) return; var at = Math.round((r.t - startT) / hour); if (at >= 0 && at < count2) arrays[r.id][at] += r.points; });
-            for (i = 0; i < count2; i++) times.push(startT + i * hour);
+            // 小时模式：只有官方实际返回的 (小时,设备,积分) 才有数；NaN = 没有返回记录，不能当作 0。
+            ids.forEach(function (id) { arrays[id] = new Float64Array(count); arrays[id].fill(NaN); });
+            ledger.records.forEach(function (r) { if (r.t < startT || r.t > maxT) return; var at = Math.round((r.t - startT) / hour); if (at < 0 || at >= count) return; var a = arrays[r.id]; if (a) a[at] = Number.isNaN(a[at]) ? r.points : a[at] + r.points; });
         }
-        var visibleIds = ids.filter(function (id) { return !chartState.hidden[id]; });
-        var total = new Float64Array(times.length);
-        visibleIds.forEach(function (id) { var a = arrays[id]; for (var j = 0; j < total.length; j++) total[j] += a[j]; });
+        var total = new Float64Array(count);
+        if (chartState.mode === 'hour') total.fill(NaN);
+        for (i = 0; i < count; i++) {
+            var any = false, sum = 0;
+            visibleIds.forEach(function (id) { var v = arrays[id] ? arrays[id][i] : NaN; if (!Number.isNaN(v)) { any = true; sum += v; } });
+            if (chartState.mode === 'cum') total[i] = sum;
+            else if (any) total[i] = sum;
+        }
         return { times: times, arrays: arrays, total: total, visibleIds: visibleIds, devices: ledger.devices, mode: chartState.mode, range: chartState.range, startT: startT, maxT: maxT };
     }
 
@@ -708,12 +912,14 @@
             $id('dcs-title').textContent = '我的小时账本';
             $id('dcs-ident').textContent = c ? ((c.meta && c.meta.label) || '已授权的本人') + ' · 正在读取只读账本…' : '尚未连接授权账本';
             $id('dcs-summary').textContent = '';
+            $id('dcs-reconcile').textContent = '正在核对官方账户摘要与逐小时账本的合计口径…';
             $id('dcs-legend').textContent = '';
             $id('dcs-note').textContent = '等待 WFSim 只读接口返回…';
             $id('dcs-tablesummary').textContent = '查看最近记录表';
             $id('dcs-tablebody').textContent = '';
             $id('dcs-footinfo').textContent = c ? ('连接方式：' + (c.meta.method === 'oauth' ? 'WFSim OAuth（PKCE 只读）' : '只读个人访问令牌（PAT）') + ' · ' + (c.meta.remember ? '已选择在本浏览器记住（localStorage）' : '仅当前标签页（sessionStorage）')) : '';
             showChartEmpty('正在读取 WFSim 只读小时账本…');
+            renderPublicationState();
             return;
         }
         renderIdentity(); renderSummary();
@@ -724,9 +930,16 @@
         $id('dcs-footinfo').textContent = '数据来自 wfsim.app 官方只读接口 · 上次读取 ' + localClock(privateData.fetchedAt) + '（本机时间）· 连接方式：' + (m.method === 'oauth' ? 'WFSim OAuth（PKCE 只读）' : '只读 PAT') + ' · ' + (m.remember ? 'Authorization 记在此浏览器 localStorage' : 'Authorization 仅在当前标签页 sessionStorage');
         var days = rangeDays(chartState.range);
         var spanLabel = days ? '最近 ' + days + ' 天（以账本最新小时为终点）' : '全部可用历史';
-        var modeLabel = chartState.mode === 'hour' ? '每小时积分：每个 UTC 整点内所有可见设备的积分合计（无记录的整点按 0）' : '累计积分：从账本最早小时起逐设备累加；切换范围不会重置历史累计';
+        var modeLabel = chartState.mode === 'hour' ? '每小时积分：只画官方账本实际返回的小时行；按可见设备汇总，未返回的小时不补 0。' : '累计积分：只累加官方实际返回的小时行；未返回的小时不加点数，切换范围不重置累计。';
         $id('dcs-note').textContent = spanLabel + ' · ' + modeLabel + ' · 横轴为 UTC；点击设备图例可显示或隐藏该设备';
+        var ledgerSum = 0, ledRows = privateData.ledger.hours || []; for (var li = 0; li < ledRows.length; li++) ledgerSum += Number(ledRows[li].points) || 0;
+        var officialSum = Number(privateData.contribution && privateData.contribution.points) || 0;
+        var gap = officialSum - ledgerSum;
+        $id('dcs-reconcile').textContent = gap === 0
+            ? '摘要与逐小时账本合计一致：' + fmtNum(officialSum) + ' 分。' + (chartState.mode === 'hour' ? '曲线仍只画官方实际返回的小时行。' : '')
+            : '口径提示：官方账户摘要 ' + fmtNum(officialSum) + ' 分（总工作量最后取整）；逐小时返回的行相加为 ' + fmtNum(ledgerSum) + ' 分（每小时分别取整）。摘要比行合计' + (gap > 0 ? '多 ' : '少 ') + fmtNum(Math.abs(gap)) + ' 分。摘要照官方数显示，曲线不补差额，也不把它摊进某一小时。';
         drawSelfChart();
+        renderPublicationState();
     }
     function showChartEmpty(text) {
         var canvas = $id('dcs-canvas'), empty = $id('dcs-empty');
@@ -762,6 +975,8 @@
         var model = buildChartModel(ledger);
         if (!model || !model.times.length) { showChartEmpty('这一时间范围内没有记录。'); return; }
         if (!model.visibleIds.length) { showChartEmpty('所有设备曲线都被隐藏了。点击下方图例里的设备即可重新显示。'); return; }
+        var anyObserved = false; for (var ai = 0; ai < model.total.length; ai++) if (!Number.isNaN(model.total[ai])) { anyObserved = true; break; }
+        if (!anyObserved) { showChartEmpty('这一时间范围内没有官方账本返回的记录。没有记录的小时不按 0 补画。'); return; }
         var empty = $id('dcs-empty'); empty.hidden = true; empty.textContent = '';
         var accent = cssColor('--accent', '#4a9eff'), text = cssColor('--text-2', '#a6adbb'), muted = cssColor('--muted', '#8b93a3'), line = cssColor('--line', '#262c36');
         var padL = w < 430 ? 48 : 62, padR = w < 430 ? 12 : 20, padT = 16, padB = 32;
@@ -792,25 +1007,31 @@
             ctx.fillStyle = muted; ctx.textBaseline = 'top'; ctx.textAlign = ix === 0 && n > 1 ? 'left' : (ix === ticks.length - 1 && n > 1 ? 'right' : 'center');
             ctx.fillText(fmtTickTime(model.times[k], span), x, bottom + 9);
         });
-        // 每台可见设备一条曲线，最后用强调色画合计
+        // 每台可见设备一条曲线，最后用强调色画合计。小时模式的 NaN 断开线段，
+        // 只有官方实际返回的小时才有圆点；累计模式只有实际返回的行会加点数。
         var multi = model.visibleIds.length > 1;
+        function drawSeries(arr, color, alpha, width, dots) {
+            ctx.strokeStyle = color; ctx.globalAlpha = alpha; ctx.lineWidth = width; ctx.beginPath();
+            var prev = -2;
+            for (var k = 0; k < n; k++) {
+                var v = arr[k]; if (Number.isNaN(v)) { prev = -2; continue; }
+                var px = xAt(k), py = yAt(v); if (prev === k - 1) ctx.lineTo(px, py); else ctx.moveTo(px, py); prev = k;
+            }
+            ctx.stroke();
+            if (dots) { ctx.fillStyle = color; for (var q = 0; q < n; q++) { var dv = arr[q]; if (Number.isNaN(dv)) continue; ctx.beginPath(); ctx.arc(xAt(q), yAt(dv), 1.45, 0, Math.PI * 2); ctx.fill(); } }
+            ctx.globalAlpha = 1;
+        }
         model.visibleIds.forEach(function (id) {
             var dev = ledger.byId[id], arr = model.arrays[id]; if (!arr) return;
-            ctx.strokeStyle = dev ? dev.color : accent; ctx.globalAlpha = multi ? 0.72 : 0.95; ctx.lineWidth = multi ? 1.3 : 2;
-            ctx.beginPath(); for (var k = 0; k < n; k++) { var px = xAt(k), py = yAt(arr[k]); if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py); } ctx.stroke();
+            drawSeries(arr, dev ? dev.color : accent, multi ? 0.72 : 0.95, multi ? 1.3 : 2, model.mode === 'hour');
         });
-        ctx.globalAlpha = 1; ctx.strokeStyle = accent; ctx.lineWidth = 2.4;
-        ctx.beginPath(); for (i = 0; i < n; i++) { var px2 = xAt(i), py2 = yAt(model.total[i]); if (i === 0) ctx.moveTo(px2, py2); else ctx.lineTo(px2, py2); } ctx.stroke();
-        if (n <= 60 || n === 1) {
-            ctx.fillStyle = accent;
-            for (i = 0; i < n; i++) { if (model.mode === 'hour' && model.total[i] === 0 && n > 1) continue; ctx.beginPath(); ctx.arc(xAt(i), yAt(model.total[i]), n === 1 ? 4 : 2.2, 0, Math.PI * 2); ctx.fill(); }
-        }
+        drawSeries(model.total, accent, 1, 2.4, model.mode === 'hour');
         chartState.geom = { left: left, right: right, top: top, bottom: bottom, plotW: plotW, plotH: plotH, xAt: xAt, yAt: yAt, model: model, topY: topY };
         // 当前悬停列：竖线 + 总点圈
         var hi = chartState.hover;
         if (hi != null && hi >= 0 && hi < n) {
             ctx.save(); ctx.globalAlpha = 0.55; ctx.strokeStyle = accent; ctx.lineWidth = 1; ctx.setLineDash([3, 4]); ctx.beginPath(); ctx.moveTo(xAt(hi) + 0.5, top); ctx.lineTo(xAt(hi) + 0.5, bottom); ctx.stroke(); ctx.restore();
-            ctx.fillStyle = accent; ctx.strokeStyle = cssColor('--panel3', '#12151b'); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(xAt(hi), yAt(model.total[hi]), 4.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+            if (!Number.isNaN(model.total[hi])) { ctx.fillStyle = accent; ctx.strokeStyle = cssColor('--panel3', '#12151b'); ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(xAt(hi), yAt(model.total[hi]), 4.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
         }
         chartState.modelInfo = { points: n, visibleDevices: model.visibleIds.length, start: model.times[0], end: model.times[n - 1], max: yMaxData };
         if (hi != null) showChartTip(hi);
@@ -833,9 +1054,13 @@
         var tip = $id('dcs-tip'); var ledger = buildLedgerModel();
         var html = '<div class="dcs-tip-head">' + fmtHourUTC(m.times[i]) + '</div>';
         function row(color, nm, val) { return '<div class="dcs-tip-row"><span class="sw" style="background:' + color + '"></span><span class="nm">' + escHtml(nm) + '</span><b>' + escHtml(fmtNum(val)) + '</b></div>'; }
-        html += row(cssColor('--accent', '#4a9eff'), '总计（可见设备）', m.total[i]);
-        m.visibleIds.forEach(function (id) { var dev = ledger.byId[id]; var v = m.arrays[id] ? m.arrays[id][i] : 0; if (m.mode === 'hour' && v === 0) return; html += row(dev ? dev.color : '#888', dev ? (dev.label || '设备 ' + id) : id, v); });
-        if (m.mode === 'hour' && m.total[i] === 0) html += '<div class="dcs-tip-row" style="color:var(--muted,#8b93a3)">这个整点没有积分记录</div>';
+        if (m.mode === 'hour' && Number.isNaN(m.total[i])) {
+            html += '<div class="dcs-tip-row" style="color:var(--muted,#8b93a3)">这一小时官方账本没有返回记录；不按 0 推算，也不补点。</div>';
+        } else {
+            html += row(cssColor('--accent', '#4a9eff'), m.mode === 'cum' ? '累计（可见设备）' : '合计（可见设备）', m.total[i]);
+            m.visibleIds.forEach(function (id) { var dev = ledger.byId[id]; var v = m.arrays[id] ? m.arrays[id][i] : NaN; if (Number.isNaN(v)) return; html += row(dev ? dev.color : '#888', dev ? (dev.label || '设备 ' + id) : id, v); });
+            if (m.mode === 'hour' && m.total[i] === 0) html += '<div class="dcs-tip-row" style="color:var(--muted,#8b93a3)">官方返回了这一小时的 0 分记录（与没有记录不同）</div>';
+        }
         tip.innerHTML = html; tip.hidden = false;
         var pt = chartState.pointer || { x: g.xAt(i), y: g.top + g.plotH / 2 };
         var tw = tip.offsetWidth || 190, th = tip.offsetHeight || 80, canvas = $id('dcs-canvas'), r = canvas.getBoundingClientRect();
@@ -865,10 +1090,14 @@
             summary: items.reduce(function (o, it) { o[it.label] = { value: it.value, sub: it.sub }; return o; }, {}),
             contributorRank: privateData ? contributorRankNumber(privateData.contribution, privateData.me) : null,
             hoursRows: hours.length, pointsSum: sum,
+            officialPoints: privateData && privateData.contribution ? Number(privateData.contribution.points) || 0 : null,
+            ledgerPointsSum: sum,
+            rangeObservedCount: cm ? Array.prototype.reduce.call(cm.total, function (n, v) { return n + (Number.isNaN(v) ? 0 : 1); }, 0) : 0,
+            publication: (function () { var p = readPublication(); return p ? { published: true, belongsToCurrent: publicationMatchesOwner(p), id: p.id, startHour: p.startHour, updatedAt: p.updatedAt, expiresAt: p.expiresAt, hoursCount: p.hoursCount, points: p.points, label: p.label, manageStored: true } : { published: false }; })(),
             deviceCount: model ? model.devices.length : 0,
             devices: model ? model.devices.map(function (d) { return { id: d.id, label: d.label, removed: d.removed, refused: d.refused, visible: !chartState.hidden[d.id] }; }) : [],
             range: chartState.range, mode: chartState.mode,
-            rangePoints: cm ? Array.prototype.slice.call(cm.total) : [],
+            rangePoints: cm ? Array.prototype.map.call(cm.total, function (v) { return Number.isNaN(v) ? null : v; }) : [],
             rangeTimes: cm ? cm.times.map(function (t) { return new Date(t).toISOString().slice(0, 13); }) : [],
             toasts: document.getElementById('toast') ? document.getElementById('toast').textContent : ''
         };
@@ -896,7 +1125,7 @@
         connectToken: function (token, remember) { return connectToken(token, 'pat', !!remember); },
         startOAuth: startOAuth,
         refresh: refresh, revokeCurrent: revokeCurrent,
-        disconnectLocal: function () { disconnectSelfLocal(); return { ok: true }; },
+        disconnectLocal: function () { return disconnectSelfLocal(); },
         info: info
     };
 })();

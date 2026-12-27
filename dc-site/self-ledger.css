@@ -162,3 +162,23 @@ button.dcs-leg:hover{border-color:var(--line-strong,#303846);color:var(--text,#f
   .dcs-field-row .dcs-btn{flex:1 1 auto}
   .dcs-table th,.dcs-table td{padding:5px 8px}
 }
+
+/* ---------------------------------------------------------------- 公开选择（可选、独立同意） */
+.dcs-reconcile{margin:-4px 0 11px;padding:7px 10px;border:1px solid var(--line,#262c36);border-radius:8px;background:rgba(139,147,163,.045);color:var(--muted,#8b93a3);font-size:11px;line-height:1.65}
+.dcs-publiccard{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px;padding:10px 12px;border:1px solid var(--line-strong,#303846);border-radius:11px;background:var(--panel3,#12151b);flex:0 0 auto}
+.dcs-publiccard.is-public{border-color:rgba(61,220,132,.34);background:rgba(61,220,132,.055)}
+.dcs-publiccard h3{margin:0 0 3px;color:var(--text,#e8eaee);font-size:12.5px;line-height:1.4;font-weight:650}
+.dcs-publiccard p{margin:0;color:var(--muted,#8b93a3);font-size:11px;line-height:1.65}
+.dcs-publiccard .dcs-btn{flex:0 0 auto;padding:6px 10px;font-size:11.5px}
+#dc-pub-dialog{position:fixed;inset:0;z-index:200020;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(8,10,14,.76);backdrop-filter:blur(4px)}
+#dc-pub-dialog[hidden],#dc-pub-dialog [hidden]{display:none!important}
+#dc-pub-dialog *{box-sizing:border-box}
+#dc-pub-dialog .dcs-modal{width:min(620px,100%)}
+.dcs-pub-list{margin:8px 0 9px;padding-left:20px;color:var(--text-2,#a6adbb);font-size:12px;line-height:1.8}
+.dcs-pub-list li{margin:4px 0}
+.dcs-pub-list b{color:var(--text,#e8eaee);font-weight:620}
+.dcs-pub-pre{margin:8px 0 10px;padding:8px 10px;border:1px solid rgba(232,195,122,.3);border-radius:8px;background:rgba(232,195,122,.075);color:var(--gold,#e8c37a);font-size:11.5px;line-height:1.7}
+.dcs-pub-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:10px 0 3px}
+#dc-pub-dialog .dcs-connected small{margin-top:4px;line-height:1.65}
+#dc-pub-dialog .dcs-help{margin:10px 0 6px}
+@media (max-width:600px){.dcs-publiccard{align-items:flex-start;flex-wrap:wrap;gap:8px}.dcs-pub-actions .dcs-btn{white-space:normal;flex:1 1 auto}.dcs-pub-list{font-size:11.5px;line-height:1.75}}

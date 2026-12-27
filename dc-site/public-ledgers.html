@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>公开的小时曲线 · Sim.DCStat</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2312151b'/%3E%3Cpath d='M6 23 L12 14 L17 19 L26 8' fill='none' stroke='%234a9eff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/public-ledgers.css?v=20261229b">
+</head>
+<body>
+<header class="pp-top"><a class="pp-brand" href="/"><span class="pp-logo">WFSim</span><span>Sim.DCStat · 公开的小时曲线</span></a><a class="pp-back" href="/">← 返回贡献者统计</a></header>
+<main class="pp-main">
+  <section class="pp-hero"><div class="pp-kicker">本人授权 · 本人选择公开</div><h1>公开的小时曲线</h1><p>这里只列出贡献者本人在 Sim.DCStat 主动选择公开的账本。授权本身不等于同意公开；只有本人按下“公开”，曲线才会出现在这里。</p></section>
+  <div class="pp-policy"><b>这里公开什么</b><span>WFSim 提供的显示名（没有则用户名）、开启之后的逐小时合计积分。不会公开设备名称、设备 ID、单台设备分数或开启前的历史。</span></div>
+  <div id="pp-status" class="pp-status" role="status" aria-live="polite"></div>
+  <div class="pp-layout">
+    <aside class="pp-listwrap" aria-label="已公开的账本"><div class="pp-listhead"><h2>已公开 <span id="pp-count">0</span></h2><button type="button" id="pp-reload" class="pp-btn ghost">刷新</button></div><div id="pp-list" class="pp-list"></div></aside>
+    <div class="pp-maincol">
+      <section id="pp-empty" class="pp-empty" hidden><div class="pp-emptyicon">∅</div><h2>还没有人公开自己的小时曲线</h2><p>公开只能由本人在自己的授权账本里主动开启。想公开自己的曲线，请回首页连接 WFSim 只读授权，再点“公开设置”。</p><a class="pp-btn primary" href="/">回首页连接我的账本</a></section>
+      <section id="pp-detail" class="pp-card" hidden aria-live="polite">
+        <div class="pp-recordhead"><div><div class="pp-kicker" id="pp-kind">本人授权公开</div><h2 id="pp-name"></h2><div class="pp-handle" id="pp-handle"></div></div></div>
+        <div class="pp-owner" id="pp-owner" hidden><div><b>这条记录是在你这台浏览器公开的</b><span>可以立即取消公开；公开内容会从本站列表、页面和数据文件删除。</span></div><button type="button" class="pp-btn danger" id="pp-unpublish">取消公开并删除本站副本</button></div>
+        <div class="pp-stats">
+          <div><small>公开起点（UTC）</small><b id="pp-from">—</b></div>
+          <div><small>官方返回的小时</small><b id="pp-hours">—</b></div>
+          <div><small>这些小时的合计</small><b id="pp-points">—</b></div>
+          <div><small>最后更新</small><b id="pp-updated">—</b></div>
+        </div>
+        <div class="pp-chartcard"><div class="pp-chartbar"><div><h3 id="pp-charttitle">逐小时合计积分</h3><p id="pp-note"></p></div><div class="pp-modes" role="group" aria-label="曲线口径"><button type="button" data-pp-mode="hour" aria-pressed="true">每小时</button><button type="button" data-pp-mode="cum" aria-pressed="false">累计</button></div></div>
+          <div class="pp-plot" id="pp-plot"><canvas id="pp-canvas" aria-label="公开的小时积分曲线，可展开下方数据表查看具体数值">公开曲线画布</canvas><div id="pp-tip" class="pp-tip" hidden></div><div id="pp-chartempty" class="pp-chartempty" hidden></div></div>
+        </div>
+        <details class="pp-tablebox"><summary id="pp-tablesum">查看公开数据表</summary><div class="pp-tablewrap"><table><thead><tr><th scope="col">UTC 整点</th><th scope="col">这个小时的合计积分</th></tr></thead><tbody id="pp-tablebody"></tbody></table></div></details>
+        <p class="pp-footnote">只画 WFSim 官方账本实际返回、且在本人开启公开之后的小时。没有返回的小时不补 0；累计按实际返回的行依次相加。公开页不是 WFSim 官方榜单，也不加入本站公开历史或排名。本人最多 30 天没有更新时，这条记录会自动过期并删除。</p>
+      </section>
+    </div>
+  </div>
+</main>
+<footer class="pp-footer"><span>Sim.DCStat 是 WFSim 的社区项目，不是 WFSim 官方站点。</span><a href="/">首页</a></footer>
+<script src="/public-ledgers.js?v=20261229b"></script>
+</body>
+</html>

@@ -23,7 +23,7 @@
     var LOG_LINE_KEY = 'wfsim-hist-logline-v1';     // 增速纵轴「线性/对数」分界（分/分钟），0 = 不用对数段
     var PANEL_ID = 'wfsim-hist-panel';
     // 脚本本体换过一次（apply-patch 重新生成）时改这个号，让浏览器别用缓存里的旧 vendor 脚本
-    var SCRIPT_VER = '20261228a';   // 本地站：0–20 档图像平滑、可拖动自定义面板、线性增速时间轴 + 真实名次具名下拉等部署补丁
+    var SCRIPT_VER = '20261229b';   // 本地站：0–20 档图像平滑、可拖动自定义面板、线性增速时间轴 + 真实名次具名下拉等部署补丁
     var VENDOR_SRC = '/vendor/wfsim-userscript.js?v=' + SCRIPT_VER;
     var TOP_BAR_H = 0;   // dc: 网页顶栏已隐藏，面板从窗口顶部开始
     // ?noclamp=1：截图用。放开「面板必须压在顶栏下面」的限制，允许顶到最上面
@@ -844,12 +844,12 @@
         var selfItem = document.querySelector('[data-dc-self]');
         if (selfItem) {
             selfItem.textContent = selfView ? '我的授权账本（当前）' : (selfOn ? '查看我的授权账本' : '连接我的授权账本…');
-            selfItem.title = selfView ? '当前显示仅本人可见的只读小时账本' : (selfOn ? '打开仅此浏览器可见的授权小时账本' : '用 WFSim 只读 OAuth / PAT 查看自己的小时账本（私有）');
+            selfItem.title = selfView ? '当前显示只读小时账本，默认仅本人可见，可另行选择公开' : (selfOn ? '打开只读小时账本，默认仅本人可见' : '用 WFSim 只读 OAuth / PAT 查看自己的小时账本，默认仅本人可见');
         }
         if (change) {
             if (selfView) {
                 change.textContent = '当前默认：我的授权账本 · 更换…';
-                change.title = '当前是仅本人可见的授权小时账本；可以在这里切换到公开榜单或另一个具名用户';
+                change.title = '当前是只读小时账本，默认仅本人可见；可以在这里切换到公开榜单或另一个具名用户';
             } else if (active) {
                 change.textContent = '当前默认：' + viewerDisplayName(active) + ' · 更换…';
                 change.title = '更换浏览器默认查看的具名用户（只在本机模拟登录）';
@@ -878,7 +878,7 @@
             '    <p class="dcv-sub" id="dc-viewer-sub">用用户名搜索公开具名的贡献者。选中后，历史图会显示以该用户为 0 的相邻 5 位具名用户；换周榜、月榜或总榜时按该榜名次重新居中。</p></div>',
             '    <button type="button" class="dcv-x" id="dc-viewer-close" aria-label="关闭选人弹窗">×</button></div>',
             '  <div class="dcv-notice" id="dc-viewer-notice" role="status"></div>',
-            '  <div class="dcv-self-entry" id="dc-viewer-self-entry"><div><b>我的授权小时账本</b><small>只读 · 仅此浏览器可见 · 不进公共历史、榜单或排名；匿名本人授权也能看自己的曲线</small></div><button type="button" id="dc-viewer-self-btn">连接我的账本…</button></div>',
+            '  <div class="dcv-self-entry" id="dc-viewer-self-entry"><div><b>我的授权小时账本</b><small>只读 · 默认仅本人可见 · 不进公共历史、榜单或排名；未在 WFSim 具名的本人也能查看，公开需另行选择</small></div><button type="button" id="dc-viewer-self-btn">连接我的账本…</button></div>',
             '  <div class="dcv-look"><label for="dc-viewer-search">按用户名搜索</label>',
             '    <input id="dc-viewer-search" type="search" autocomplete="off" spellcheck="false" placeholder="输入用户名，例如：SuperExboom"></div>',
             '  <div class="dcv-count" id="dc-viewer-count" role="status" aria-live="polite"></div>',
@@ -1064,7 +1064,7 @@
                     break;
                 }
             }
-            head.title = '面板菜单：默认用户 / 我的授权账本 / 关于 / 重置 / 下载脚本 / 导入导出 / 清空历史';
+            head.title = '面板菜单：默认用户 / 我的授权账本 / 公开的小时曲线 / 关于 / 重置 / 下载脚本 / 导入导出 / 清空历史';
         }
         var items = [
             menuItem('viewer', '设置默认查看的用户…', function () {
@@ -1076,6 +1076,9 @@
                 if (!sl) { toast('授权账本模块未加载，请强制刷新后再试', 3500); return; }
                 if (sl.isConnected() && !sl.isViewing()) { sl.activateView(); updateViewerMenu(); return; }
                 sl.openDialog({ reason: 'menu' });
+            }),
+            menuItem('publicview', '公开的小时曲线…', function () {
+                window.open('/public-ledgers.html', '_blank', 'noopener');
             }),
             menuItem('hint', '关于…', function () {
                 var h = $('hint');

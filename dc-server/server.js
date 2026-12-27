@@ -48,6 +48,11 @@ const CACHE_MS = 20e3;          // /api/contributors 上游缓存
 const ENGINE_URL = process.env.DC_ENGINE_URL || 'https://wfsim.app/release.json';
 const ENGINE_RELEASES_URL = 'https://api.github.com/repos/superexboom/simfleet/releases?per_page=40';
 const ENGINE_POLL_MS = Math.max(60e3, Number(process.env.DC_ENGINE_POLL_MS || 5 * 60 * 1000));
+const {createPublicLedgers} = require('./public-ledgers');
+const publicLedgers = createPublicLedgers({
+    file: process.env.DC_PUBLIC_LEDGER_FILE || path.join(DATA_DIR, 'published-ledgers.json'),
+    apiBase: process.env.DC_WFSIM_API || 'https://wfsim.app'
+});
 
 // ---------------------------------------------------------------- 日志
 
@@ -998,13 +1003,27 @@ function isLocal(req) {
     return ip === '127.0.0.1' || ip === '::1' || ip === 'localhost';
 }
 
-function readBody(req) {
+function requestIsSecure(req) {
+    return req.socket.encrypted === true || isLocal(req) || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase() === 'https';
+}
+
+async function readJsonSmall(req) {
+    if (!String(req.headers['content-type'] || '').toLowerCase().startsWith('application/json')) {
+        throw Object.assign(new Error('需要 JSON 请求'), { status: 415 });
+    }
+    const text = await readBody(req, 2 * 1024 * 1024);
+    try { const v = JSON.parse(text); if (v && typeof v === 'object' && !Array.isArray(v)) return v; } catch (e) {}
+    throw Object.assign(new Error('不是合法 JSON 对象'), { status: 400 });
+}
+
+function readBody(req, maxBytes) {
+    const cap = Number(maxBytes) > 0 ? Number(maxBytes) : MAX_BODY;
     return new Promise((resolve, reject) => {
         let size = 0;
         const chunks = [];
         req.on('data', c => {
             size += c.length;
-            if (size > MAX_BODY) { reject(Object.assign(new Error('请求体过大'), { status: 413 })); req.destroy(); return; }
+            if (size > cap) { reject(Object.assign(new Error('请求体过大'), { status: 413 })); req.destroy(); return; }
             chunks.push(c);
         });
         req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
@@ -1193,6 +1212,34 @@ const server = http.createServer(async (req, res) => {
                 info: state.engineInfo,
                 updatedAt: state.engineUpdatedAt || null
             });
+        }
+
+        // ---- 可选公开账本：只含本人明确开启后的小时合计；私有令牌从不写进本站存储。
+        if (url === '/api/public-ledgers' && method === 'GET') {
+            return sendJson(res, 200, { ok: true, ledgers: publicLedgers.list() });
+        }
+        const publicOne = /^\/api\/public-ledgers\/([a-f0-9]{32})$/.exec(url);
+        if (publicOne && method === 'GET') {
+            const ledger = publicLedgers.detail(publicOne[1]);
+            if (!ledger) return sendJson(res, 404, { ok: false, error: 'not_published' });
+            return sendJson(res, 200, { ok: true, ledger });
+        }
+        if (url === '/api/public-ledgers/publish' && method === 'POST') {
+            if (!requestIsSecure(req)) return sendJson(res, 403, { ok: false, error: 'https_required' });
+            const out = await publicLedgers.publish(req.headers.authorization);
+            return sendJson(res, out.status, out.body);
+        }
+        if (url === '/api/public-ledgers/update' && method === 'POST') {
+            if (!requestIsSecure(req)) return sendJson(res, 403, { ok: false, error: 'https_required' });
+            const b = await readJsonSmall(req);
+            const out = publicLedgers.update(b.id, b.manageToken, b.hours);
+            return sendJson(res, out.status, out.body);
+        }
+        if (url === '/api/public-ledgers/unpublish' && method === 'POST') {
+            if (!requestIsSecure(req)) return sendJson(res, 403, { ok: false, error: 'https_required' });
+            const b = await readJsonSmall(req);
+            const out = publicLedgers.unpublish(b.id, b.manageToken);
+            return sendJson(res, out.status, out.body);
         }
 
         if (url === '/api/contributors' && method === 'GET') {
