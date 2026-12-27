@@ -1,0 +1,164 @@
+/* Sim.DCStat · 本人授权的只读小时账本（私有层，不进入公共榜单或服务端存储） */
+html.dc-self-viewing #wfsim-hist-panel{display:none!important}
+#dc-self-view{display:flex;position:fixed;top:8px;left:50%;transform:translateX(-50%);width:min(1180px,calc(100vw - 16px));height:calc(100vh - 16px);z-index:90000;color:var(--text,#e8eaee);font:13px/1.55 system-ui,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+#dc-self-view[hidden]{display:none!important}
+#dc-self-view [hidden],#dc-self-dialog [hidden]{display:none!important}
+#dc-self-view *{box-sizing:border-box}
+.dcs-shell{display:flex;flex-direction:column;min-width:0;width:100%;height:100%;overflow:hidden;border:1px solid var(--line-strong,#303846);border-radius:16px;background:var(--surface,#171a21);box-shadow:0 26px 80px rgba(0,0,0,.45)}
+.dcs-head{display:flex;align-items:flex-start;justify-content:space-between;gap:15px;padding:17px 22px 13px;border-bottom:1px solid var(--line,#262c36);background:var(--panel3,#12151b);flex:0 0 auto}
+.dcs-kicker{display:flex;align-items:center;flex-wrap:wrap;gap:8px;color:var(--text-2,#a6adbb);font-size:11px;letter-spacing:.02em}
+.dcs-priv{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border:1px solid rgba(61,220,132,.32);border-radius:99px;background:rgba(61,220,132,.09);color:var(--good,#3ddc84);font-weight:600}
+.dcs-head h2{margin:4px 0 2px;font-size:20px;line-height:1.35;color:var(--text,#f2f4f8)}
+.dcs-ident{min-height:19px;color:var(--text-2,#a6adbb);font-size:12px;overflow-wrap:anywhere}
+.dcs-ident b{color:var(--text,#f2f4f8);font-weight:650}
+.dcs-ident .dcs-pill{display:inline-block;margin:0 5px;padding:1px 7px;border-radius:99px;background:rgba(74,158,255,.12);color:var(--accent,#4a9eff);font-size:10.5px;font-weight:600}
+.dcs-ident .dcs-pill.anon{background:rgba(232,195,122,.1);color:var(--gold,#e8c37a)}
+.dcs-headacts{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:7px;flex:0 0 auto}
+.dcs-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:6px 11px;border:1px solid var(--line-strong,#303846);border-radius:8px;background:var(--panel2,#1e222b);color:var(--text,#e8eaee);font:inherit;font-size:12px;line-height:1.35;cursor:pointer;white-space:nowrap}
+.dcs-btn:hover:not(:disabled){border-color:var(--accent,#4a9eff);color:var(--text,#fff)}
+.dcs-btn:disabled{opacity:.55;cursor:progress}
+.dcs-btn.primary{border-color:var(--accent,#4a9eff);background:var(--accent,#4a9eff);color:#fff;font-weight:650}
+.dcs-btn.primary:hover:not(:disabled){filter:brightness(1.08);color:#fff}
+.dcs-btn.danger{border-color:rgba(239,138,138,.35);color:#efb0a6}
+.dcs-btn.danger:hover:not(:disabled){border-color:var(--danger-soft,#f08a8a);color:#fff}
+.dcs-btn.dcs-ghost{background:transparent;color:var(--text-2,#a6adbb)}
+.dcs-banner{display:none;flex:0 0 auto;padding:8px 22px;border-bottom:1px solid var(--line,#262c36);background:rgba(74,158,255,.08);color:var(--text-2,#a6adbb);font-size:12px}
+.dcs-banner.show{display:block}
+.dcs-banner.err{border-bottom-color:rgba(240,138,138,.3);background:rgba(240,138,138,.1);color:var(--danger-soft,#f08a8a)}
+.dcs-banner.ok{border-bottom-color:rgba(61,220,132,.24);background:rgba(61,220,132,.08);color:var(--good,#3ddc84)}
+.dcs-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;padding:16px 22px 20px;scrollbar-width:thin}
+.dcs-summary{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px;margin-bottom:13px}
+.dcs-stat{min-width:0;padding:10px 12px 9px;border:1px solid var(--line,#262c36);border-radius:11px;background:var(--panel3,#12151b)}
+.dcs-stat.main{border-color:rgba(74,158,255,.35);background:rgba(74,158,255,.07)}
+.dcs-stat small{display:block;color:var(--muted,#8b93a3);font-size:10.5px;letter-spacing:.02em;white-space:nowrap}
+.dcs-stat b{display:block;margin:2px 0 1px;font-size:20px;line-height:1.25;font-weight:680;letter-spacing:-.01em;color:var(--text,#f2f4f8);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dcs-stat.main b{color:var(--accent,#4a9eff)}
+.dcs-stat span{display:block;color:var(--text-2,#a6adbb);font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dcs-chartcard{border:1px solid var(--line,#262c36);border-radius:12px;background:var(--panel3,#12151b);overflow:hidden}
+.dcs-chartbar{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:8px 14px;padding:12px 14px 8px}
+.dcs-chartbar h3{margin:0;color:var(--text,#f2f4f8);font-size:14px;line-height:1.4}
+.dcs-note{margin-top:2px;color:var(--muted,#8b93a3);font-size:10.5px;line-height:1.5}
+.dcs-controls{display:flex;align-items:center;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+.dcs-seg{display:inline-flex;align-items:center;gap:2px;padding:2px;border:1px solid var(--line,#262c36);border-radius:8px;background:var(--surface,#171a21)}
+.dcs-seg button{padding:4px 8px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--text-2,#a6adbb);font:inherit;font-size:11px;white-space:nowrap;cursor:pointer}
+.dcs-seg button:hover{color:var(--text,#fff)}
+.dcs-seg button[aria-pressed="true"]{border-color:rgba(74,158,255,.3);background:rgba(74,158,255,.14);color:var(--accent,#4a9eff);font-weight:650}
+.dcs-plot{position:relative;height:clamp(240px,38vh,420px);margin:0 8px;min-width:0}
+#dcs-canvas{display:block;width:100%;height:100%;border-radius:8px;cursor:crosshair;touch-action:pan-y}
+.dcs-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:20px;text-align:center;color:var(--muted,#8b93a3);font-size:12.5px;line-height:1.7;pointer-events:none}
+.dcs-empty[hidden]{display:none}
+.dcs-tip{position:absolute;z-index:3;min-width:160px;max-width:280px;padding:8px 10px;border:1px solid var(--line-strong,#303846);border-radius:9px;background:var(--panel2,#1e222b);color:var(--text,#e8eaee);box-shadow:0 10px 28px rgba(0,0,0,.38);font-size:11px;line-height:1.65;pointer-events:none}
+.dcs-tip[hidden]{display:none}
+.dcs-tip-head{padding-bottom:3px;color:var(--text-2,#a6adbb);font-weight:600;white-space:nowrap}
+.dcs-tip-row{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.dcs-tip-row .sw{width:7px;height:7px;border-radius:50%;flex:0 0 auto}
+.dcs-tip-row .nm{max-width:155px;overflow:hidden;text-overflow:ellipsis;color:var(--text-2,#a6adbb);flex:1 1 auto}
+.dcs-tip-row b{font-weight:650;color:var(--text,#f2f4f8)}
+.dcs-legend{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;min-height:35px;padding:5px 14px 12px}
+.dcs-leg{display:inline-flex;align-items:center;gap:5px;max-width:230px;padding:3px 7px;border:1px solid var(--line,#262c36);border-radius:99px;background:transparent;color:var(--text-2,#a6adbb);font:inherit;font-size:10.5px;line-height:1.45;cursor:pointer}
+button.dcs-leg:hover{border-color:var(--line-strong,#303846);color:var(--text,#fff)}
+.dcs-leg[aria-pressed="false"]{opacity:.42;text-decoration:line-through}
+.dcs-leg-total{cursor:default;border-color:rgba(74,158,255,.3);color:var(--accent,#4a9eff);font-weight:650}
+.dcs-leg .sw{display:inline-block;width:8px;height:8px;border-radius:50%;flex:0 0 auto}
+.dcs-leg .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dcs-leg small{padding:0 4px;border-radius:4px;background:rgba(232,195,122,.1);color:var(--gold,#e8c37a);font-size:9px}
+.dcs-details{margin-top:10px;border:1px solid var(--line,#262c36);border-radius:10px;background:var(--panel3,#12151b);color:var(--text-2,#a6adbb);font-size:11.5px}
+.dcs-details summary{padding:9px 12px;cursor:pointer;color:var(--text,#e8eaee);font-size:12px;font-weight:600;user-select:none}
+.dcs-details[open] summary{border-bottom:1px solid var(--line,#262c36)}
+.dcs-detailbody{padding:10px 13px 12px;line-height:1.75}
+.dcs-detailbody p{margin:0 0 7px}
+.dcs-detailbody p:last-child{margin-bottom:0}
+.dcs-detailbody b{color:var(--text,#f2f4f8);font-weight:620}
+.dcs-detailbody a{color:var(--accent,#4a9eff);text-decoration:none}
+.dcs-detailbody a:hover{text-decoration:underline}
+.dcs-tablewrap{max-height:290px;overflow:auto;border-top:1px solid var(--line,#262c36)}
+.dcs-table{width:100%;border-collapse:collapse;font-size:11px}
+.dcs-table th,.dcs-table td{padding:5px 12px;text-align:left;border-bottom:1px solid var(--line-soft,rgba(255,255,255,.05));white-space:nowrap}
+.dcs-table th{position:sticky;top:0;z-index:1;background:var(--panel2,#1e222b);color:var(--muted,#8b93a3);font-weight:600}
+.dcs-table td.num,.dcs-table th.num{text-align:right}
+.dcs-table td{color:var(--text-2,#a6adbb)}
+.dcs-table td.points{color:var(--text,#f2f4f8);font-weight:600}
+.dcs-table .muted{color:var(--muted,#8b93a3)}
+.dcs-foot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:9px 14px;padding:11px 22px 12px;border-top:1px solid var(--line,#262c36);background:var(--panel3,#12151b);flex:0 0 auto}
+.dcs-footinfo{color:var(--muted,#8b93a3);font-size:10.5px;line-height:1.55;min-width:180px;flex:1 1 250px}
+.dcs-footacts{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:7px}
+.dcs-footacts a{font-size:11px;color:var(--accent,#4a9eff);text-decoration:none;white-space:nowrap}
+.dcs-footacts a:hover{text-decoration:underline}
+.dcs-footacts .dcs-btn{padding:5px 9px;font-size:11px}
+/* 授权弹层：与公开选人窗同一套视觉，但只负责本人的只读连接 */
+#dc-self-dialog{position:fixed;inset:0;z-index:200010;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(8,10,14,.76);backdrop-filter:blur(4px)}
+#dc-self-dialog[hidden]{display:none!important}
+#dc-self-dialog *{box-sizing:border-box}
+.dcs-modal{width:min(560px,100%);max-height:calc(100vh - 32px);display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line-strong,#303846);border-radius:16px;background:var(--panel3,#12151b);color:var(--text,#e8eaee);box-shadow:0 26px 80px rgba(0,0,0,.62);font:13px/1.6 system-ui,"Segoe UI",sans-serif}
+.dcs-modal-head{display:flex;align-items:flex-start;gap:12px;padding:19px 22px 9px;flex:0 0 auto}
+.dcs-modal-head h2{margin:0 0 4px;font-size:18px;line-height:1.35;color:var(--text,#f2f4f8)}
+.dcs-modal-sub{margin:0;color:var(--text-2,#a6adbb);font-size:12px}
+.dcs-modal-x{margin-left:auto;flex:none;padding:2px 9px;border:0;border-radius:8px;background:transparent;color:var(--muted,#8b93a3);font-size:20px;line-height:1.2;font-family:inherit;cursor:pointer}
+.dcs-modal-x:hover{background:var(--panel2,#1e222b);color:var(--text,#fff)}
+.dcs-modal-scroll{overflow-y:auto;padding:2px 22px 10px;flex:1 1 auto;scrollbar-width:thin}
+.dcs-authmsg{display:none;margin:2px 0 11px;padding:8px 11px;border:1px solid rgba(232,195,122,.3);border-radius:9px;background:rgba(232,195,122,.08);color:var(--gold,#e8c37a);font-size:12px;line-height:1.65}
+.dcs-authmsg.show{display:block}
+.dcs-authmsg.err{border-color:rgba(240,138,138,.35);background:rgba(240,138,138,.09);color:var(--danger-soft,#f08a8a)}
+.dcs-authmsg.ok{border-color:rgba(61,220,132,.28);background:rgba(61,220,132,.08);color:var(--good,#3ddc84)}
+.dcs-privnote{padding:8px 11px;border:1px solid rgba(61,220,132,.22);border-radius:9px;background:rgba(61,220,132,.06);color:var(--text-2,#a6adbb);font-size:11.5px;line-height:1.7}
+.dcs-privnote b{color:var(--good,#3ddc84);font-weight:650}
+.dcs-tabs{display:flex;gap:4px;margin:13px 0 8px;padding:3px;border:1px solid var(--line,#262c36);border-radius:10px;background:var(--surface,#171a21)}
+.dcs-tab{flex:1 1 50%;padding:7px 9px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--text-2,#a6adbb);font:inherit;font-size:12px;cursor:pointer;text-align:center}
+.dcs-tab:hover{color:var(--text,#fff)}
+.dcs-tab[aria-selected="true"]{border-color:rgba(74,158,255,.32);background:rgba(74,158,255,.14);color:var(--accent,#4a9eff);font-weight:650}
+.dcs-tabpanel[hidden]{display:none!important}
+.dcs-field label{display:block;margin-bottom:5px;color:var(--text-2,#a6adbb);font-size:12px}
+.dcs-field input[type=password]{width:100%;padding:10px 12px;border:1px solid var(--line-strong,#303846);border-radius:10px;background:var(--panel2,#1e222b);color:var(--text,#e8eaee);font:13px ui-monospace,Consolas,monospace;outline:none}
+.dcs-field input[type=password]:focus{border-color:var(--accent,#4a9eff);box-shadow:0 0 0 3px rgba(74,158,255,.13)}
+.dcs-field-row{display:flex;gap:8px;align-items:stretch}
+.dcs-field-row input{min-width:0;flex:1 1 auto}
+.dcs-field-row .dcs-btn{flex:0 0 auto}
+.dcs-check{display:flex;align-items:flex-start;gap:7px;margin:10px 0 4px;color:var(--text-2,#a6adbb);font-size:11.5px;line-height:1.55;cursor:pointer}
+.dcs-check input{margin:2px 0 0;accent-color:var(--accent,#4a9eff);flex:none}
+.dcs-help{margin:8px 0 0;color:var(--muted,#8b93a3);font-size:11.5px;line-height:1.75}
+.dcs-help a{color:var(--accent,#4a9eff);text-decoration:none}
+.dcs-help a:hover{text-decoration:underline}
+.dcs-help code{font:11px ui-monospace,Consolas,monospace;color:var(--text-2,#a6adbb);overflow-wrap:anywhere}
+.dcs-oauthbox{padding:11px 12px;border:1px solid var(--line,#262c36);border-radius:10px;background:var(--surface,#171a21)}
+.dcs-oauthbox p{margin:0 0 10px;color:var(--text-2,#a6adbb);font-size:12px;line-height:1.7}
+.dcs-oauthbox ul{margin:0 0 11px;padding-left:18px;color:var(--muted,#8b93a3);font-size:11.5px;line-height:1.75}
+.dcs-oauthoff{padding:8px 10px;border-radius:8px;background:rgba(232,195,122,.07);color:var(--gold,#e8c37a);font-size:11.5px;line-height:1.65}
+.dcs-connected{padding:10px 12px;border:1px solid var(--line,#262c36);border-radius:10px;background:var(--surface,#171a21)}
+.dcs-connected b{display:block;color:var(--text,#f2f4f8);font-size:14px}
+.dcs-connected small{display:block;margin-top:2px;color:var(--muted,#8b93a3);font-size:11.5px}
+.dcs-connected .dcs-btn{margin-top:10px}
+.dcs-modal-foot{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:11px 22px 16px;border-top:1px solid var(--line,#252a33);flex:0 0 auto}
+.dcs-modal-foot .dcs-spacer{flex:1 1 auto}
+.dcs-modal-foot a{color:var(--muted,#8b93a3);font-size:11px;text-decoration:none}
+.dcs-modal-foot a:hover{color:var(--accent,#4a9eff)}
+@media (max-width:840px){
+  .dcs-summary{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .dcs-head{padding:13px 14px 10px}
+  .dcs-scroll{padding:12px 14px 15px}
+  .dcs-foot{padding:10px 14px 11px}
+  .dcs-chartbar{padding:10px 11px 6px}
+  .dcs-banner{padding:8px 14px}
+}
+@media (max-width:600px){
+  #dc-self-view{top:4px;width:calc(100vw - 8px);height:calc(100vh - 8px)}
+  .dcs-shell{border-radius:11px}
+  .dcs-head{flex-wrap:wrap;gap:8px}
+  .dcs-head h2{font-size:17px}
+  .dcs-headacts{width:100%;justify-content:flex-start}
+  .dcs-summary{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .dcs-stat{padding:8px 9px}
+  .dcs-stat b{font-size:17px}
+  .dcs-controls{justify-content:flex-start}
+  .dcs-plot{height:clamp(230px,34vh,340px);margin:0 2px}
+  .dcs-legend{padding:5px 9px 10px}
+  .dcs-leg{max-width:100%}
+  .dcs-footacts{justify-content:flex-start}
+  .dcs-footacts a{flex:1 1 100%}
+  .dcs-modal-head{padding:15px 15px 7px}
+  .dcs-modal-scroll{padding:2px 15px 10px}
+  .dcs-modal-foot{padding:10px 15px 14px}
+  .dcs-field-row{flex-wrap:wrap}
+  .dcs-field-row input{flex:1 1 100%}
+  .dcs-field-row .dcs-btn{flex:1 1 auto}
+  .dcs-table th,.dcs-table td{padding:5px 8px}
+}

@@ -23,7 +23,7 @@
     var LOG_LINE_KEY = 'wfsim-hist-logline-v1';     // 增速纵轴「线性/对数」分界（分/分钟），0 = 不用对数段
     var PANEL_ID = 'wfsim-hist-panel';
     // 脚本本体换过一次（apply-patch 重新生成）时改这个号，让浏览器别用缓存里的旧 vendor 脚本
-    var SCRIPT_VER = '20261227f';   // 本地站：0–20 档图像平滑、可拖动自定义面板、线性增速时间轴 + 真实名次具名下拉等部署补丁
+    var SCRIPT_VER = '20261228a';   // 本地站：0–20 档图像平滑、可拖动自定义面板、线性增速时间轴 + 真实名次具名下拉等部署补丁
     var VENDOR_SRC = '/vendor/wfsim-userscript.js?v=' + SCRIPT_VER;
     var TOP_BAR_H = 0;   // dc: 网页顶栏已隐藏，面板从窗口顶部开始
     // ?noclamp=1：截图用。放开「面板必须压在顶栏下面」的限制，允许顶到最上面
@@ -38,6 +38,7 @@
     var isLocal = false;
     var lastMeta = null;
     var scriptLoaded = false;
+    var selfBootResult = null;
 
     // 浏览器默认查看的用户（本地模拟登录态）。只存公开具名用户的数字 id，不是上游会话。
     var VIEWER_KEY = 'wfsim-dc-viewer-v1';
@@ -703,6 +704,12 @@
         '.dcv-hint a{color:var(--accent,#4a9eff);text-decoration:none}',
         '.dcv-hint a:hover{text-decoration:underline}',
         '.dcv-hint b{color:var(--text,#e8eaee);font-weight:600}',
+        '.dcv-self-entry{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:6px 22px 4px;padding:10px 12px;border:1px solid rgba(61,220,132,.28);border-radius:11px;background:rgba(61,220,132,.055);flex:0 0 auto}',
+        '.dcv-self-entry b{display:block;color:var(--text,#e8eaee);font-size:12.5px;margin-bottom:2px}',
+        '.dcv-self-entry small{display:block;color:var(--text-2,#a6adbb);font-size:11px;line-height:1.55}',
+        '.dcv-self-entry button{flex:0 0 auto;padding:6px 11px;border:1px solid rgba(61,220,132,.42);border-radius:8px;background:rgba(61,220,132,.1);color:var(--good,#3ddc84);font:inherit;font-size:11.5px;font-weight:650;cursor:pointer;white-space:nowrap}',
+        '.dcv-self-entry button:hover{background:rgba(61,220,132,.17)}',
+        '@media (max-width:620px){.dcv-self-entry{margin:4px 12px 4px;padding:8px 10px;align-items:flex-start;flex-wrap:wrap}.dcv-self-entry button{white-space:normal}}',
         '.dcv-foot{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 22px 16px;border-top:1px solid var(--line,#252a33);flex:0 0 auto}',
         '.dcv-foot button{padding:6px 12px;border-radius:8px;border:1px solid var(--line-strong,#303846);background:var(--panel2,#1e222b);color:var(--text-2,#a6adbb);font:12px system-ui,sans-serif;cursor:pointer}',
         '.dcv-foot button:hover{border-color:var(--accent,#4a9eff);color:var(--text,#f2f4f8)}',
@@ -831,8 +838,19 @@
         var s = readViewerSession();
         var change = document.querySelector('[data-dc-viewer]');
         var out = document.querySelector('[data-dc-viewerlogout]');
+        var sl = window.DCSelfLedger || null;
+        var selfOn = !!(sl && sl.isConnected());
+        var selfView = !!(sl && sl.isViewing());
+        var selfItem = document.querySelector('[data-dc-self]');
+        if (selfItem) {
+            selfItem.textContent = selfView ? '我的授权账本（当前）' : (selfOn ? '查看我的授权账本' : '连接我的授权账本…');
+            selfItem.title = selfView ? '当前显示仅本人可见的只读小时账本' : (selfOn ? '打开仅此浏览器可见的授权小时账本' : '用 WFSim 只读 OAuth / PAT 查看自己的小时账本（私有）');
+        }
         if (change) {
-            if (active) {
+            if (selfView) {
+                change.textContent = '当前默认：我的授权账本 · 更换…';
+                change.title = '当前是仅本人可见的授权小时账本；可以在这里切换到公开榜单或另一个具名用户';
+            } else if (active) {
                 change.textContent = '当前默认：' + viewerDisplayName(active) + ' · 更换…';
                 change.title = '更换浏览器默认查看的具名用户（只在本机模拟登录）';
             } else if (s && s.revokedName) {
@@ -860,6 +878,7 @@
             '    <p class="dcv-sub" id="dc-viewer-sub">用用户名搜索公开具名的贡献者。选中后，历史图会显示以该用户为 0 的相邻 5 位具名用户；换周榜、月榜或总榜时按该榜名次重新居中。</p></div>',
             '    <button type="button" class="dcv-x" id="dc-viewer-close" aria-label="关闭选人弹窗">×</button></div>',
             '  <div class="dcv-notice" id="dc-viewer-notice" role="status"></div>',
+            '  <div class="dcv-self-entry" id="dc-viewer-self-entry"><div><b>我的授权小时账本</b><small>只读 · 仅此浏览器可见 · 不进公共历史、榜单或排名；匿名本人授权也能看自己的曲线</small></div><button type="button" id="dc-viewer-self-btn">连接我的账本…</button></div>',
             '  <div class="dcv-look"><label for="dc-viewer-search">按用户名搜索</label>',
             '    <input id="dc-viewer-search" type="search" autocomplete="off" spellcheck="false" placeholder="输入用户名，例如：SuperExboom"></div>',
             '  <div class="dcv-count" id="dc-viewer-count" role="status" aria-live="polite"></div>',
@@ -877,6 +896,12 @@
         document.getElementById('dc-viewer-close').addEventListener('click', cancelViewerPicker);
         document.getElementById('dc-viewer-skip').addEventListener('click', cancelViewerPicker);
         document.getElementById('dc-viewer-logout').addEventListener('click', logoutViewerSession);
+        document.getElementById('dc-viewer-self-btn').addEventListener('click', function () {
+            var sl = window.DCSelfLedger;
+            if (!sl) { toast('授权账本模块未加载，请强制刷新后再试', 3500); return; }
+            if (sl.isConnected()) { closeViewerPickerUi(); sl.activateView(); updateViewerMenu(); }
+            else sl.openDialog({ reason: 'viewer' });
+        });
         document.getElementById('dc-viewer-search').addEventListener('input', function () { renderViewerResults(this.value); });
         document.getElementById('dc-viewer-results').addEventListener('click', function (e) {
             var btn = e.target && e.target.closest ? e.target.closest('button[data-viewer-id]') : null;
@@ -932,6 +957,13 @@
         box.innerHTML = html;
     }
 
+    function updateSelfEntryButton() {
+        var sl = window.DCSelfLedger;
+        var btn = document.getElementById('dc-viewer-self-btn');
+        if (!sl || !btn) return;
+        btn.textContent = sl.isViewing() ? '账本已打开' : (sl.isConnected() ? '查看我的账本' : '连接我的账本…');
+    }
+
     function openViewerPicker(opts) {
         opts = opts || {};
         buildViewerUi();
@@ -952,6 +984,7 @@
         document.getElementById('dc-viewer-logout').style.display = active ? '' : 'none';
         document.getElementById('dc-viewer-skip').textContent = active ? '取消' : '暂不选择，按排名浏览';
         document.getElementById('dc-viewer-search').value = '';
+        updateSelfEntryButton();
         viewerUi.hidden = false;
         renderViewerResults('');
         setTimeout(function () {
@@ -983,6 +1016,7 @@
         }
         window.__dcViewer = { id: Number(row.id) };
         writeViewerSession({ v: 1, skipped: false, id: Number(row.id), name: row.name });
+        if (window.DCSelfLedger && window.DCSelfLedger.isViewing()) window.DCSelfLedger.deactivateView();
         closeViewerPickerUi();
         updateViewerMenu();
         toast('默认查看：' + row.name + ' · ' + viewerFmtRank(row.rankAll), 3000);
@@ -1011,6 +1045,8 @@
         var oldName = markViewerRevoked(s);
         if (window.__dcViewerApi) window.__dcViewerApi.clearViewer();
         updateViewerMenu();
+        // 正在看自己的私有授权账本时，后台公开模拟登录失效不应打断本人视图。
+        if (window.DCSelfLedger && window.DCSelfLedger.isViewing()) return true;
         setTimeout(function () { openViewerPicker({ reason: 'revoked', name: oldName }); }, 0);
         return true;
     }
@@ -1028,14 +1064,20 @@
                     break;
                 }
             }
-            head.title = '面板菜单：默认用户 / 说明 / 重置 / 下载脚本 / 导入导出 / 清空历史';
+            head.title = '面板菜单：默认用户 / 我的授权账本 / 关于 / 重置 / 下载脚本 / 导入导出 / 清空历史';
         }
         var items = [
             menuItem('viewer', '设置默认查看的用户…', function () {
                 openViewerPicker({ reason: viewerActiveSession() ? 'change' : 'choose' });
             }),
             menuItem('viewerlogout', '退出模拟登录', logoutViewerSession),
-            menuItem('hint', '说明…', function () {
+            menuItem('self', '连接我的授权账本…', function () {
+                var sl = window.DCSelfLedger;
+                if (!sl) { toast('授权账本模块未加载，请强制刷新后再试', 3500); return; }
+                if (sl.isConnected() && !sl.isViewing()) { sl.activateView(); updateViewerMenu(); return; }
+                sl.openDialog({ reason: 'menu' });
+            }),
+            menuItem('hint', '关于…', function () {
                 var h = $('hint');
                 if (h) h.classList.toggle('show');
             }),
@@ -1167,8 +1209,12 @@
     function clampPanelIntoView() {
         var p = $(PANEL_ID);
         if (!p) return;
+        // 私有账本显示期间或用户主动关闭时，原面板是 display:none，量到的是 0×0。
+        // 这不是用户尺寸：不能把它写回内联样式，否则返回公开榜单会只剩一圈边框。
+        if (p.style.display === 'none' || p.getClientRects().length === 0) return;
         applyMobileBar();
         var r = p.getBoundingClientRect();
+        if (!(r.width > 1 && r.height > 1)) return;
         var g = viewportFit({ left: r.left, top: r.top, w: r.width, h: r.height });
         if (Math.abs(g.w - r.width) > 1 || Math.abs(g.h - r.height) > 1 ||
             Math.abs(g.left - r.left) > 1 || Math.abs(g.top - r.top) > 1) {
@@ -1213,14 +1259,20 @@
             setTimeout(decoratePanel, 600);
             // 视口尺寸可能晚一拍才定下来，补一次「只收不放」的检查
             setTimeout(clampPanelIntoView, 800);
-            // 首次访问先问默认用户；已选的人若撤回公开，也已由启动检查记下了原因。
-            if (viewerBootMode === 'first') openViewerPicker({ reason: 'first' });
+            // 首次访问先问默认查看方式（公开具名用户 / 本人的只读授权账本）。
+            if (viewerBootMode === 'self' && window.DCSelfLedger) {
+                window.DCSelfLedger.activateView();
+                updateViewerMenu();
+            } else if (viewerBootMode === 'first') openViewerPicker({ reason: 'first' });
             else if (viewerBootMode === 'revoked') {
                 var rv = readViewerSession();
                 openViewerPicker({ reason: 'revoked', name: rv && rv.revokedName });
             } else if (window.__dcViewer && window.__dcViewerApi) {
                 window.__dcViewerApi.setViewer(window.__dcViewer.id);
                 updateViewerMenu();
+            }
+            if (selfBootResult && selfBootResult.handled && !selfBootResult.ok && window.DCSelfLedger) {
+                window.DCSelfLedger.openDialog({ notice: selfBootResult.error });
             }
             viewerBootMode = null;
         };
@@ -1681,15 +1733,34 @@
             }
         } catch (e) {}
         // 先取数据再加载脚本：脚本同步初始化，迟于数据写入才画得出曲线
-        var boot = loadBootstrap().catch(function (e) {
-            console.warn('[dc] 服务端接口不可用：', e);
-            renderStatus(null, readHistory().length, e.message || String(e));
+        var selfInit = Promise.resolve();
+        if (window.DCSelfLedger) {
+            selfInit = window.DCSelfLedger.init({
+                onToast: toast,
+                onViewChange: function () {
+                    if (viewerUi && !viewerUi.hidden && window.DCSelfLedger.isViewing()) closeViewerPickerUi();
+                    updateViewerMenu();
+                },
+                onFirstRunSettled: function () {
+                    if (readViewerSession() === null) writeViewerSession({ v: 1, skipped: true, viaSelf: true });
+                }
+            }).then(function () { return window.DCSelfLedger.resumeOAuthReturn(); }).then(function (res) {
+                selfBootResult = res || null;
+            }).catch(function (e) { console.warn('[dc] 授权账本初始化失败：', e && e.message); });
+        }
+        var boot = selfInit.then(function () {
+            return loadBootstrap().catch(function (e) {
+                console.warn('[dc] 服务端接口不可用：', e);
+                renderStatus(null, readHistory().length, e.message || String(e));
+            });
         });
         // dc: 网页版数据以服务端为准 —— 脚本不再自己抓上游、自己写历史（省 CPU，也不会再和张冠李戴的历史打架）
         window.__dcServerMode = true;
         boot.then(function () {
             var s = readViewerSession();
-            if (s === null) {
+            if (window.DCSelfLedger && window.DCSelfLedger.isViewing()) {
+                viewerBootMode = 'self';
+            } else if (s === null) {
                 viewerBootMode = 'first';
             } else if (s.skipped !== true && s.id != null) {
                 if (latestSnapshotHasId(s.id)) {
