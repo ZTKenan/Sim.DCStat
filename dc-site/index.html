@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>WFSim 贡献者积分统计</title>
-<link rel="stylesheet" href="/self-ledger.css?v=20261229c">
+<link rel="stylesheet" href="/self-ledger.css?v=20261229d">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2312151b'/%3E%3Cpath d='M6 23 L12 14 L17 19 L26 8' fill='none' stroke='%234a9eff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
-<meta name="description" content="WFSim 社区项目：贡献者积分统计网页版。功能有：增速、相对增速、分差、积分、区间柱、积分分布、活跃画像、全站算力。">
+<meta name="description" content="WFSim 社区项目：贡献者积分统计网页版。功能有：增速、相对增速、分差、积分、泳道、积分分布、活跃画像、全站算力。">
 <script>
   // dc: 尽早应用主题，避免首屏闪一下默认配色（默认深色赛博主题）
   (function () {
@@ -242,11 +242,12 @@
       <li><b>重置面板位置</b>：把图表窗口的<b>位置和大小</b>恢复成默认——默认是居中、最宽 1180px、铺满可视高度。你自己拖过标题栏、或者拉过右下角之后，窗口会记住你的位置，改浏览器大小时只做边界钳制（不会弹回默认）；想回到默认就点它。</li>
     </ul>
 
-    <h3>我的授权小时账本（只读 · 默认仅本人可见）</h3>
+    <h3>个人数据与授权（仅本人可见）</h3>
     <ul>
-      <li>公开榜单的默认查看仍按上面的模拟登录；此外可在首次访问窗或菜单的「我的授权账本…」里连接你自己的 WFSim 只读授权，作为同等级的本人默认查看。支持只读个人访问令牌（PAT）和本机回环的 OAuth 2.0 PKCE（<code>client_id</code> 为 <code>sim_dcstat</code>）。<b>不公开时</b>，令牌和账本响应只留在当前浏览器：默认只在标签页，勾选记住才存本机，账本只在内存绘图，不进本站服务器、公共快照、导出数据或排名。</li>
-      <li>即使你在 WFSim 榜单上未具名，勾选 <code>identity:read</code> 后，本站仍会知道 WFSim 提供的显示名和用户名：本人账本可以看到署名，但默认仍只有自己可见，不会因为授权而公开。<b>授权只允许读取，不等于同意公开</b>：要公开，须在账本里另行点「公开设置」明确开启，可随时取消。公开页只展示开启后的逐小时合计与账号名，不含设备明细或开启前的历史，也不加入排名；令牌只会在开启时发给本站一次做核对，本站不保存、不写日志。详见 <a href="/public-ledgers.html">公开的小时曲线</a>。</li>
-      <li>到 <a href="https://wfsim.app/account#oauth-access" target="_blank" rel="noopener noreferrer">WFSim 账户 → OAuth 与个人访问令牌</a> 创建或撤销只读授权。账本面板的「撤回当前令牌并断开」会调用官方 revoke 并删除本站公开副本；「仅断开本机」会清除本机 WFSim 令牌，若已公开也会同时删除本站公开副本。在 WFSim 账户外部撤回授权后，本站下次刷新得知时会取消公开；30 天内没有更新的公开记录也会自动过期删除。</li>
+      <li>公开榜单的默认查看仍按上面的模拟登录；此外可在首次访问窗或菜单的「个人数据与授权」里连接你自己的 WFSim 只读授权，作为同等级的本人默认查看。支持只读个人访问令牌（PAT）和本机回环的 OAuth 2.0 PKCE（<code>client_id</code> 为 <code>sim_dcstat</code>）。<b>不导入、不公开时</b>，令牌和账本响应只留在当前浏览器：默认只在标签页，勾选记住才存本机，账本只在内存绘图，不进本站服务器、公共快照、导出数据或排名。</li>
+      <li>即使你在 WFSim 榜单上未具名，勾选 <code>identity:read</code> 后，本站仍会知道 WFSim 提供的显示名和用户名：个人页可以看到署名，但默认仍只有自己可见，不会因为授权而自动公开。页面标题是「个人数据与授权」：总积分一栏带贡献者段位徽章，下面按设备看积分历史、时间范围与图像平滑；设备连 <code>simfleet · 名称 #2</code> 这种带 <code>#数字</code> 后缀的同名实例会自动合并，合计始终按全部设备算。</li>
+      <li><b>授权与数据管理</b>（页面底部）：<b>去官网撤回授权</b>是外链，匿名用户在本站按授权保存的数据会在下一次同步时清除；<b>在本站撤回授权</b>立即清除本站的导入留档、公开曲线与公开榜单历史快照并断开本机连接（仍在官网具名的人之后仍会被公开榜单采样记录）；<b>拒绝追踪我的数据</b>需要在官网具名并用 <code>identity:read</code> 验证身份，之后按用户名与数据源 profile 永不再记录；<b>导入数据</b>需要 <code>contribution:read</code>，把官方逐小时合计增量合并进本站留档（默认不公开）；<b>公开数据</b>是单独的明确选择，才会增量合并进公开图像。</li>
+      <li>到 <a href="https://wfsim.app/account#oauth-access" target="_blank" rel="noopener noreferrer">WFSim 账户 → OAuth 与个人访问令牌</a> 创建或撤销只读授权。个人页底部还有「撤回当前令牌并断开」（调用官方 revoke 并清除本站按授权保存的数据）与「仅断开本机」（只删本机的 WFSim 令牌，本站留档仍在，可重新连接后管理）。30 天内没有更新的导入/公开记录会自动过期删除。详见 <a href="/">个人数据页</a>。</li>
     </ul>
 
     <h3>图表窗口</h3>
@@ -262,7 +263,7 @@
 
 <!-- self-ledger：只读本人账本（默认仅当前浏览器私有；公开是本人额外选择）。shim 先跑：补 GM 接口、铺好面板几何、从 /api/bootstrap 取共享历史写进 localStorage，
      然后才动态加载脚本本体（脚本是同步立即初始化的，早于数据写入就画不出东西） -->
-<script src="/self-ledger.js?v=20261229c"></script>
-<script src="/shim.js?v=20261229c"></script>
+<script src="/self-ledger.js?v=20261229d"></script>
+<script src="/shim.js?v=20261229d"></script>
 </body>
 </html>

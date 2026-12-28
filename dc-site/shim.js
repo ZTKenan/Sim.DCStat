@@ -844,13 +844,13 @@
         var selfView = !!(sl && sl.isViewing());
         var selfItem = document.querySelector('[data-dc-self]');
         if (selfItem) {
-            selfItem.textContent = selfView ? '我的授权账本（当前）' : (selfOn ? '查看我的授权账本' : '连接我的授权账本…');
-            selfItem.title = selfView ? '当前显示只读小时账本，默认仅本人可见，可另行选择公开' : (selfOn ? '打开只读小时账本，默认仅本人可见' : '用 WFSim 只读 OAuth / PAT 查看自己的小时账本，默认仅本人可见');
+            selfItem.textContent = selfView ? '个人数据与授权（当前）' : (selfOn ? '查看个人数据与授权' : '连接 WFSim 授权…');
+            selfItem.title = selfView ? '当前显示个人数据与授权（设备积分历史与授权管理，仅本人可见）' : (selfOn ? '打开个人数据与授权（仅本人可见）' : '用 WFSim 只读 OAuth / PAT 查看自己的积分历史并管理授权');
         }
         if (change) {
             if (selfView) {
-                change.textContent = '当前默认：我的授权账本 · 更换…';
-                change.title = '当前是只读小时账本，默认仅本人可见；可以在这里切换到公开榜单或另一个具名用户';
+                change.textContent = '当前默认：个人数据与授权 · 更换…';
+                change.title = '当前是仅本人可见的个人数据页；可以在这里切换到公开榜单或另一个具名用户';
             } else if (active) {
                 change.textContent = '当前默认：' + viewerDisplayName(active) + ' · 更换…';
                 change.title = '更换浏览器默认查看的具名用户（只在本机模拟登录）';
@@ -879,7 +879,7 @@
             '    <p class="dcv-sub" id="dc-viewer-sub">用用户名搜索公开具名的贡献者。选中后，历史图会显示以该用户为 0 的相邻 5 位具名用户；换周榜、月榜或总榜时按该榜名次重新居中。</p></div>',
             '    <button type="button" class="dcv-x" id="dc-viewer-close" aria-label="关闭选人弹窗">×</button></div>',
             '  <div class="dcv-notice" id="dc-viewer-notice" role="status"></div>',
-            '  <div class="dcv-self-entry" id="dc-viewer-self-entry"><div><b>我的授权小时账本</b><small>只读 · 默认仅本人可见 · 不进公共历史、榜单或排名；未在 WFSim 具名的本人也能查看，公开需另行选择</small></div><button type="button" id="dc-viewer-self-btn">连接我的账本…</button></div>',
+            '  <div class="dcv-self-entry" id="dc-viewer-self-entry"><div><b>个人数据与授权</b><small>仅本人可见 · 设备积分历史与授权管理；未在 WFSim 具名的本人也能查看，导入/公开需另行选择</small></div><button type="button" id="dc-viewer-self-btn">连接 WFSim 授权…</button></div>',
             '  <div class="dcv-look"><label for="dc-viewer-search">按用户名搜索</label>',
             '    <input id="dc-viewer-search" type="search" autocomplete="off" spellcheck="false" placeholder="输入用户名，例如：SuperExboom"></div>',
             '  <div class="dcv-count" id="dc-viewer-count" role="status" aria-live="polite"></div>',
@@ -899,7 +899,7 @@
         document.getElementById('dc-viewer-logout').addEventListener('click', logoutViewerSession);
         document.getElementById('dc-viewer-self-btn').addEventListener('click', function () {
             var sl = window.DCSelfLedger;
-            if (!sl) { toast('授权账本模块未加载，请强制刷新后再试', 3500); return; }
+            if (!sl) { toast('个人数据模块未加载，请强制刷新后再试', 3500); return; }
             if (sl.isConnected()) { closeViewerPickerUi(); sl.activateView(); updateViewerMenu(); }
             else sl.openDialog({ reason: 'viewer' });
         });
@@ -962,7 +962,7 @@
         var sl = window.DCSelfLedger;
         var btn = document.getElementById('dc-viewer-self-btn');
         if (!sl || !btn) return;
-        btn.textContent = sl.isViewing() ? '账本已打开' : (sl.isConnected() ? '查看我的账本' : '连接我的账本…');
+        btn.textContent = sl.isViewing() ? '个人页面已打开' : (sl.isConnected() ? '查看个人数据' : '连接 WFSim 授权…');
     }
 
     function openViewerPicker(opts) {
@@ -1065,16 +1065,16 @@
                     break;
                 }
             }
-            head.title = '面板菜单：默认用户 / 我的授权账本 / 公开的小时曲线 / 关于 / 重置 / 下载脚本 / 导入导出 / 清空历史';
+            head.title = '面板菜单：默认用户 / 个人数据与授权 / 关于 / 重置 / 下载脚本 / 导入导出 / 清空历史';
         }
         var items = [
             menuItem('viewer', '设置默认查看的用户…', function () {
                 openViewerPicker({ reason: viewerActiveSession() ? 'change' : 'choose' });
             }),
             menuItem('viewerlogout', '退出模拟登录', logoutViewerSession),
-            menuItem('self', '连接我的授权账本…', function () {
+            menuItem('self', '个人数据与授权…', function () {
                 var sl = window.DCSelfLedger;
-                if (!sl) { toast('授权账本模块未加载，请强制刷新后再试', 3500); return; }
+                if (!sl) { toast('个人数据模块未加载，请强制刷新后再试', 3500); return; }
                 if (sl.isConnected() && !sl.isViewing()) { sl.activateView(); updateViewerMenu(); return; }
                 sl.openDialog({ reason: 'menu' });
             }),
@@ -1273,7 +1273,7 @@
             setTimeout(decoratePanel, 600);
             // 视口尺寸可能晚一拍才定下来，补一次「只收不放」的检查
             setTimeout(clampPanelIntoView, 800);
-            // 首次访问先问默认查看方式（公开具名用户 / 本人的只读授权账本）。
+            // 首次访问先问默认查看方式（公开具名用户 / 个人数据与授权）。
             if (viewerBootMode === 'self' && window.DCSelfLedger) {
                 window.DCSelfLedger.activateView();
                 updateViewerMenu();
@@ -1760,7 +1760,7 @@
                 }
             }).then(function () { return window.DCSelfLedger.resumeOAuthReturn(); }).then(function (res) {
                 selfBootResult = res || null;
-            }).catch(function (e) { console.warn('[dc] 授权账本初始化失败：', e && e.message); });
+            }).catch(function (e) { console.warn('[dc] 个人数据与授权初始化失败：', e && e.message); });
         }
         var boot = selfInit.then(function () {
             return loadBootstrap().catch(function (e) {

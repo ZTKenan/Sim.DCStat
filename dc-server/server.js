@@ -48,8 +48,7 @@ const CACHE_MS = 20e3;          // /api/contributors 上游缓存
 const ENGINE_URL = process.env.DC_ENGINE_URL || 'https://wfsim.app/release.json';
 const ENGINE_RELEASES_URL = 'https://api.github.com/repos/superexboom/simfleet/releases?per_page=40';
 const ENGINE_POLL_MS = Math.max(60e3, Number(process.env.DC_ENGINE_POLL_MS || 5 * 60 * 1000));
-const {createPublicLedgers} = require('./public-ledgers');
-const {createHourlyHistory} = require('./hourly-history');
+const {createOwnerData} = require('./owner-data');
 const {createPublicHistory} = require('./public-history');
 let historyRevision = 0;
 
@@ -90,18 +89,13 @@ const state = {
     upstreamDay: null,
     createdAt: Date.now()
 };
-const hourlyHistory = createHourlyHistory({ file: process.env.DC_HOURLY_HISTORY_FILE || path.join(DATA_DIR, 'hourly-history.json') });
-const publicLedgers = createPublicLedgers({
-    file: process.env.DC_PUBLIC_LEDGER_FILE || path.join(DATA_DIR, 'published-ledgers.json'),
+const ownerData = createOwnerData({
+    file: process.env.DC_OWNER_DATA_FILE || path.join(DATA_DIR, 'owner-data.json'),
     apiBase: process.env.DC_WFSIM_API || 'https://wfsim.app',
-    history: {
-        beforeRecall() { return { floor: null }; },
-        replace(pid, hours, before, rec) { return hourlyHistory.replace(pid, hours, rec); },
-        apply(pid, hours, rec, tombstone) { hourlyHistory.apply(pid, hours, rec, tombstone); }
-    },
     onMerge() { historyRevision++; setTimeout(() => save(), 0); }
 });
-const publicHistory = createPublicHistory(state, hourlyHistory);
+const publicHistory = createPublicHistory(state, ownerData);
+function touchHistory() { historyRevision++; }
 
 /**
  * 上游偶尔会返回「整张榜分数全是 0」的坏快照（2026-11-11 08:43、11-12 00:37 这类），
@@ -488,10 +482,37 @@ function purgePerson(id) {
     for (const k of Object.keys(state.profiles)) if (state.profiles[k] === id) delete state.profiles[k];
 }
 
+function purgeIdentityState(identity) {
+    if (!identity) return 0;
+    const targets = new Set();
+    if (identity.profile) for (const [k, v] of Object.entries(state.profiles)) if (k === 'p:' + identity.profile) targets.add(Number(v));
+    const names = new Set([identity.username, identity.displayName, identity.label].filter(Boolean));
+    for (const [k, nm] of Object.entries(state.names)) if (names.has(nm)) targets.add(Number(k));
+    for (const id of targets) purgePerson(id);
+    if (Array.isArray(state.currentMembers) && state.currentMembers.length) state.currentMembers = state.currentMembers.filter(p => !ownerData.isBlocked({ profile: p.profile, name: p.name }) && !names.has(p.name));
+    return targets.size;
+}
+/** Drop the browser-made hourly projection id for an anonymous owner record. */
+function dropHourlyProjection(pid, named) {
+    if (!pid || named) return;
+    const id = state.idMap['hourly-history:anonymous:' + pid];
+    if (id != null) purgePerson(Number(id));
+}
+function ownerAutoStats(identity) {
+    const ids = new Set();
+    if (identity && identity.profile) for (const [k, v] of Object.entries(state.profiles)) if (k === 'p:' + identity.profile) ids.add(Number(v));
+    const names = new Set([identity && identity.username, identity && identity.displayName].filter(Boolean));
+    for (const [k, nm] of Object.entries(state.names)) if (names.has(nm)) ids.add(Number(k));
+    let snapshots = 0;
+    for (const e of state.entries) if (Array.isArray(e.i) && e.i.some(id => ids.has(Number(id)))) snapshots++;
+    return { tracked: snapshots > 0, snapshots };
+}
+
 /** 用一次上游快照更新历史；匿名只进 g，不产生个人行。 */
 function recordSnapshot(snap, opts = {}) {
     const now = opts.t || Date.now();
-    const recorded = (snap.members || snap.top || []).filter(m => m && m.publicName);
+    // Refused-tracking identities are never recorded again, even if upstream still lists them.
+    const recorded = (snap.members || snap.top || []).filter(m => m && m.publicName && !ownerData.isBlocked(m));
     const p = recorded.map(r => r.pts);
     const w = recorded.map(r => r.week);
     const r = recorded.map(r => r.recent);
@@ -499,14 +520,14 @@ function recordSnapshot(snap, opts = {}) {
     const rw = recorded.map(r => r.rankWeek == null ? null : r.rankWeek);
     const rm = recorded.map(r => r.rankRecent == null ? null : r.rankRecent);
     const last = state.entries[state.entries.length - 1];
-    const withdrawn = snap.people ? reconcileNamed(snap.people) : 0;
+    const withdrawn = snap.people ? reconcileNamed(snap.people.filter(p => !ownerData.isBlocked(p))) : 0;
     if (snap.g ? snap.g.t === 0 : isZeroSnapshot(p)) {
         log('[sample] 上游返回全 0 榜单（疑似站点故障），本次快照丢弃');
         state.lastError = '上游返回全 0 榜单，已丢弃';
         save();
         return { added: false, updated: false, skipped: 'zero', withdrawn };
     }
-    const nextMembers = publicCurrentMembers(snap.members || []);
+    const nextMembers = publicCurrentMembers(recorded);
     const membersChanged = JSON.stringify(nextMembers) !== JSON.stringify(state.currentMembers || []);
     state.currentMembers = nextMembers;
     const sameTop = last && Array.isArray(last.p) && last.p.length === p.length && pointsEqual(last.p, p);
@@ -1066,7 +1087,7 @@ function metaPayload(req) {
         count: es.length,
         first: es.length ? es[0].t : null,
         last: es.length ? es[es.length - 1].t : null,
-        historyRevision: hourlyHistory.revision + ':' + historyRevision,
+        historyRevision: ownerData.revision + ':' + historyRevision,
         sampleMs: SAMPLE_MS,
         lastSampleAt: state.lastSampleAt || null,
         lastAttemptAt: lastAttemptAt || null,
@@ -1122,7 +1143,7 @@ const server = http.createServer(async (req, res) => {
             let top = [];
             try {
                 const snap = buildSnapshot(await getUpstream(false));
-                top = snap.top.map(clientMember);
+                top = snap.top.filter(m => !ownerData.isBlocked(m)).map(clientMember);
             } catch (e) {
                 state.lastError = e.message;
             }
@@ -1141,7 +1162,7 @@ const server = http.createServer(async (req, res) => {
                 logline: state.logline,
                 keys: { day: utcDay(Date.now()), next: state.nextId, map: state.idMap },
                 profiles: state.profiles,
-                top: top.concat(hourlyMembers.filter(h => !top.some(t => t.id != null && Number(t.id) === Number(h.id))))
+                top: top.concat(hourlyMembers.filter(h => !ownerData.isBlocked({ name: h.name, profile: h.profile }) && !top.some(t => t.id != null && Number(t.id) === Number(h.id))))
             });
         }
 
@@ -1211,23 +1232,55 @@ const server = http.createServer(async (req, res) => {
             });
         }
 
-        // Hours are public only after an explicit choice by the signed-in owner.
-        if (url === '/api/public-ledgers/publish' && method === 'POST') {
+        // Owner-authorized data management. Import stays private; publishing is explicit.
+        if (url === '/api/owner/import' && method === 'POST') {
             if (!requestIsSecure(req)) return sendJson(res, 403, { ok: false, error: 'https_required' });
-            const body = await readJsonSmall(req);
-            const out = await publicLedgers.publish(req.headers.authorization, body);
+            await readJsonSmall(req);
+            const out = await ownerData.importData(req.headers.authorization);
             return sendJson(res, out.status, out.body);
         }
-        if (url === '/api/public-ledgers/update' && method === 'POST') {
+        if (url === '/api/owner/publish' && method === 'POST') {
             if (!requestIsSecure(req)) return sendJson(res, 403, { ok: false, error: 'https_required' });
-            const b = await readJsonSmall(req);
-            const out = publicLedgers.update(b.id, b.manageToken, b.hours, b);
+            await readJsonSmall(req);
+            const out = await ownerData.publish(req.headers.authorization);
+            if (out.body && out.body.info) touchHistory();
             return sendJson(res, out.status, out.body);
         }
-        if (url === '/api/public-ledgers/unpublish' && method === 'POST') {
+        if (url === '/api/owner/unpublish' && method === 'POST') {
             if (!requestIsSecure(req)) return sendJson(res, 403, { ok: false, error: 'https_required' });
             const b = await readJsonSmall(req);
-            const out = publicLedgers.unpublish(b.id, b.manageToken, b.remember);
+            const out = await ownerData.unpublish(req.headers.authorization, b.manageToken);
+            if (out.body && out.body.ok) { dropHourlyProjection(out.body.info && out.body.info.id, out.body.info && out.body.info.named); touchHistory(); }
+            return sendJson(res, out.status, out.body);
+        }
+        if (url === '/api/owner/withdraw' && method === 'POST') {
+            if (!requestIsSecure(req)) return sendJson(res, 403, { ok: false, error: 'https_required' });
+            const b = await readJsonSmall(req);
+            const out = await ownerData.withdraw(req.headers.authorization, b.manageToken);
+            if (out.body && out.body.ok) {
+                const info = out.body.info || {};
+                if (info.named) purgeIdentityState({ profile: info.profile, username: info.username, displayName: info.displayName, label: info.label });
+                dropHourlyProjection(out.body.pid, info.named);
+                save(true); touchHistory();
+            }
+            return sendJson(res, out.status, out.body);
+        }
+        if (url === '/api/owner/opt-out' && method === 'POST') {
+            if (!requestIsSecure(req)) return sendJson(res, 403, { ok: false, error: 'https_required' });
+            await readJsonSmall(req);
+            const out = await ownerData.optOut(req.headers.authorization);
+            if (out.body && out.body.ok) {
+                purgeIdentityState(out.body.identity);
+                for (const pid of (out.body.removedPids || [])) dropHourlyProjection(pid, false);
+                save(true); touchHistory();
+            }
+            return sendJson(res, out.status, out.body);
+        }
+        if (url === '/api/owner/status' && method === 'POST') {
+            if (!requestIsSecure(req)) return sendJson(res, 403, { ok: false, error: 'https_required' });
+            await readJsonSmall(req);
+            const out = await ownerData.status(req.headers.authorization);
+            if (out.body && out.body.ok) out.body.auto = ownerAutoStats({ profile: out.body.profile, username: out.body.username, displayName: out.body.displayName, label: out.body.label });
             return sendJson(res, out.status, out.body);
         }
 

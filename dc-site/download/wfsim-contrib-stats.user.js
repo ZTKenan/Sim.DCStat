@@ -488,7 +488,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
     // ★ 时间滑块「默认左边界」：点一次按钮把当前左把手的时间记下来，之后每次刷新网页
     //   都以这个时间作为左把手的起点（右端跟随最新数据，所以跨度会随时间变长）。
     //   只对 增速(rate)/相对增速(ratio)/分差(diff)/积分(pts)/活跃画像(activity) 生效；
-    //   区间柱(bars)有自己的窗口记忆，积分分布(pie)没有时间轴，这两个模式不受影响。
+    //   泳道(bars)有自己的窗口记忆，积分分布(pie)没有时间轴，这两个模式不受影响。
     //
     // ★ 按「页签 × 榜单」分开记：
     //   总榜是匿名重置前的老账号堆出来的、周榜/月榜是按周按月清零的，想让「左界」有意义时，
@@ -870,6 +870,11 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
     }
     function fmtAxis(v) {
         if (v === 0) return '0';
+        // dc: 积分分布与积分模式一样，达到一亿后按亿显示。
+        if (v >= 100000000) {
+            var fyi = Math.round(v / 1e6) / 100;
+            return (fyi % 1 === 0 ? fyi.toFixed(0) : fyi.toFixed(2).replace(/0+$/, '').replace(/\.$/, '')) + '亿';
+        }
         if (v >= 10000) return (Math.round(v / 1000) / 10) + '万';
         if (v >= 1000) return (Math.round(v / 100) / 10) + 'k';
         return String(Math.round(v));
@@ -1238,7 +1243,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
     //   与顶部按钮文字保持一致，别在别处再写一份，改名字只改这里。
     var VIEW_NAME = {
         rate: '增速', ratio: '相对增速', diff: '分差', pts: '积分',
-        bars: '区间柱', pie: '积分分布', activity: '活跃画像', global: '全站算力'
+        bars: '泳道', pie: '积分分布', activity: '活跃画像', global: '全站算力'
     };
     function tabLabel() {
         var v = VIEW_NAME[viewMode] || viewMode;
@@ -1492,6 +1497,52 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         return out;
     }
 
+    // dc: 长缺口期间若中间有快照、但该用户一个都不在其中，多半是老数据的上下榜清零。
+    //     这种断口用竖直向下的虚线，不在空中斜连两端。
+    function dcGapLeftBoard(history, id, t0, t1) {
+        if (!history || !history.length) return false;
+        var inside = 0;
+        for (var gi = 0; gi < history.length; gi++) {
+            var ge = history[gi];
+            if (!ge || ge.t <= t0 || ge.t >= t1) continue;
+            inside++;
+            if (ge.i && ge.i.indexOf(id) >= 0) return false;
+        }
+        return inside > 0;
+    }
+
+    // dc: 图像平滑 >10 的额外抚平：再做一遍时间域高斯平均，并用邻域中位数压低激进尖峰。
+    function dcRateExtraSmooth(vals, arr, level) {
+        var n = vals.length, k = Math.max(1, level - 10), i, j;
+        var sigma = k * 0.75 * 3600e3;
+        var reach = sigma * 2.5;
+        var r2 = Math.max(2 * 3600e3, sigma * 1.2);
+        var out = vals.slice();
+        var lo = 0, hi = 0;
+        for (i = 0; i < n; i++) {
+            if (vals[i] == null || !(vals[i] > 0)) continue;
+            var ti = arr[i].t;
+            while (lo < n && arr[lo].t < ti - reach) lo++;
+            if (hi < lo) hi = lo;
+            while (hi < n && arr[hi].t <= ti + reach) hi++;
+            var sw = 0, sv = 0, near = [];
+            for (j = lo; j < hi; j++) {
+                if (vals[j] == null || !(vals[j] > 0)) continue;
+                var dt = arr[j].t - ti;
+                var w = Math.exp(-0.5 * (dt / sigma) * (dt / sigma));
+                sw += w; sv += w * vals[j];
+                if (j !== i && Math.abs(dt) <= r2) near.push(vals[j]);
+            }
+            if (sw > 0) out[i] = sv / sw;
+            if (near.length >= 3) {
+                near.sort(function (a, b) { return a - b; });
+                var med = near[Math.floor(near.length / 2)];
+                if (out[i] > med * 2.2) out[i] = med + (out[i] - med) * Math.max(0.08, 0.42 - k * 0.03);
+            }
+        }
+        return out;
+    }
+
     /// Draw an ordered visible sequence with shared simplification and curves.
     /// Each entry is {x, y, edge}; edge describes the link from the previous
     /// entry: curve (same smoothed run), straight (raw/missing gap), dash (long
@@ -1519,7 +1570,15 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             // Softening moves a run's first/last sample. A following raw link
             // (straight or dashed) must start at the endpoint that was actually
             // drawn, and the next curved run must start at the link's true end.
-            if (runStart > 0 && drawnLast && (first.edge === 'dash' || first.edge === 'straight')) {
+            if (runStart > 0 && drawnLast && first.edge === 'drop') {
+                ctx.save();
+                ctx.setLineDash([4, 2]);
+                ctx.beginPath();
+                ctx.moveTo(drawnLast.x, drawnLast.y);
+                ctx.lineTo(drawnLast.x, opts.dropY != null ? opts.dropY : drawnLast.y);
+                ctx.stroke();
+                ctx.restore();
+            } else if (runStart > 0 && drawnLast && (first.edge === 'dash' || first.edge === 'straight')) {
                 if (first.edge === 'dash') {
                     ctx.save();
                     ctx.setLineDash([4, 2]);
@@ -1898,7 +1957,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         var tMax = history[history.length - 1].t;
         var total = tMax - tMin;
 
-        // ★ 区间柱模式：每个榜单各自记住自己的时间窗口（只在切换榜单/模式时恢复，
+        // ★ 泳道模式：每个榜单各自记住自己的时间窗口（只在切换榜单/模式时恢复，
         //   否则拖时间滑块后会被旧存档覆盖）；用户没手动调过时用默认规则并随时间推移更新
         if (viewMode === 'bars') {
             var bvState = barsView[scopeMode];
@@ -1946,7 +2005,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         }
 
         // ★时间轴记录点：左把手钉在记下的那个时刻上，右端照常跟随最新数据。
-        //   区间柱有自己的窗口记忆、积分分布没有时间轴，这两个模式不受影响。
+        //   泳道有自己的窗口记忆、积分分布没有时间轴，这两个模式不受影响。
         //   存档按「两组 × 榜单」共用（见 leftMarkSlot），每次绘制都按当前组取对应那一格：
         //   本次会话里拖左把手只写进 leftMarkTemp，不落盘，刷新网页才回到存档值。
         leftMarkT = null;
@@ -1975,7 +2034,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         curViewT0 = vT0;
         curViewT1 = vT1;
 
-        // ★ 区间柱：周榜/月榜锁死最早可选范围（周一 / 1 号 08:00）
+        // ★ 泳道：周榜/月榜锁死最早可选范围（周一 / 1 号 08:00）
         if (viewMode === 'bars') {
             var bsT = scopeStartT(vT1);
             if (bsT != null && vT0 < bsT) {
@@ -2021,7 +2080,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             drawRatioChart(ctx, history, padL, padR, padT, padB, plotW, plotH, W, H, xAt);
             drawXAxis(ctx, history, padL, padT, padB, plotW, plotH, W, H, xAt, viewT0, viewT1);
         } else if (viewMode === 'bars') {
-            // ★ 区间柱：每用户一行，横向区间 = 时间窗口内的积分变化
+            // ★ 泳道：每用户一行，横向区间 = 时间窗口内的积分变化
             drawPtsBars(ctx, history, padL, padR, padT, padB, plotW, plotH, W, H);
         } else if (viewMode === 'activity') {
             // ★ 活跃画像：X=活跃时间，Y=平均效率
@@ -2306,7 +2365,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         return d.getTime();
     }
 
-    // ★ 区间柱默认时间跨度：
+    // ★ 泳道默认时间跨度：
     //   周榜：清榜 3 天内显示最新 50%，3 天后显示近 3 天
     //   月榜：清榜 10 天内显示最新 50%，10 天后显示近 10 天
     //   总榜：近 14 天
@@ -2803,6 +2862,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                     prevValidT = arr[i].t;
                 }
 
+                if (dcReadLevel > 10) out = dcRateExtraSmooth(out, arr, dcReadLevel);
                 for (var j = 0; j < arr.length; j++) {
                     arr[j].v = out[j];
                 }
@@ -3029,7 +3089,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                         brk = brk || isCrossDayBreak(pts[i], anonSet[id]);
                         var prevSeq = seq[seq.length - 1];
                         if (brk) edge = 'break';
-                        else if (pts[i].t - prevSeq.t > CONFIG.DASH_GAP_MS) edge = 'dash';
+                        else if (pts[i].t - prevSeq.t > CONFIG.DASH_GAP_MS) edge = dcGapLeftBoard(history, id, prevSeq.t, pts[i].t) ? 'drop' : 'dash';
                         else if (prevSeq.raw + 1 !== i) edge = 'straight';
                         else if (pts[i].t >= rawRecentT || prevSeq.t >= rawRecentT) edge = 'straight';
                         else edge = 'curve';
@@ -3043,7 +3103,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                 ctx.rect(padL, padT, plotW, plotH);
                 ctx.clip();
                 dcReadDrawSeq(ctx, seq, {
-                    tolPx: rateTolPx, curve: !!dcReadCurve, color: color, dotRadius: 1.8
+                    tolPx: rateTolPx, curve: !!dcReadCurve, color: color, dotRadius: 1.8, dropY: padT + plotH
                 });
                 ctx.restore();
             });
@@ -3579,14 +3639,20 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             return;
         }
 
-        // ★ 相对增速轴：同样只在数据真的超过线性上限（50%）时才启用对数段，
-        //   否则纯线性铺满，避免顶部空出一块
+        // ★ 相对增速轴：≤50% 时按数据动态取整数值域；>50% 才启用 0–50% 线性 + 以上对数段。
         var RATIO_LIN_MAX = 50;
         var ratioDataMax = Math.max.apply(null, allVals);
         if (ratioDataMax <= 0) ratioDataMax = 1;
         var minV = 0;
-        var maxV = ratioDataMax * 1.1;
         var ratioUseLog = ratioDataMax > RATIO_LIN_MAX;
+        var maxV;
+        if (ratioUseLog) {
+            maxV = ratioDataMax * 1.1;
+        } else {
+            var ratioAutoStep = chooseNiceStep((ratioDataMax * 1.1) / 4);
+            if (!(ratioAutoStep > 0)) ratioAutoStep = 1;
+            maxV = Math.max(ratioDataMax, Math.ceil((ratioDataMax * 1.1) / ratioAutoStep) * ratioAutoStep);
+        }
 
         var yAt = function (v) {
             if (v < minV) v = minV;
@@ -3608,8 +3674,10 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         var ticks;
         if (ratioUseLog) {
             ticks = [0, 10, 20, 30, 40, 50];
-            var ratioTopTick = Math.floor(maxV / 10) * 10;
-            if (ratioTopTick > 50) ticks.push(ratioTopTick);
+            var ratioLogTicks = [60, 70, 80, 90, 100, 120, 150, 200, 250, 300, 400, 500, 600, 800, 1000, 1500, 2000];
+            for (var rlti = 0; rlti < ratioLogTicks.length; rlti++) {
+                if (ratioLogTicks[rlti] < maxV * 0.97) ticks.push(ratioLogTicks[rlti]);
+            }
         } else {
             // 线性轴刻度跟着数据最大值取档：小比例时固定从 10% 起会只剩 0% 一条。
             ratioTickStep = chooseNiceStep(maxV / 5);
@@ -3684,7 +3752,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                         var prevSeq = seq[seq.length - 1];
                         if (isBreakAt(history[i], 'ratio', scopeMode) ||
                             isCrossDayBreak(history[i], anonSet2[id])) edge = 'break';
-                        else if (history[i].t - prevSeq.t > CONFIG.DASH_GAP_MS) edge = 'dash';
+                        else if (history[i].t - prevSeq.t > CONFIG.DASH_GAP_MS) edge = dcGapLeftBoard(history, id, prevSeq.t, history[i].t) ? 'drop' : 'dash';
                         else if (prevSeq.raw + 1 !== i) edge = 'straight';
                         else edge = 'curve';
                     }
@@ -3697,7 +3765,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                 ctx.rect(padL, padT, plotW, plotH);
                 ctx.clip();
                 dcReadDrawSeq(ctx, seq, {
-                    tolPx: ratioTolPx, curve: !!dcReadCurve, color: color, dotRadius: 1.8
+                    tolPx: ratioTolPx, curve: !!dcReadCurve, color: color, dotRadius: 1.8, dropY: padT + plotH
                 });
                 ctx.restore();
             });
@@ -3744,13 +3812,13 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
     var globalSyncDistUI = null;
     var globalSetDist = null;   // dc: 给积分分布设名次范围（__dcSetView 用）
 
-    // 区间柱模式：每个榜单独立的时间窗口 { end, span, touched }
+    // 泳道模式：每个榜单独立的时间窗口 { end, span, touched }
     var barsView = {};
     var barsLastScope = null;
     var barsTouchPending = false;
     var BARS_DEFAULT_SPAN = 14 * 86400e3;
 
-    // 积分柱状（横向区间柱）：状态
+    // 积分柱状（横向泳道）：状态
     var ptsBarLog = true;
     var ptsBarWindowMs = 14 * 86400e3;   // 默认从现在往前 14 天
     var ptsRows = [];                     // 命中测试：{y0,y1,rank,...}
@@ -3995,7 +4063,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         lastStatsInfo = info;
     }
 
-    // ---------- 模式：积分（横向区间柱，每用户一行） ----------
+    // ---------- 模式：积分（横向泳道，每用户一行） ----------
     // 历史只记录 TOP_N 名，所以这里最多只有这些人；左端=窗口起点积分，右端=窗口终点积分
     function drawPtsBars(ctx, history, padL, padR, padT, padB, plotW, plotH, W, H) {
         ptsRows = [];
@@ -4180,6 +4248,10 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
 
         var n = stats.length;
         var rowH = plotH / n;
+        var dcSpanH = Math.max(1e-6, (t1 - t0) / 3600e3);
+        var dcRateMax = 0;
+        stats.forEach(function (sx) { var rv = Math.max(0, (sx.end - sx.start) / dcSpanH); if (rv > dcRateMax) dcRateMax = rv; });
+        var dcRound = typeof CanvasRenderingContext2D !== 'undefined' && CanvasRenderingContext2D.prototype && typeof CanvasRenderingContext2D.prototype.roundRect === 'function';
 
         for (var r = 0; r < n; r++) {
             var s = stats[r];
@@ -4226,9 +4298,25 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             if (label.length > 16) label = label.slice(0, 15) + '…';
             ctx.fillText(label, barL - 6, cy);
 
-            // 区间柱
-            ctx.fillStyle = isPicked ? dcCv('text') : dcCv('accent-55');
-            ctx.fillRect(left, cy - barH / 2, w, barH);
+            // 泳道：整行一条淡底，区间按增速上色（蓝 → 橙）
+            var dcRate = dcSpanH > 0 ? Math.max(0, (s.end - s.start) / dcSpanH) : 0;
+            var dcT = dcRateMax > 0 ? Math.log1p(dcRate) / Math.log1p(dcRateMax) : 0;
+            var dcHue = Math.round(212 - 192 * dcT);
+            ctx.save();
+            ctx.globalAlpha = isPicked ? 0.55 : (isHover ? 0.42 : 0.22);
+            ctx.fillStyle = dcCv('grid');
+            ctx.beginPath();
+            if (dcRound) ctx.roundRect(padL, padT + r * rowH + 1, plotW, Math.max(2, rowH - 2), Math.min(5, rowH / 3)); else ctx.rect(padL, padT + r * rowH + 1, plotW, Math.max(2, rowH - 2));
+            ctx.fill();
+            ctx.restore();
+            var dcGrad = ctx.createLinearGradient(left, 0, left + Math.max(1, w), 0);
+            dcGrad.addColorStop(0, 'hsla(' + dcHue + ',72%,46%,' + (isPicked ? 0.9 : 0.62) + ')');
+            dcGrad.addColorStop(1, 'hsla(' + dcHue + ',88%,60%,' + (isPicked ? 1 : 0.95) + ')');
+            ctx.fillStyle = dcGrad;
+            ctx.beginPath();
+            if (dcRound) ctx.roundRect(left, cy - barH / 2, w, barH, Math.min(barH / 2, 6)); else ctx.rect(left, cy - barH / 2, w, barH);
+            ctx.fill();
+            if (isPicked) { ctx.strokeStyle = dcCv('text'); ctx.lineWidth = 1.2; ctx.stroke(); }
 
             // 被截断的左端画一个小三角，提示「实际起点比这更靠左」
             if (clipped) {
@@ -4326,7 +4414,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
     }
 
 
-    // ★ 采样时刻：优先每天 0/6/12/18 点，按窗口长度动态降密度（区间柱/活跃画像共用）
+    // ★ 采样时刻：优先每天 0/6/12/18 点，按窗口长度动态降密度（泳道/活跃画像共用）
     function buildSampleTimes(t0, t1) {
         var spanDays = (t1 - t0) / 86400e3;
         var stepH = 6;
@@ -5095,7 +5183,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             '<button class="wfsim-tab" data-view="ratio">相对增速</button>' +
             '<button class="wfsim-tab" data-view="diff">分差</button>' +
             '<button class="wfsim-tab" data-view="pts">积分</button>' +
-            '<button class="wfsim-tab" data-view="bars">区间柱</button>' +
+            '<button class="wfsim-tab" data-view="bars">泳道</button>' +
             '<button class="wfsim-tab" data-view="pie">积分分布</button>' +
             '<button class="wfsim-tab" data-view="activity">活跃画像</button>' +
             '<button class="wfsim-tab" data-view="global">全站算力</button>' +
@@ -5195,7 +5283,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
 
         var scrollRowEl = document.getElementById(PANEL_ID + '-scrollrow');
         if (scrollRowEl) {
-            scrollRowEl.style.display = '';   // ★ 积分分布也要时间选区（区间柱依赖它）
+            scrollRowEl.style.display = '';   // ★ 积分分布也要时间选区（泳道依赖它）
         }
         var distRowEl0 = document.getElementById(PANEL_ID + '-distrow');
         if (distRowEl0) {
@@ -5439,7 +5527,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         });
         syncDistCtrl();
 
-        // ★ 区间柱 / 活跃画像：坐标轴模式（按钮在名次筛选行右侧，两个模式共用）
+        // ★ 泳道 / 活跃画像：坐标轴模式（按钮在名次筛选行右侧，两个模式共用）
         var ptsAxisBtn = rangeRow.querySelector('#' + PANEL_ID + '-ptsaxis');
         var ptsBarWrap = rangeRow.querySelector('#' + PANEL_ID + '-ptsbarwrap');
 
@@ -5884,7 +5972,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
         // ★ 时间轴记录点起点：把当前时间选区的左端记下来，刷新网页后仍从这里开始。
         //   按「两组 × 榜单」共用：增速/相对增速/活跃画像/全站算力 一组，分差/积分 一组。
         //   语义 = 「网站故障修好之后的那个时间点」，左键按一次就覆盖，右键取消，不弹确认框。
-        //   区间柱有自己的窗口记忆、积分分布没有时间轴，都不受影响。
+        //   泳道有自己的窗口记忆、积分分布没有时间轴，都不受影响。
         var defLeftBtnObj = mkBtn('记录点未设置', '', function () {
             var h = lastRenderHistory;
             // ★ 每次按下就用「当前左把手所在时刻」覆盖，不做二次确认
@@ -6221,7 +6309,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
             lmStored = null;
         }
 
-        // ★ 区间柱模式：周榜/月榜锁死最早可选范围（周一 / 1 号 08:00）
+        // ★ 泳道模式：周榜/月榜锁死最早可选范围（周一 / 1 号 08:00）
         if (viewMode === 'bars') {
             barsTouchPending = true;
             var bsDrag = scopeStartT(t1);
@@ -6299,18 +6387,18 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                 '每次打开网页，时间轴的左端都从这个时刻开始，右端跟随最新数据。\n' +
                 '用途：网站故障/补分结束后按一下，从此只从恢复点往后看，避免把故障期的假高峰算进来。\n' +
                 '再按一次 = 用当前左端覆盖；右键 = 取消。\n' +
-                '区间柱、积分分布不受影响。';
+                '泳道、积分分布不受影响。';
         } else if (!tickable) {
             defLeftBtn.textContent = '记录点不可用';
             defLeftBtn.style.color = 'var(--muted-dim,#5c5546)';
-            defLeftBtn.title = '区间柱/积分分布模式不使用时间轴记录点。';
+            defLeftBtn.title = '泳道/积分分布模式不使用时间轴记录点。';
         } else {
             defLeftBtn.textContent = '记录点未设置';
             defLeftBtn.style.color = 'var(--text-2,#a6adbb)';
             defLeftBtn.title =
                 '单击 = 把当前时间选区的左端记为时间轴记录点（' + groupName + ' 组共用）。\n' +
                 '之后每次打开网页都从这个时刻开始显示，右端跟随最新数据。\n' +
-                '再按一次覆盖，右键取消。区间柱、积分分布不受影响。';
+                '再按一次覆盖，右键取消。泳道、积分分布不受影响。';
         }
         if (defUtcDayBtn) {
             var utcable = tickable;
@@ -6327,7 +6415,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
                   '新一天的数据会覆盖前一天同位置的数据，并在最新数据末尾画一条竖线。\n' +
                   '匿名用户只保留当日的记录，跨天后不再显示前一天的数据。\n' +
                   '再次点击眼睛按钮、拖动时间轴或点记录点都会退出这个视图。'
-                : '区间柱/积分分布模式不使用时间轴。';
+                : '泳道/积分分布模式不使用时间轴。';
         }
     }
 
@@ -6965,7 +7053,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
     }
 
     function syncScrollUI() {
-        // ★ 积分分布也用时间选区（区间柱依赖它），不再提前返回
+        // ★ 积分分布也用时间选区（泳道依赖它），不再提前返回
         var lblSpan = document.getElementById(PANEL_ID + '-scrollLblSpan');
         var hLEl = document.getElementById(PANEL_ID + '-hL');
         var hREl = document.getElementById(PANEL_ID + '-hR');
@@ -7061,7 +7149,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
     function render(history) {
         lastRenderHistory = history || [];
         // dc: 网页版不自己采样，lastNames 永远是空的 —— 用服务端下发的 id→名字回填，
-        //     否则相对增速 / 区间柱 / 活跃画像 的图例和统计带里只有 #id，没有用户名。
+        //     否则相对增速 / 泳道 / 活跃画像 的图例和统计带里只有 #id，没有用户名。
         (function () {
             var dcN = loadIdNames();
             var dcAny = false;
@@ -8425,7 +8513,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
 
     function snapshotOnce() {
         if (window.__dcServerMode) {
-            // dc: 网页版的历史由服务端给，这里只补「完整榜单」（积分分布 / 区间柱 / 活跃画像要用）
+            // dc: 网页版的历史由服务端给，这里只补「完整榜单」（积分分布 / 泳道 / 活跃画像要用）
             if (fetching) return Promise.resolve(false);
             fetching = true;
             return fetchTopFull().then(function (fullTop) {
@@ -9223,7 +9311,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             }
             return 0;
         }
-        // 区间柱：时间窗参数落到它自己的「每个榜单一份窗口」状态里（否则只认它自己的滑块）
+        // 泳道：时间窗参数落到它自己的「每个榜单一份窗口」状态里（否则只认它自己的滑块）
         if (viewMode === 'bars' && opts.spanHours > 0) {
             barsView[scopeMode] = { end: null, span: opts.spanHours * 3600e3, touched: true };
             barsLastScope = null;
@@ -9248,7 +9336,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                 window.__dcPick = { view: viewMode, rank: pickRank, from: distFrom, to: distTo };   // dc: 调试
             }
         }
-        // ★ 坐标轴模式（积分分布 / 区间柱 / 活跃画像）：'log' 对数、'linear' 线性。
+        // ★ 坐标轴模式（积分分布 / 泳道 / 活跃画像）：'log' 对数、'linear' 线性。
         //   这三类视图各有一个「对数 / 线性」切换按钮，点它比自己改内部变量稳（会同步按钮态并重绘）。
         if (opts.axis && (viewMode === 'pie' || viewMode === 'bars' || viewMode === 'activity')) {
             var dcWantLog = opts.axis !== 'linear';

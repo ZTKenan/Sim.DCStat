@@ -3,7 +3,6 @@
 // Public chart projection of explicitly published hourly totals. The upstream
 // snapshots stay untouched; this projection never stores any device details.
 const crypto = require('crypto');
-const {rateOf} = require('./public-ledgers');
 const anonymousLabel = '未具名';
 function createPublicHistory(state, store) {
     function numeric(key) {
@@ -54,9 +53,14 @@ function createPublicHistory(state, store) {
         function ensure(t) { let e = byT.get(t); if (!e) { e = { t, i: [], p: [] }; byT.set(t, e); out.push(e); } return e; }
         function put(e, id, p) { const k = e.i.indexOf(id); if (k >= 0) e.p[k] = p; else { e.i.push(id); e.p.push(p); } }
         for (const v of viewItems) {
-            for (const e of out) { const k = Array.isArray(e.i) ? e.i.indexOf(v.id) : -1; if (k >= 0) e.p[k] = v.valueAt(e.t); }
-            for (const [t, o] of v.byT) { if (t < cutoff) continue; ensure(t); }
-            for (const [t, o] of v.byT) { if (t < cutoff) continue; const e = ensure(t); put(e, v.id, o.value); }
+            // Incremental merge: keep the auto-recorded snapshot values and only fill
+            // the hours/slots that the snapshot did not have for this contributor.
+            for (const e of out) {
+                if (e.t < v.first || e.t > v.end) continue;
+                if (Array.isArray(e.i) && e.i.indexOf(v.id) >= 0) continue;
+                put(e, v.id, v.valueAt(e.t));
+            }
+            for (const [t, o] of v.byT) { if (t < cutoff) continue; const e = ensure(t); if (Array.isArray(e.i) && e.i.indexOf(v.id) >= 0) continue; put(e, v.id, o.value); }
         }
         for (const e of out) { if (e.i.includes(undefined) || e.i.length !== e.p.length) throw new Error('invalid snapshot projection'); }
         out.sort((a, b) => a.t - b.t);
