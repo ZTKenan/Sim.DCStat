@@ -667,7 +667,12 @@
         '#hint.show{top:8px!important;max-height:calc(100vh - 16px)!important}',
         '#wfsim-hist-panel-head{display:none!important}',
         // 面板已经常驻在页面里，关闭键没有意义（关了整页就空了）
-        '#wfsim-hist-panel-x{display:none!important}'
+        '#wfsim-hist-panel-x{display:none!important}',
+        // 顶部旧行：默认查看提示与当前榜单名单都已移进更清楚的图例/控件里，不再显示。
+        '#wfsim-hist-panel-viewer,#wfsim-hist-panel-topnames{display:none!important}',
+        '[data-mi="import"],[data-mi="export"]{display:none!important}',
+        // 手机竖屏：面板菜单改成右侧栏；横屏时不占额外高度。
+        '@media (max-width:700px){#wfsim-hist-panel-datamenu{position:fixed!important;left:auto!important;right:0!important;top:0!important;bottom:0!important;width:min(280px,82vw)!important;min-width:0!important;max-width:none!important;max-height:none!important;border-radius:0!important;border:0!important;border-left:1px solid var(--line-strong,#2c323d)!important;padding:14px 10px!important;box-shadow:-14px 0 40px rgba(0,0,0,.5)!important}#wfsim-hist-panel-datamenu .wfsim-hist-panel-mi{padding:10px 12px!important;font-size:12.5px!important}}'
     ].join('\n');
 
     var VIEWER_CSS = [
@@ -879,7 +884,7 @@
             '    <p class="dcv-sub" id="dc-viewer-sub">用用户名搜索公开具名的贡献者。选中后，历史图会显示以该用户为 0 的相邻 5 位具名用户；换周榜、月榜或总榜时按该榜名次重新居中。</p></div>',
             '    <button type="button" class="dcv-x" id="dc-viewer-close" aria-label="关闭选人弹窗">×</button></div>',
             '  <div class="dcv-notice" id="dc-viewer-notice" role="status"></div>',
-            '  <div class="dcv-self-entry" id="dc-viewer-self-entry"><div><b>个人数据与授权</b><small>仅本人可见 · 设备积分历史与授权管理；未在 WFSim 具名的本人也能查看，导入/公开需另行选择</small></div><button type="button" id="dc-viewer-self-btn">连接 WFSim 授权…</button></div>',
+            '  <div class="dcv-self-entry" id="dc-viewer-self-entry"><div><b>个人数据与授权</b><small>仅本人可见 · 授权后先在浏览器本地解析官方小时数据，尚未上传；点「公开数据」才会公开到本站</small></div><button type="button" id="dc-viewer-self-btn">连接 WFSim 授权…</button></div>',
             '  <div class="dcv-look"><label for="dc-viewer-search">按用户名搜索</label>',
             '    <input id="dc-viewer-search" type="search" autocomplete="off" spellcheck="false" placeholder="输入用户名，例如：SuperExboom"></div>',
             '  <div class="dcv-count" id="dc-viewer-count" role="status" aria-live="polite"></div>',
@@ -887,7 +892,7 @@
             '  <div class="dcv-hint">想让自己也能被搜到？可以在 <a href="https://wfsim.app/signup" target="_blank" rel="noopener noreferrer">WFSim 注册 / 登录</a>，再到 <a href="https://wfsim.app/account" target="_blank" rel="noopener noreferrer">账户设置</a>里公开用户名。<br>',
             '    <b>只有公开具名的贡献者才会被记录个人曲线。</b>仍匿名或改回匿名后，服务端会从下一条快照起清除其个人历史；本页的模拟登录也会退出，图表回到默认前 5 名。<br>',
             '    这里只是浏览器里的模拟登录，不会登录或修改你的 WFSim 账号。</div>',
-            '  <div class="dcv-foot"><button type="button" class="dcv-logout" id="dc-viewer-logout">退出模拟登录</button>',
+            '  <div class="dcv-foot"><button type="button" class="dcv-logout" id="dc-viewer-logout">取消默认查看设置</button>',
             '    <button type="button" class="dcv-esc" id="dc-viewer-skip">暂不选择</button></div>',
             '</div>'
         ].join('');
@@ -949,7 +954,7 @@
             var current = active && Number(active.id) === Number(r.id);
             html += '<button type="button" class="dcv-row" role="option" data-viewer-id="' + r.id + '"' +
                 (current ? ' data-current="1" aria-selected="true"' : '') + ' title="设为默认查看：' + esc(r.name) + '">' +
-                '<span class="dcv-badge" title="' + esc(tierTitle) + '"><small>段位 RANK</small><b>' + (cr ? esc(String(cr.rank)) : '—') + '</b></span>' +
+                '<span class="dcv-badge" title="' + esc(tierTitle) + '"><small>段位</small><b>' + (cr ? esc(String(cr.rank)) : '—') + '</b></span>' +
                 '<span><span class="dcv-who"><span class="dcv-name">' + esc(r.name) + '</span>' +
                 (current ? '<span class="dcv-current">当前默认</span>' : '') + '</span>' +
                 '<span class="dcv-metrics">' + viewerMetricHtml('总榜', r.rankAll, r.pts) + viewerMetricHtml('周榜', r.rankWeek, r.week) + viewerMetricHtml('月榜', r.rankRecent, r.recent) + '</span></span>' +
@@ -1031,7 +1036,7 @@
         if (window.__dcViewerApi) window.__dcViewerApi.clearViewer();
         closeViewerPickerUi();
         updateViewerMenu();
-        toast('已退出模拟登录：' + oldName + '；图表回到默认前 5 名', 3500);
+        toast('已取消默认查看设置：' + oldName + '；图表回到默认前 5 名。这里只是浏览器的默认查看，不影响 WFSim 账号。', 3500);
     }
     function markViewerRevoked(s) {
         var oldName = viewerDisplayName(s);
@@ -1065,13 +1070,12 @@
                     break;
                 }
             }
-            head.title = '面板菜单：默认用户 / 个人数据与授权 / 关于 / 重置 / 下载脚本 / 导入导出 / 清空历史';
+            head.title = '面板菜单：默认用户 / 个人数据与授权 / 关于 / 重置 / 下载脚本；★ 为仅本机访问可用的管理项';
         }
         var items = [
             menuItem('viewer', '设置默认查看的用户…', function () {
                 openViewerPicker({ reason: viewerActiveSession() ? 'change' : 'choose' });
             }),
-            menuItem('viewerlogout', '退出模拟登录', logoutViewerSession),
             menuItem('self', '个人数据与授权…', function () {
                 var sl = window.DCSelfLedger;
                 if (!sl) { toast('个人数据模块未加载，请强制刷新后再试', 3500); return; }
@@ -1090,10 +1094,23 @@
                 window.open('/download/wfsim-contrib-stats.user.js', '_blank');
             })
         ];
-        if (isLocal) {
-            items.push(menuItem('clear', '清空服务端历史…', function () { doClear(); }));
-        }
         for (var j = items.length - 1; j >= 0; j--) dm.insertBefore(items[j], dm.firstChild);
+        // 砍掉导入/导出与清空服务端历史：普通访客与管理员都从菜单里看不见。
+        Array.prototype.forEach.call(dm.querySelectorAll('[data-mi="import"],[data-mi="export"],[data-mi="clear"]'), function (n) { n.remove(); });
+        // ★ 只标本机访问才出现的管理指令（来自 vendor 的采样间隔 / 纵轴分界）。
+        Array.prototype.forEach.call(dm.querySelectorAll('[data-mi="tiers"],[data-mi="logline"]'), function (n) {
+            if (n.getAttribute('data-dc-star') === '1') return;
+            n.setAttribute('data-dc-star', '1');
+            n.textContent = '★ ' + n.textContent;
+            n.title = '★ 仅在本机访问（127.0.0.1 / localhost）时才开放的管理项';
+        });
+        if (!dm.querySelector('[data-dc-starhint]')) {
+            var starHint = document.createElement('div');
+            starHint.setAttribute('data-dc-starhint', '1');
+            starHint.style.cssText = 'padding:4px 10px 3px;color:var(--muted,#8b93a3);font-size:10px;white-space:nowrap';
+            starHint.textContent = '★ 仅本机访问可用';
+            dm.appendChild(starHint);
+        }
         updateViewerMenu();
     }
 
@@ -1772,7 +1789,7 @@
         window.__dcServerMode = true;
         boot.then(function () {
             var s = readViewerSession();
-            if (window.DCSelfLedger && window.DCSelfLedger.isViewing()) {
+            if (window.DCSelfLedger && (window.DCSelfLedger.isViewing() || (location.hash === '#self' && window.DCSelfLedger.isConnected()))) {
                 viewerBootMode = 'self';
             } else if (s === null) {
                 viewerBootMode = 'first';

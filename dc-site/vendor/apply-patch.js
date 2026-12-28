@@ -1823,6 +1823,10 @@ require('./patch46')({ replace: replace });
 require('./patch47')({ replace: replace });
 require('./patch48')({ replace: replace });
 require('./patch49')({ replace: replace, transform: transform });
+require('./patch50')({ replace: replace });
+require('./patch51')({ replace: replace });
+require('./patch52')({ replace: replace });
+require('./patch53')({ replace: replace });
 
 const TARGET = STANDALONE ? OUT_STANDALONE : OUT;
 fs.writeFileSync(TARGET, code, 'utf8');

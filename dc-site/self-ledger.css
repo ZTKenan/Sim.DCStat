@@ -243,3 +243,43 @@ button.dcs-leg:hover{border-color:var(--line-strong,#303846);color:var(--text,#f
   .dcs-smoothctl input{flex:1 1 auto;width:auto;max-width:220px}
   .dcs-manage{padding:12px 10px}
 }
+/* ---------------------------------------------------------------- 个人页顶栏、浏览器历史与统一卡片 */
+.dcs-topbar{flex:0 0 auto;background:var(--panel3,#12151b);border-bottom:1px solid var(--line,#262c36)}
+.dcs-topnav{display:flex;align-items:center;gap:8px;min-width:0;padding:7px 14px}
+.dcs-tbtn{display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:5px 9px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--text-2,#a6adbb);font:inherit;font-size:11.5px;line-height:1.35;text-decoration:none;cursor:pointer;white-space:nowrap;flex:0 0 auto}
+.dcs-tbtn:hover{border-color:var(--line,#262c36);background:var(--panel2,#1e222b);color:var(--text,#fff)}
+.dcs-back{border-color:var(--line,#262c36);background:var(--panel2,#1e222b);color:var(--text,#e8eaee);font-weight:600}
+.dcs-topbrand{display:flex;align-items:baseline;gap:5px;min-width:0;color:var(--text-2,#a6adbb);font-size:11px;white-space:nowrap}
+.dcs-topbrand b{color:var(--gold,#ffd166);font-size:12px;letter-spacing:.2px}
+.dcs-topinfo{flex:1 1 150px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;color:var(--muted,#8b93a3);font-size:10.5px}
+.dcs-topspace{flex:1 1 auto}
+.dcs-topacts{display:flex;align-items:center;gap:2px;flex:0 0 auto}
+.dcs-topmenu{display:none}
+.dcs-rot{display:none;flex:0 0 auto;padding:1px 7px;border:1px solid rgba(232,195,122,.28);border-radius:99px;background:rgba(232,195,122,.08);color:var(--gold,#e8c37a);font-size:9.5px;line-height:1.5}
+.dcs-topbar .dcs-banner{padding:7px 14px;border-bottom:0}
+.dcs-head{padding-top:10px}
+.dcs-stat{display:flex;flex-direction:column;align-items:flex-start;min-height:90px;width:100%}
+.dcs-stat > span:last-child{margin-top:auto}
+.dcs-stat > small{font-size:11px;min-height:15px}
+.dcs-stat .dcs-rankwrap{display:inline-flex;align-items:center;gap:6px;margin:3px 0 2px;white-space:nowrap;color:var(--text-2,#a6adbb);font-size:12px;overflow:visible}
+.dcs-stat .dcs-rankwrap .dcs-rblabel{display:inline-block;font-size:14px;font-weight:650;line-height:1.1;letter-spacing:0;color:var(--text-2,#a6adbb)}
+.dcs-leg-fold{font-size:10.5px}
+@media (max-width:840px){
+  .dcs-topbrand span{display:none}
+  .dcs-topinfo{flex:1 1 70px}
+  .dcs-stat{min-height:86px}
+}
+@media (max-width:760px){
+  .dcs-topnav{padding:6px 8px;gap:5px}
+  .dcs-topmenu{display:inline-flex}
+  .dcs-topacts{display:none;position:fixed;top:0;right:0;bottom:0;width:min(280px,82vw);z-index:90005;flex-direction:column;align-items:stretch;gap:6px;padding:16px;border-left:1px solid var(--line-strong,#303846);background:var(--panel3,#12151b);box-shadow:-14px 0 40px rgba(0,0,0,.45);overflow-y:auto}
+  .dcs-topacts.open{display:flex}
+  .dcs-topacts .dcs-tbtn{padding:10px 12px;justify-content:flex-start;font-size:13px;border-color:var(--line,#262c36);background:var(--panel2,#1e222b)}
+  .dcs-back{padding:5px 7px;font-size:11px}
+  .dcs-head{padding:10px 12px 10px}
+  .dcs-stat{min-height:82px}
+  .dcs-rot{display:none}
+}
+@media (max-width:760px) and (orientation:portrait){
+  .dcs-rot{display:inline-flex}
+}
