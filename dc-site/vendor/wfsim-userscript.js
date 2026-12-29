@@ -2396,13 +2396,32 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
     //   xw = 周榜清榜点 → 只有周榜视图断（总榜/增速保持连续）
     //   xr = 月榜清榜点 → 只有月榜视图断
     //   两个增速图（rate/ratio）用总榜连续数据，跨清榜保持连续，只有真实异常才断。
-    function isBreakAt(flags, mode, scope) {
+    function resetCrossed(prevT, t, scope) {
+        if (typeof prevT !== 'number' || typeof t !== 'number' || prevT >= t) return false;
+        var d = new Date(t);
+        d.setHours(8, 0, 0, 0);
+        if (scope === 'week') {
+            var dow = d.getDay();
+            d.setDate(d.getDate() - (dow === 0 ? 6 : dow - 1));
+            var wb = d.getTime();
+            if (wb > t) wb -= 7 * 86400e3;
+            return prevT < wb && wb <= t;
+        }
+        if (scope === 'month') {
+            d.setDate(1);
+            var mb = d.getTime();
+            if (mb > t) { d.setMonth(d.getMonth() - 1); mb = d.getTime(); }
+            return prevT < mb && mb <= t;
+        }
+        return false;
+    }
+    function isBreakAt(flags, mode, scope, prevT, t) {
         if (!flags) return false;
         // 两个增速图用总榜连续数据，清榜不影响总分 → 一律不断（真掉分由调用方单独判断）
         if (mode === 'rate' || mode === 'ratio') return false;
         if (flags.x) return true;
-        if (scope === 'week') return !!flags.xw;
-        if (scope === 'month') return !!flags.xr;
+        if (scope === 'week') return !!flags.xw || resetCrossed(prevT, t, 'week');
+        if (scope === 'month') return !!flags.xr || resetCrossed(prevT, t, 'month');
         return false;
     }
 
@@ -3094,6 +3113,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                         var brk = !!(pts[i].x && prevPv != null && pts[i].pv != null && pts[i].pv < prevPv * 0.5);
                         brk = brk || isCrossDayBreak(pts[i], anonSet[id]);
                         var prevSeq = seq[seq.length - 1];
+                        brk = brk || isBreakAt(pts[i], 'points', scopeMode, prevSeq.t, pts[i].t);
                         if (brk) edge = 'break';
                         else if (pts[i].t - prevSeq.t > CONFIG.DASH_GAP_MS) edge = dcGapLeftBoard(history, id, prevSeq.t, pts[i].t) ? 'drop' : 'dash';
                         else if (prevSeq.raw + 1 !== i) edge = 'straight';
@@ -3447,7 +3467,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 var edge = 'break';
                 if (seq.length) {
                     var prevSeq = seq[seq.length - 1];
-                    var brk = isBreakAt(history[i], 'diff', scopeMode) || isCrossDayBreak(history[i], diffAnon);
+                    var brk = isBreakAt(history[i], 'diff', scopeMode, prevSeq.t, history[i].t) || isCrossDayBreak(history[i], diffAnon);
                     if (brk) edge = 'break';
                     else if (history[i].t - prevSeq.t > CONFIG.DASH_GAP_MS) edge = 'dash';
                     else if (prevSeq.raw + 1 !== i) edge = 'straight';
@@ -5130,7 +5150,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 var edge = 'break';
                 if (seq.length) {
                     var prevSeq = seq[seq.length - 1];
-                    if (isBreakAt(raw[a], 'global', scopeMode)) edge = 'break';
+                    if (isBreakAt(raw[a], 'global', scopeMode, prevSeq.t, raw[a].t)) edge = 'break';
                     else if (raw[a].t - prevSeq.t > CONFIG.DASH_GAP_MS) edge = 'dash';
                     else if (prevSeq.raw + 1 !== a) edge = 'straight';
                     else edge = 'curve';
@@ -5310,7 +5330,10 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 var val = inp ? String(inp.value) : '';
                 var sel = p.menu.querySelector('.dc-rpopt[data-dc-rank="' + val + '"]');
                 if (!sel) return;
-                p.menu.scrollTop = Math.max(0, sel.offsetTop - (p.menu.clientHeight - sel.offsetHeight) / 2);
+                var top = 0, node = sel;
+                while (node && node !== p.menu) { top += node.offsetTop; node = node.offsetParent; }
+                var max = Math.max(0, p.menu.scrollHeight - p.menu.clientHeight);
+                p.menu.scrollTop = Math.max(0, Math.min(max, top - (p.menu.clientHeight - sel.offsetHeight) / 2));
             }
             function buildMenu(p) {
                 var rows = rowsNow();
@@ -5394,6 +5417,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                     if (rect.bottom > window.innerHeight - 8) { menu.style.top = 'auto'; menu.style.bottom = 'calc(100% + 3px)'; }
                     else { menu.style.top = ''; menu.style.bottom = ''; }
                     scrollSelected(p);
+                    requestAnimationFrame(function () { if (p.open) scrollSelected(p); });
                 }
                 var drag = null, suppressClickUntil = 0;
                 btn.addEventListener('click', function (ev) {
@@ -5408,10 +5432,12 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 }, { passive: false });
                 btn.addEventListener('pointerdown', function (ev) {
                     if (ev.pointerType !== 'mouse' || ev.button !== 0) return;
-                    drag = { x: ev.clientX, idx: indexOfRank(document.getElementById(inputId) ? document.getElementById(inputId).value : ''), moved: false };
+                    drag = { x: ev.clientX, idx: indexOfRank(document.getElementById(inputId) ? document.getElementById(inputId).value : ''), moved: false, pointerId: ev.pointerId };
+                    try { btn.setPointerCapture(ev.pointerId); } catch (e) {}
                 });
                 btn.addEventListener('pointermove', function (ev) {
                     if (!drag) return;
+                    if (ev.pointerId !== drag.pointerId || (ev.buttons & 1) === 0) { drag = null; return; }
                     var dx = ev.clientX - drag.x;
                     if (!drag.moved && Math.abs(dx) < 4) return;
                     drag.moved = true; suppressClickUntil = Date.now() + 400;
@@ -5451,10 +5477,12 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 var mDrag = null;
                 menu.addEventListener('pointerdown', function (ev) {
                     if (ev.pointerType !== 'mouse' || ev.button !== 0) return;
-                    mDrag = { x: ev.clientX, top: menu.scrollTop, moved: false };
+                    mDrag = { x: ev.clientX, top: menu.scrollTop, moved: false, pointerId: ev.pointerId };
+                    try { menu.setPointerCapture(ev.pointerId); } catch (e) {}
                 });
                 menu.addEventListener('pointermove', function (ev) {
                     if (!mDrag) return;
+                    if (ev.pointerId !== mDrag.pointerId || (ev.buttons & 1) === 0) { mDrag = null; return; }
                     var dx = ev.clientX - mDrag.x;
                     if (!mDrag.moved && Math.abs(dx) > 5) { mDrag.moved = true; try { menu.setPointerCapture(ev.pointerId); } catch (e) {} }
                     if (!mDrag.moved) return;
@@ -5466,6 +5494,12 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 function endMenuDrag() { if (mDrag && mDrag.moved) suppressClickUntil = Date.now() + 250; mDrag = null; }
                 menu.addEventListener('pointerup', endMenuDrag);
                 menu.addEventListener('pointercancel', endMenuDrag);
+                window.addEventListener('pointerup', endBtnDrag);
+                window.addEventListener('pointercancel', endBtnDrag);
+                window.addEventListener('pointerup', endMenuDrag);
+                window.addEventListener('pointercancel', endMenuDrag);
+                btn.addEventListener('lostpointercapture', endBtnDrag);
+                menu.addEventListener('lostpointercapture', endMenuDrag);
                 wrap.addEventListener('click', function (ev) { ev.stopPropagation(); });
                 p.refresh = function () {
                     var inp = document.getElementById(inputId);

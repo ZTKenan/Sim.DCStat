@@ -579,7 +579,7 @@
     // ---------------------------------------------------------------- 授权与数据管理（本站）
     var MANAGE_KEY = 'wfsim-dc-owner-manage-v1';   // 本站签发的能力凭据，不是 WFSim 令牌
     var manageBusy = '';
-    var publishNameVisible = null; // 用户在当前页面点「公开用户名/匿名显示」后的待提交选择
+    var publishNameVisible = null; // 用户在当前页面点「公开用户名/隐藏用户名」后的待提交选择
     var manageNotice = '', manageError = '';
     var ownerStatus = null;
     var manageRefreshPromise = null;
@@ -660,7 +660,7 @@
         if (cur == null) cur = !(m && m.anonymousDisplay);
         publishNameVisible = !cur;
         renderManage();
-        // 已经公开时，这是明确点击的「公开用户名」按钮：立即按新选择同步一次。
+        // 已经公开时，这是明确点击的「公开用户名/隐藏用户名」按钮：立即按新选择同步一次。
         if (m && m.visible && !manageBusy) doPublish();
     }
     async function doPublish() {
@@ -885,7 +885,8 @@
         if (nameBtn) {
             var showNameNow = publishNameVisible == null ? !(info && info.anonymousDisplay) : !!publishNameVisible;
             if (!named) showNameNow = false;
-            nameBtn.textContent = '公开用户名';
+            nameBtn.textContent = showNameNow ? '隐藏用户名' : '公开用户名';
+            nameBtn.classList.toggle('dcs-name-hide', showNameNow);
             nameBtn.setAttribute('aria-pressed', showNameNow ? 'true' : 'false');
             nameBtn.disabled = pubDisabled || !!manageBusy || !named;
             nameBtn.title = named
@@ -1030,7 +1031,7 @@
             '<div class="dcs-manage-status" id="dcs-manage-status" role="status" aria-live="polite"></div>',
             '<div class="dcs-authmsg" id="dcs-manage-msg" role="status" aria-live="polite"></div>',
             '<div class="dcs-manage-grid">',
-            '<div class="dcs-mop dcs-mop-pub"><h4>公开数据 <span class="dcs-scope">需要身份权限 + 贡献权限</span></h4><p>需要身份权限（identity:read）与贡献权限（contribution:read）。把浏览器里解析的逐小时合计（不含设备明细）上传本站，合并到公开图像。公开后其他人都能看到数据；「公开用户名」按钮只决定公开图里是否显示你的用户名：按钮高亮表示公开显示用户名，关闭表示公开显示为「匿名」。匿名只影响名字，数据仍然公开可见。</p><div class="dcs-mop-actions"><button type="button" class="dcs-btn primary" id="dcs-publish">公开数据</button><button type="button" class="dcs-btn" id="dcs-name-toggle">公开用户名</button><button type="button" class="dcs-btn" id="dcs-unpublish">取消公开</button></div></div>',
+            '<div class="dcs-mop dcs-mop-pub"><h4>公开数据 <span class="dcs-scope">需要身份权限 + 贡献权限</span></h4><p>需要身份权限（identity:read）与贡献权限（contribution:read）。把浏览器里解析的逐小时合计（不含设备明细）上传本站，合并到公开图像。公开后其他人都能看到数据；「公开用户名」按钮只决定公开图里是否显示你的用户名：显示用户名时按钮为红色的「隐藏用户名」，点它改为匿名显示；显示「公开用户名」时点它改为公开显示用户名。匿名只影响名字，数据仍然公开可见。</p><div class="dcs-mop-actions"><button type="button" class="dcs-btn primary" id="dcs-publish">公开数据</button><button type="button" class="dcs-btn" id="dcs-name-toggle">公开用户名</button><button type="button" class="dcs-btn" id="dcs-unpublish">取消公开</button></div></div>',
             '<div class="dcs-mop"><h4>拒绝追踪 <span class="dcs-scope">需要身份权限</span></h4><p>需要身份权限（identity:read）。验证账号后，立即清除你在本站的留档、公开曲线与公开榜单历史快照，并按账号与数据源 profile 永不再记录；之后可随时点「取消拒绝追踪」恢复，取消后本站从下次同步起重新自动记录，也可再用贡献权限公开数据。匿名账号不会被自动记录，不需要这一步。</p><button type="button" class="dcs-btn danger" id="dcs-optout">拒绝追踪</button><p class="dcs-manage-hint" id="dcs-optout-hint" hidden></p></div>',
             '<div class="dcs-mop"><h4>清除数据 <span class="dcs-scope">需要身份权限</span></h4><p>需要身份权限（identity:read）。立即清除你在本站的留档、公开曲线与公开榜单历史快照并断开本机连接。WFSim 已公开用户名的用户在确认时会提示：公开榜单之后仍会自动记录你，想不再记录请用「拒绝追踪」；匿名授权账号清除后不再记录。</p><button type="button" class="dcs-btn danger" id="dcs-withdraw">清除数据</button></div>',
             '<div class="dcs-mop"><h4>断开授权</h4><p>清除本机保存的令牌并关闭个人页。是否同时通知 WFSim 撤销当前令牌，在二次确认里由你勾选；默认不通知，之后可自行前往 WFSim 账户管理（链接见下方说明）。匿名授权账号在本站保存的数据会同时清除；已公开用户名的用户的公开榜单自动记录仍以「拒绝追踪」为准。</p><button type="button" class="dcs-btn danger" id="dcs-disconnect">断开授权…</button></div>',
@@ -1039,7 +1040,7 @@
             '</section>',
             '<details class="dcs-details" id="dcs-privacy"><summary>隐私、授权与撤回说明</summary><div class="dcs-detailbody">',
             '<p><b>这是只有你本人能看到的个人页面。</b> 授权后，浏览器用 WFSim 官方只读接口读取并绘制你自己的设备积分历史；即使你在公开榜单上未公开用户名，只要授权含身份权限也能看到署名。默认仍只有你自己可见，不会因为授权而自动公开。</p>',
-            '<p><b>权限由你勾选：</b> 身份权限（identity:read）让本站知道 WFSim 提供的显示名和用户名，用于公开署名、拒绝追踪和清除数据；贡献权限（contribution:read）读取官方小时账本，用于本地解析和公开数据。公开数据需要同时具备身份与贡献权限。「公开用户名」按钮开启时公开显示用户名，设为匿名时公开仍可见但显示为「匿名」；WFSim 未公开用户名的账号只能显示为「匿名」。无论是否显示用户名，只要公开了数据，其他人都能查看。只有贡献权限时可以在本地解析并查看，但不能上传、拒绝追踪或清除数据；只有身份权限时不能解析小时账本。授权后，小时合计只在浏览器内存里解析并绘图，不发送给本站；点「公开数据」才会把逐小时合计上传并增量合并进公开图像，不含设备明细；30 天不更新自动过期删除。</p>',
+            '<p><b>权限由你勾选：</b> 身份权限（identity:read）让本站知道 WFSim 提供的显示名和用户名，用于公开署名、拒绝追踪和清除数据；贡献权限（contribution:read）读取官方小时账本，用于本地解析和公开数据。公开数据需要同时具备身份与贡献权限。「公开用户名」按钮显示用户名时是红色的「隐藏用户名」，点它改为匿名显示；按钮显示「公开用户名」时点它改为公开显示用户名，匿名时公开数据仍可见；WFSim 未公开用户名的账号只能显示为「匿名」。无论是否显示用户名，只要公开了数据，其他人都能查看。只有贡献权限时可以在本地解析并查看，但不能上传、拒绝追踪或清除数据；只有身份权限时不能解析小时账本。授权后，小时合计只在浏览器内存里解析并绘图，不发送给本站；点「公开数据」才会把逐小时合计上传并增量合并进公开图像，不含设备明细；30 天不更新自动过期删除。</p>',
             '<p><b>令牌在哪：</b> 默认只在当前标签页的 <code>sessionStorage</code>，关闭标签即清除；只有你明确勾选“在本浏览器记住”时才放本机 <code>localStorage</code>。本站签发的能力凭据（不是 WFSim 令牌）会存在本机，用于在本站取消公开或清除数据。</p>',
             '<p>撤销、过期或权限不足时，这里只会显示明确的错误提示，不会回退显示别人的数据。协议与 scope 见 <a href="' + DOC_URL + '" target="_blank" rel="noopener noreferrer">WFSim OAuth 文档</a>。</p>',
             '</div></details>',

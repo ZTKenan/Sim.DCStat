@@ -13,6 +13,7 @@
 const http = require('http');
 const https = require('https');
 const tls = require('tls');
+const { resetTimes, markResetFlags } = require('./reset-flags');
 
 // Node 24 默认不加载 Windows 系统证书；GitHub API 会报 unable to verify the first certificate。
 // 把系统根证书并入默认信任列表（不设置 NODE_OPTIONS/--use-system-ca，服务重启用原命令即可生效）。
@@ -127,6 +128,8 @@ function loadState() {
         const before = raw.entries.length;
         state.entries = raw.entries.filter(e => e && typeof e.t === 'number' && Array.isArray(e.p) && !isZeroSnapshot(e.p));
         if (before !== state.entries.length) log('[load] 丢弃全 0 坏快照 ' + (before - state.entries.length) + ' 条');
+        const resetFlagsAdded = markResetFlags(state.entries);
+        if (resetFlagsAdded) log('[load] 补齐历史周/月清榜断点 ' + resetFlagsAdded + ' 个');
         const loadedEngineEvents = Array.isArray(raw.engineEvents) ? raw.engineEvents.filter(e => e && e.id && typeof e.t === 'number') : [];
         state.engineEvents = sanitizeEngineEvents(loadedEngineEvents);
         if (loadedEngineEvents.length !== state.engineEvents.length) {
@@ -159,7 +162,7 @@ function loadState() {
         state.upstreamDay = raw.upstreamDay || null;
         state.lastError = raw.lastError || null;
         log('[load] 已载入历史 ' + state.entries.length + ' 条，id 水位 ' + state.nextId);
-        if (anonIds.length) save(true);   // 立即落盘，不把旧匿名个人行留在下一轮采样之前
+        if (anonIds.length || resetFlagsAdded) save(true);   // 立即落盘，不把旧匿名个人行/旧清榜断点留到下一轮
     } catch (e) {
         log('[load] 读取数据失败：' + e.message);
     }
@@ -346,26 +349,6 @@ function pointsEqual(a, b) {
     return true;
 }
 
-/** 清榜时刻（本地时间：周一 08:00 / 每月 1 日 08:00） */
-function resetTimes(nowMs) {
-    const d = new Date(nowMs);
-    const week = new Date(d);
-    week.setHours(8, 0, 0, 0);
-    const dow = week.getDay();
-    week.setDate(week.getDate() - (dow === 0 ? 6 : dow - 1));
-    let weekT = week.getTime();
-    if (nowMs < weekT) weekT -= 7 * 86400e3;
-
-    const month = new Date(d);
-    month.setHours(8, 0, 0, 0);
-    month.setDate(1);
-    let monthT = month.getTime();
-    if (nowMs < monthT) {
-        month.setMonth(month.getMonth() - 1);
-        monthT = month.getTime();
-    }
-    return { weekT, monthT };
-}
 
 function detectResets(last, top, now) {
     const { weekT, monthT } = resetTimes(now);

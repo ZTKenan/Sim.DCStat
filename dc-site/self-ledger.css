@@ -322,4 +322,5 @@ button.dcs-leg:hover{border-color:var(--line-strong,#303846);color:var(--text,#f
 .dcs-mop-actions{display:flex;flex-wrap:wrap;gap:7px;align-items:center}
 .dcs-mop-actions .dcs-btn:disabled{opacity:.48;filter:grayscale(.5);cursor:not-allowed}
 
-.dcs-mop-actions .dcs-btn[aria-pressed="true"]{border-color:var(--accent,#4a9eff);background:rgba(var(--accent-rgb,74,158,255),.18);color:var(--accent,#4a9eff);font-weight:700}
+.dcs-mop-actions .dcs-btn.dcs-name-hide{border-color:rgba(240,138,138,.72);background:rgba(240,138,138,.18);color:#ffb3ad;font-weight:700}
+.dcs-mop-actions .dcs-btn[aria-pressed="true"]:not(.dcs-name-hide){border-color:var(--accent,#4a9eff);background:rgba(var(--accent-rgb,74,158,255),.18);color:var(--accent,#4a9eff);font-weight:700}
