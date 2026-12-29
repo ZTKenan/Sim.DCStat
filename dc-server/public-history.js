@@ -3,7 +3,7 @@
 // Public chart projection of explicitly published hourly totals. The upstream
 // snapshots stay untouched; this projection never stores any device details.
 const crypto = require('crypto');
-const anonymousLabel = '未具名';
+const anonymousLabel = '匿名';
 function createPublicHistory(state, store) {
     function numeric(key) {
         const k = 'hourly-history:' + key; if (state.idMap[k] != null) return Number(state.idMap[k]);
@@ -14,14 +14,18 @@ function createPublicHistory(state, store) {
         for (const r of records) {
             if (!r || !r.visible) continue;
             let id;
-            if (r.named) {
+            // A named account may choose to publish as anonymous. That choice hides the
+            // name on every public projection and keeps the uploaded curve out of the
+            // public ranking; official snapshots remain a separate public source.
+            const shownNamed = r.named === true && r.anonymousDisplay !== true;
+            if (shownNamed) {
                 const key = 'hourly-history:named:' + (r.profile || r.username || r.pid);
                 if (r.profile && state.profiles['p:' + r.profile] != null) { id = Number(state.profiles['p:' + r.profile]); state.idMap[key] = id; }
                 else if (state.idMap[key] != null) id = Number(state.idMap[key]);
                 else id = numeric('named:' + (r.profile || r.username || r.pid));
                 if (profiles.has(String(id))) continue; profiles.add(String(id)); state.names[id] = String(r.label || r.username || state.names[id] || '已授权的贡献者');
             } else id = numeric('anonymous:' + r.pid);
-            list.push({ r, id, name: r.named ? String(r.label || r.username || '已授权的贡献者') : anonymousLabel, named: r.named === true });
+            list.push({ r, id, name: shownNamed ? String(r.label || r.username || '已授权的贡献者') : anonymousLabel, named: shownNamed });
         }
         return list;
     }
@@ -36,13 +40,27 @@ function createPublicHistory(state, store) {
         const base = anchor >= sum ? anchor - sum : 0;
         let running = base; const byHour = [];
         for (const h of rows) { const t = Date.parse(h.hour + ':00:00Z'); byHour.push({ t, before: running, after: running + h.points }); running += h.points; }
-        const byT = new Map(), first = byHour[0].t, last = byHour[byHour.length - 1].t;
-        for (const h of byHour) { for (const t of [h.t, h.t + 3600e3]) { if (!byT.has(t)) byT.set(t, { t, value: valueAt(t) }); } }
+        const byT = new Map(), first = byHour[0].t, last = byHour[byHour.length - 1].t, end = last + 3600e3;
+        // The ledger is sparse: a gap is not an extra hour. Find the recorded hour by
+        // time instead of indexing it as if every hour existed; a gap holds the last
+        // recorded cumulative value until the next observed hour starts.
         function valueAt(t) {
-            if (t <= first) return byHour[0].before; const end = last + 3600e3; if (t >= end) return byHour[byHour.length - 1].after;
-            const h = byHour[Math.floor((t - first) / 3600e3)]; return h.before + (h.after - h.before) * ((t - h.t) / 3600e3);
+            if (!(t > first)) return byHour[0].before;
+            if (t >= end) return byHour[byHour.length - 1].after;
+            let lo = 0, hi = byHour.length - 1, at = 0;
+            while (lo <= hi) { const mid = (lo + hi) >> 1; if (byHour[mid].t <= t) { at = mid; lo = mid + 1; } else hi = mid - 1; }
+            const h = byHour[at];
+            if (t >= h.t + 3600e3) return h.after;
+            return h.before + (h.after - h.before) * ((t - h.t) / 3600e3);
         }
-        return { id: item.id, name: item.name, named: item.named, byT, valueAt, first, end: last + 3600e3, latest: byHour[byHour.length - 1].after, profile: item.r.profile || null };
+        for (const h of byHour) {
+            for (const [t, value] of [[h.t, h.before], [h.t + 3600e3, h.after]]) {
+                const at = byT.get(t);
+                if (!at) byT.set(t, { t, value });
+                else if (at.value !== value) at.value = value;
+            }
+        }
+        return { id: item.id, name: item.name, named: item.named, byT, valueAt, first, end, latest: byHour[byHour.length - 1].after, profile: item.r.profile || null };
     }
     function project(entries, days) {
         const out = entries.map(e => { const o = { t:e.t, i:Array.isArray(e.i)?e.i.slice():e.i, p:Array.isArray(e.p)?e.p.slice():e.p }; for (const k of ['w','r','ra','rw','rm']) if (Array.isArray(e[k])) o[k] = e[k].slice(); for (const k of ['x','xw','xr','nf','g','h','hr','ha','hd']) if (e[k] !== undefined) o[k] = e[k]; return o; });
@@ -50,6 +68,7 @@ function createPublicHistory(state, store) {
         if (!viewItems.length) return out;
         const cutoff = days > 0 ? Date.now() - days * 86400e3 : 0;
         const byT = new Map(out.map(e => [e.t, e]));
+        const baseFirst = out.length ? out[0].t : Infinity, baseLast = out.length ? out[out.length - 1].t : -Infinity;
         function ensure(t) { let e = byT.get(t); if (!e) { e = { t, i: [], p: [] }; byT.set(t, e); out.push(e); } return e; }
         function put(e, id, p) { const k = e.i.indexOf(id); if (k >= 0) e.p[k] = p; else { e.i.push(id); e.p.push(p); } }
         for (const v of viewItems) {
@@ -60,7 +79,13 @@ function createPublicHistory(state, store) {
                 if (Array.isArray(e.i) && e.i.indexOf(v.id) >= 0) continue;
                 put(e, v.id, v.valueAt(e.t));
             }
-            for (const [t, o] of v.byT) { if (t < cutoff) continue; const e = ensure(t); if (Array.isArray(e.i) && e.i.indexOf(v.id) >= 0) continue; put(e, v.id, o.value); }
+            for (const [t, o] of v.byT) {
+                if (t < cutoff) continue;
+                // Existing snapshots already receive the interpolated hourly value above;
+                // only synthesize hourly points before the first or after the last snapshot.
+                if (t >= baseFirst && t <= baseLast) continue;
+                const e = ensure(t); if (Array.isArray(e.i) && e.i.indexOf(v.id) >= 0) continue; put(e, v.id, o.value);
+            }
         }
         for (const e of out) { if (e.i.includes(undefined) || e.i.length !== e.p.length) throw new Error('invalid snapshot projection'); }
         out.sort((a, b) => a.t - b.t);

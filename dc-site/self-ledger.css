@@ -221,6 +221,7 @@ button.dcs-leg:hover{border-color:var(--line-strong,#303846);color:var(--text,#f
 .dcs-mop p{margin:0 0 8px;color:var(--muted,#8b93a3);font-size:11px;line-height:1.7}
 .dcs-mop .dcs-btn{padding:5px 10px;font-size:11px;margin-top:auto}
 .dcs-mop a.dcs-btn{text-decoration:none}
+.dcs-pubanon{width:100%;margin:0 0 8px}.dcs-pubanon small{display:block}
 .dcs-mop-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:auto}
 .dcs-mop-actions .dcs-btn{margin-top:0}
 .dcs-scope{padding:1px 6px;border-radius:99px;background:rgba(var(--accent-rgb,74,158,255),.1);color:var(--accent,#4a9eff);font-size:9.5px;font-weight:600}

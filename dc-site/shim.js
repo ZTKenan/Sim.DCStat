@@ -23,7 +23,7 @@
     var LOG_LINE_KEY = 'wfsim-hist-logline-v1';     // 增速纵轴「线性/对数」分界（分/分钟），0 = 不用对数段
     var PANEL_ID = 'wfsim-hist-panel';
     // 脚本本体换过一次（apply-patch 重新生成）时改这个号，让浏览器别用缓存里的旧 vendor 脚本
-    var SCRIPT_VER = '20261230a';   // 本地站：0–20 档图像平滑、可拖动自定义面板、线性增速时间轴 + 真实名次具名下拉等部署补丁
+    var SCRIPT_VER = '20261230b';   // 本地站：0–20 档图像平滑、可拖动自定义面板、线性增速时间轴 + 真实名次具名下拉等部署补丁
     var VENDOR_SRC = '/vendor/wfsim-userscript.js?v=' + SCRIPT_VER;
     var TOP_BAR_H = 0;   // dc: 网页顶栏已隐藏，面板从窗口顶部开始
     // ?noclamp=1：截图用。放开「面板必须压在顶栏下面」的限制，允许顶到最上面
@@ -40,7 +40,7 @@
     var scriptLoaded = false;
     var selfBootResult = null;
 
-    // 浏览器默认查看的用户（本地模拟登录态）。只存公开具名用户的数字 id，不是上游会话。
+    // 浏览器默认查看的用户（本地偏好）。只存公开具名用户的数字 id，不是上游会话。
     var VIEWER_KEY = 'wfsim-dc-viewer-v1';
     var viewerRows = [];
     var viewerUi = null;
@@ -736,7 +736,7 @@
     }
 
     // ---------------------------------------------------------------- 默认查看的用户
-    // 浏览器本地的「模拟上游登录」：不上传、不认证、不改 WFSim 账号。只记一个公开具名
+    // 浏览器本地的默认查看偏好：不上传、不认证、不改 WFSim 账号。只记一个公开具名
     // 用户的稳定 id，由 vendor 用它把历史窗口居中。撤回/转匿名由最新快照的不存在来判断。
 
     function readViewerSession() {
@@ -766,6 +766,9 @@
     /** 只把最新快照里仍在公开具名的真实用户放进搜索结果；用 id 对齐三榜和工时。 */
     function installViewerRows(d) {
         var es = (d && Array.isArray(d.entries)) ? d.entries : [];
+        // /api/bootstrap 的 top 是当前公开榜单的具名成员（含最新快照与小时账本公开成员），
+        // 快照因历史压缩或本机临时失败时仍用它填满选人列表，避免弹窗显示“还没有公开具名用户的数据”。
+        var topList = (d && Array.isArray(d.top)) ? d.top : [];
         var last = es.length ? es[es.length - 1] : null;
         var names = (d && d.names) || {};
         var byId = {};
@@ -790,13 +793,28 @@
                 };
             }
         }
-        var memberList = (d && Array.isArray(d.members)) ? d.members : ((d && Array.isArray(d.top)) ? d.top : []);
+        if (!Object.keys(byId).length && topList.length) {
+            for (var t = 0; t < topList.length; t++) {
+                var tr = topList[t]; if (!tr || tr.id == null) continue;
+                var tid = Number(tr.id); if (!isFinite(tid)) continue;
+                var tn = String(tr.name == null ? '' : tr.name).trim();
+                if (!tn || tn.indexOf('匿名') === 0) continue;
+                byId[tid] = { id: tid, name: tn, pts: Number(tr.pts) || 0, week: Number(tr.week) || 0, recent: Number(tr.recent) || 0,
+                    rankAll: viewerRank(tr.rankAll), rankWeek: viewerRank(tr.rankWeek), rankRecent: viewerRank(tr.rankRecent), contributorRank: viewerBadge(tr.contributorRank) };
+            }
+        }
+        var memberList = (d && Array.isArray(d.members)) ? d.members : topList;
         if (memberList.length) {
             for (var j = 0; j < memberList.length; j++) {
                 var m = memberList[j];
                 if (!m || m.id == null) continue;
                 var row = byId[Number(m.id)];
-                if (!row) continue;
+                if (!row) {
+                    var mn0 = String(m.name == null ? '' : m.name).trim();
+                    if (!mn0 || mn0.indexOf('匿名') === 0) continue;
+                    row = byId[Number(m.id)] = { id: Number(m.id), name: mn0, pts: 0, week: 0, recent: 0, rankAll: viewerRank(m.rankAll), rankWeek: viewerRank(m.rankWeek), rankRecent: viewerRank(m.rankRecent), contributorRank: viewerBadge(m.contributorRank) };
+                    continue;
+                }
                 var mn = String(m.name == null ? '' : m.name).trim();
                 if (mn && mn.indexOf('匿名') !== 0) row.name = mn;
                 if (m.pts != null) row.pts = Number(m.pts) || 0;
@@ -858,18 +876,18 @@
                 change.title = '当前是仅本人可见的个人数据页；可以在这里切换到公开榜单或另一个具名用户';
             } else if (active) {
                 change.textContent = '当前默认：' + viewerDisplayName(active) + ' · 更换…';
-                change.title = '更换浏览器默认查看的具名用户（只在本机模拟登录）';
+                change.title = '更换浏览器默认查看的具名用户（仅保存在本机）';
             } else if (s && s.revokedName) {
                 change.textContent = '重新选择默认用户…';
-                change.title = '上次模拟登录的 ' + s.revokedName + ' 已转为匿名或撤回公开';
+                change.title = '上次默认查看的 ' + s.revokedName + ' 已转为匿名或撤回公开';
             } else {
                 change.textContent = '设置默认查看的用户…';
-                change.title = '选择浏览器默认查看的具名用户（只在本机模拟登录）';
+                change.title = '选择浏览器默认查看的具名用户（仅保存在本机）';
             }
         }
         if (out) {
             out.style.display = active ? '' : 'none';
-            out.title = active ? '退出本机的模拟登录，不操作上游账号' : '';
+            out.title = active ? '取消本机的默认查看设置，不操作上游账号' : '';
         }
     }
 
@@ -881,17 +899,17 @@
         el.innerHTML = [
             '<div class="dcv-card" role="dialog" aria-modal="true" aria-labelledby="dc-viewer-title" aria-describedby="dc-viewer-sub">',
             '  <div class="dcv-head"><div><h2 id="dc-viewer-title">默认查看的用户</h2>',
-            '    <p class="dcv-sub" id="dc-viewer-sub">用用户名搜索公开具名的贡献者。选中后，历史图会显示以该用户为 0 的相邻 5 位具名用户；换周榜、月榜或总榜时按该榜名次重新居中。</p></div>',
+            '    <p class="dcv-sub" id="dc-viewer-sub">用用户名搜索公开具名的贡献者。选中后，历史图会显示该用户及前后相邻的具名用户；换周榜、月榜或总榜时按该榜名次重新居中。</p></div>',
             '    <button type="button" class="dcv-x" id="dc-viewer-close" aria-label="关闭选人弹窗">×</button></div>',
             '  <div class="dcv-notice" id="dc-viewer-notice" role="status"></div>',
             '  <div class="dcv-self-entry" id="dc-viewer-self-entry"><div><b>个人数据与授权</b><small>仅本人可见 · 授权后先在浏览器本地解析官方小时数据，尚未上传；点「公开数据」才会公开到本站</small></div><button type="button" id="dc-viewer-self-btn">连接上游授权…</button></div>',
             '  <div class="dcv-look"><label for="dc-viewer-search">按用户名搜索</label>',
-            '    <input id="dc-viewer-search" type="search" autocomplete="off" spellcheck="false" placeholder="输入用户名，例如：SuperExboom"></div>',
+            '    <input id="dc-viewer-search" type="search" autocomplete="off" spellcheck="false" placeholder="输入用户名"></div>',
             '  <div class="dcv-count" id="dc-viewer-count" role="status" aria-live="polite"></div>',
             '  <div id="dc-viewer-results" role="listbox" aria-label="公开具名贡献者搜索结果"></div>',
             '  <div class="dcv-hint">想让自己也能被搜到？可以在 <a href="https://wfsim.app/signup" target="_blank" rel="noopener noreferrer">上游注册 / 登录</a>，再到 <a href="https://wfsim.app/account" target="_blank" rel="noopener noreferrer">账户设置</a>里公开用户名。<br>',
-            '    <b>只有公开具名的贡献者才会被记录个人曲线。</b>仍匿名或改回匿名后，服务端会从下一条快照起清除其个人历史；本页的模拟登录也会退出，图表回到默认前 5 名。<br>',
-            '    这里只是浏览器里的模拟登录，不会登录或修改你的上游账号。</div>',
+            '    <b>公开榜单只记录公开具名的贡献者。</b>仍匿名或改回匿名后，服务端会从下一条快照起清除其个人历史；本页的默认查看设置也会退出，图表回到当前榜前 5 位具名用户。<br>',
+            '    这里只是浏览器里的默认查看设置，不会登录或修改你的上游账号。</div>',
             '  <div class="dcv-foot"><button type="button" class="dcv-logout" id="dc-viewer-logout">取消默认查看设置</button>',
             '    <button type="button" class="dcv-esc" id="dc-viewer-skip">暂不选择</button></div>',
             '</div>'
@@ -976,12 +994,12 @@
         var active = viewerActiveSession();
         var s = readViewerSession();
         var mode = opts.reason || (active ? 'change' : 'choose');
-        var title = mode === 'first' ? '第一次来，想默认查看谁的曲线？' : (mode === 'revoked' ? '模拟登录已结束' : (active ? '更换默认查看的用户' : '设置默认查看的用户'));
+        var title = mode === 'first' ? '第一次来，想默认查看谁的曲线？' : (mode === 'revoked' ? '默认查看设置已失效' : (active ? '更换默认查看的用户' : '设置默认查看的用户'));
         document.getElementById('dc-viewer-title').textContent = title;
         var notice = document.getElementById('dc-viewer-notice');
         if (mode === 'revoked') {
             var old = opts.name || (s && s.revokedName) || '所选用户';
-            notice.textContent = '「' + old + '」已不再公开具名。服务端从下一条快照起清除了此人的个人历史，这里的模拟登录也已退出。你可以重新选一位，或先按排名浏览。';
+            notice.textContent = '「' + old + '」已不再公开具名。站点从下一条快照起清除了此人的个人历史，这里的默认查看设置也已退出。你可以重新选一位，或先按排名浏览。';
             notice.style.display = 'block';
         } else {
             notice.textContent = '';
@@ -1029,7 +1047,7 @@
     }
     function logoutViewerSession() {
         var s = viewerActiveSession();
-        if (!s) { toast('当前没有模拟登录', 2000); closeViewerPickerUi(); return; }
+        if (!s) { toast('当前没有默认查看设置', 2000); closeViewerPickerUi(); return; }
         var oldName = viewerDisplayName(s);
         writeViewerSession({ v: 1, skipped: true });
         window.__dcViewer = null;
@@ -1044,14 +1062,14 @@
         window.__dcViewer = null;
         return oldName;
     }
-    /** 下一条快照里没有这个 id（已转匿名/撤回公开）→ 清除模拟会话并提示。 */
+    /** 下一条快照里没有这个 id（已转匿名/撤回公开）→ 清除本机默认查看设置并提示。 */
     function checkViewerInvalidation() {
         var s = viewerActiveSession();
         if (!s || latestSnapshotHasId(s.id)) return false;
         var oldName = markViewerRevoked(s);
         if (window.__dcViewerApi) window.__dcViewerApi.clearViewer();
         updateViewerMenu();
-        // 正在看自己的私有授权账本时，后台公开模拟登录失效不应打断本人视图。
+        // 正在看自己的私有授权账本时，后台默认查看设置失效不应打断本人视图。
         if (window.DCSelfLedger && window.DCSelfLedger.isViewing()) return true;
         setTimeout(function () { openViewerPicker({ reason: 'revoked', name: oldName }); }, 0);
         return true;
@@ -1444,7 +1462,7 @@
             var before = readHistory().length;
             var after = r.data.entries.length;
             writeHistory(r.data.entries);
-            // 服务端已清掉转匿名者的行：下一条快照一到，模拟登录立即作废，窗口回到前 5 名。
+            // 服务端已清掉转匿名者的行：下一条快照一到，默认查看设置立即失效，窗口回到前 5 名。
             checkViewerInvalidation();
             applyNames(r.data.names);
             if (r.data.profiles && typeof r.data.profiles === 'object') {

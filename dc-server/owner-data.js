@@ -6,7 +6,7 @@ const fs = require('fs'), path = require('path'), crypto = require('crypto');
 const HOUR_RE = /^\d{4}-\d{2}-\d{2}T\d{2}$/;
 const DEFAULT_TTL_MS = 30 * 86400e3;
 const MAX_ROWS = 500000;
-const ANONYMOUS_NAME = '未具名';
+const ANONYMOUS_NAME = '匿名';
 
 function sha256(s) { return crypto.createHash('sha256').update(String(s)).digest('hex'); }
 function validHour(h) { return typeof h === 'string' && HOUR_RE.test(h) && !Number.isNaN(Date.parse(h + ':00:00Z')); }
@@ -70,7 +70,7 @@ function createOwnerData(opts) {
     function view(o) {
         if (!o) return null;
         const hours = o.hours || [];
-        return { imported: true, visible: o.visible === true, named: o.named === true, label: o.label || '', username: o.username || '', displayName: o.displayName || '', profile: o.profile || null, hours: hours.length, points: aggPoints(hours), firstHour: hours.length ? hours[0].hour : null, lastHour: hours.length ? hours[hours.length - 1].hour : null, importedAt: o.importedAt || null, publishedAt: o.publishedAt || null, updatedAt: o.updatedAt || null, expiresAt: o.expiresAt || null };
+        return { imported: true, visible: o.visible === true, named: o.named === true, anonymousDisplay: o.named === true && o.anonymousDisplay === true, label: o.label || '', username: o.username || '', displayName: o.displayName || '', profile: o.profile || null, hours: hours.length, points: aggPoints(hours), firstHour: hours.length ? hours[0].hour : null, lastHour: hours.length ? hours[hours.length - 1].hour : null, importedAt: o.importedAt || null, publishedAt: o.publishedAt || null, updatedAt: o.updatedAt || null, expiresAt: o.expiresAt || null };
     }
     function publicView(o) { return Object.assign(view(o), { id: o.pid }); }
     function makeCapability() { return 'wfsim_dc_owner_' + crypto.randomBytes(32).toString('base64url'); }
@@ -194,7 +194,7 @@ function createOwnerData(opts) {
         writeStore(); touch();
         return { status: 200, body: { ok: true, manageToken, info: publicView(o) } };
     }
-    async function publish(authorization) {
+    async function publish(authorization, opts) { opts = opts || {};
         const token = parseBearer(authorization); if (!token) return { status: 401, body: { ok: false, error: 'missing_token' } };
         const ident = await identityOf(token); if (ident.error) return { status: ident.error.status, body: { ok: false, error: ident.error.code } };
         if (!ident.identityScope) return { status: 403, body: { ok: false, error: 'identity_required' } };
@@ -205,6 +205,8 @@ function createOwnerData(opts) {
         o.hours = mergeHours(o.hours, led.hours);
         if (led.officialPoints != null) o.officialPoints = led.officialPoints;
         if (!o.importedAt) o.importedAt = ts;
+        // Omitted means “keep the stored choice”: background refreshes must not turn an anonymous publication back into a named one.
+        if (typeof opts.anonymousDisplay === 'boolean') o.anonymousDisplay = opts.anonymousDisplay;
         if (!o.visible) o.publishedAt = ts;
         o.visible = true; if (!o.publishedAt) o.publishedAt = ts;
         o.updatedAt = ts; o.expiresAt = ts + ttlMs;
@@ -327,7 +329,7 @@ function createOwnerData(opts) {
     }
     function listPublic() {
         sweep(now());
-        return data.owners.filter(o => o.visible === true && Array.isArray(o.hours) && o.hours.length).map(o => ({ pid: o.pid, key: o.pid, visible: true, named: o.named === true, label: o.label, username: o.username, profile: o.profile, hours: o.hours, officialPoints: Number.isFinite(Number(o.officialPoints)) ? Number(o.officialPoints) : null, updatedAt: o.updatedAt, expiresAt: o.expiresAt, publishedAt: o.publishedAt }));
+        return data.owners.filter(o => o.visible === true && Array.isArray(o.hours) && o.hours.length).map(o => ({ pid: o.pid, key: o.pid, visible: true, named: o.named === true, anonymousDisplay: o.named === true && o.anonymousDisplay === true, label: o.label, username: o.username, profile: o.profile, hours: o.hours, officialPoints: Number.isFinite(Number(o.officialPoints)) ? Number(o.officialPoints) : null, updatedAt: o.updatedAt, expiresAt: o.expiresAt, publishedAt: o.publishedAt }));
     }
     function ownerCount() { return data.owners.length; }
 

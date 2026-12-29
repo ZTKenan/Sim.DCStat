@@ -5,13 +5,13 @@
 // @run-at       document-idle
 // @grant        GM_xmlhttpRequest
 // @connect      cdn.wfsim.app
-// @version      1.78
+// @version      1.79
 // @description  Sim.DCStat · 基于 WFSim 公开贡献者数据的积分统计工具：增速、分差、泳道、积分分布等。读取 https://cdn.wfsim.app/stats/contributors.json
 // ==/UserScript==
 
 // ================= 版本约定 =================
 // 文件名保持不变（避免浏览器内容监听失效、以及被当成另一个脚本重复导入）；
-// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.78
+// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.79
 // ============================================
 
 
@@ -581,12 +581,29 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
 
     var viewMode = 'rate';
     var scopeMode = 'week';   // dc: 默认周榜
+    // 轻量独立版：当前榜单真实名次与选人目录；服务端网页版由服务端下发同名数据。
+    var dcStandaloneRanks = { all: {}, week: {}, recent: {} };
+    var dcStandaloneCatalog = [];
+    var dcStandaloneViewerName = '';
+    try { dcStandaloneViewerName = String(localStorage.getItem('wfsim-dc-standalone-viewer-v1') || '').trim(); } catch (e) {}
+    function dcStandaloneKeyFor(name) { return String(name == null ? '' : name).trim().toLowerCase(); }
+    function dcStandaloneFindViewerId() {
+        if (!dcStandaloneViewerName) return null;
+        var h = lastRenderHistory || [], last = h.length ? h[h.length - 1] : null;
+        if (!last || !Array.isArray(last.i)) return null;
+        for (var i = 0; i < last.i.length; i++) {
+            var nm = dcShowName(lastNames[i] || '');
+            if (!nm || nm.indexOf('匿名') === 0) continue;
+            if (dcStandaloneKeyFor(nm) === dcStandaloneKeyFor(dcStandaloneViewerName)) return Number(last.i[i]);
+        }
+        return null;
+    }
 
     var showFrom = 1;
     var showTo = 5;   // dc: 增速类默认展示 1~5 名
     var diffFrom = 1;
     var diffTo = 2;
-    // dc: 浏览器默认查看的用户（模拟登录）。会话在 shim.js；这里只管窗口和排序。
+    // dc: 浏览器默认查看的用户。会话在 shim.js；这里只管窗口和排序。
     var dcViewerAnchored = true;
     var dcViewerDiffAnchored = true;
     var dcRefreshViewerUI = null;
@@ -2464,7 +2481,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         ids.forEach(function (id, i) { people[id].lastRank = i + 1; });
     }
 
-    // ================= dc: 默认查看的用户（浏览器模拟登录） =================
+    // ================= dc: 默认查看的用户 =================
     // shim.js 管会话、弹窗和撤回判断；这里按 window.__dcViewer.id 找具名排名位置。
     // 只看公开具名行；名次用服务端真实的 ra/rw/rm，所以匿名空位照样留空。
     function scopeRankArray(entry) {
@@ -5214,7 +5231,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:4px;';
         leftCol.appendChild(topNamesEl);
 
-        // dc: 当前默认查看的用户（浏览器模拟登录状态）；没有选择时隐藏。
+        // dc: 当前默认查看的用户；没有选择时隐藏。
         var viewerLine = document.createElement('div');
         viewerLine.id = PANEL_ID + '-viewer';
         viewerLine.style.cssText = 'font-size:11px;line-height:1.5;color:var(--accent,#4a9eff);flex:0 0 auto;display:none;white-space:normal;';
@@ -5613,7 +5630,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             if (win) {
                 var scopeLabel = scopeMode === 'week' ? '周榜' : (scopeMode === 'month' ? '月榜' : '总榜');
                 vline.textContent = '默认查看 ' + win.name + ' · 当前' + scopeLabel + '第 ' + win.rank + ' 名 · ' + (dcViewerAnchored ? ('相邻 ' + win.items.length + ' 位具名用户（以我为 0）') : '已手动调整显示范围（仍以我为 0）');
-                vline.title = '浏览器里的模拟登录，不是上游网站的登录态；可在面板菜单里更换或退出。';
+                vline.title = '浏览器里的默认查看设置，不是上游网站的登录态；可在面板菜单里更换或取消。';
                 vline.style.display = '';
             } else if (dcViewerId() != null) {
                 var scopeLabel2 = scopeMode === 'week' ? '周榜' : (scopeMode === 'month' ? '月榜' : '总榜');
@@ -7066,11 +7083,23 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         }
 
         document.getElementById(PANEL_ID + '-x').addEventListener('click', function () {
-            panel.style.display = 'none';
-            var ui2 = loadUI() || {};
-            ui2.closed = true;
-            saveUI(ui2);
-            showReopen();
+            var dcR = panel.getBoundingClientRect();
+            panel.style.transformOrigin = '0 0';
+            panel.style.transition = 'transform .22s ease, opacity .22s ease';
+            panel.style.transform = 'translate(' + Math.max(0, window.innerWidth - dcR.left - 70) + 'px,' + Math.max(0, window.innerHeight - dcR.top - 20) + 'px) scale(.08)';
+            panel.style.opacity = '0';
+            panel.style.pointerEvents = 'none';
+            setTimeout(function () {
+                panel.style.display = 'none';
+                panel.style.transition = '';
+                panel.style.transform = '';
+                panel.style.opacity = '';
+                panel.style.pointerEvents = '';
+                var ui2 = loadUI() || {};
+                ui2.closed = true;
+                saveUI(ui2);
+                showReopen();
+            }, 230);
         });
 
         // 模式切换
@@ -7284,19 +7313,25 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         if (document.getElementById(PANEL_ID + '-reopen')) return;
         var b = document.createElement('button');
         b.id = PANEL_ID + '-reopen';
-        b.textContent = '📈 积分变化图';
+        b.textContent = '数据统计';
+        b.title = '展开 Sim.DCStat 数据统计面板';
         b.style.cssText =
-            'position:fixed;right:14px;bottom:14px;z-index:99999;' +
-            'background:var(--panel3,#12151b);color:var(--text,#e8eaee);border:1px solid var(--accent,#4a9eff);border-radius:8px;' +
-            'padding:6px 12px;font:12px system-ui,sans-serif;cursor:pointer;box-shadow:0 3px 10px rgba(0,0,0,.4)';
+            'position:fixed;right:18px;bottom:calc(74px + env(safe-area-inset-bottom,0px));z-index:61;height:44px;width:90px;padding:0;display:flex;align-items:center;justify-content:center;' +
+            'border:none;border-radius:22px;background:var(--accent,#4a9eff);color:#fff;font:700 14px/1 system-ui,sans-serif;cursor:pointer;' +
+            'box-shadow:0 4px 14px rgba(0,0,0,.18)';
         b.addEventListener('click', function () {
             var p = document.getElementById(PANEL_ID);
-            if (p) p.style.display = '';
             b.remove();
+            if (p) {
+                p.style.display = 'flex';
+                p.style.opacity = '0';
+                p.style.transition = 'opacity .2s ease';
+                requestAnimationFrame(function () { p.style.opacity = '1'; setTimeout(function () { p.style.transition = ''; p.style.opacity = ''; }, 220); });
+                render(lastRenderHistory);
+            }
             var ui = loadUI() || {};
             ui.closed = false;
             saveUI(ui);
-            render(lastRenderHistory);
         });
         document.documentElement.appendChild(b);
     }
@@ -8434,32 +8469,41 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         // ★ 记录集合 = 总榜前 N + 周榜前 N + 月榜前 N（各自按本榜单排名取）
         //   原来只记总榜前 N，周榜/月榜里排在前面但总榜靠后的人根本没被记录。
         //   合并成一个集合后，entry.p / w / r 仍然是同一批人的三个维度。
-        if (fullTop && fullTop.length) {
-            var rec = top.slice();
-            var seen = {};
-            for (var i0 = 0; i0 < rec.length; i0++) {
-                if (rec[i0] && rec[i0].key != null) seen[rec[i0].key] = 1;
-            }
-            var addTopBy = function (list, valKey) {
-                var arr = [];
-                for (var i = 0; i < list.length; i++) {
-                    if (list[i] && typeof list[i][valKey] === 'number') arr.push(list[i]);
-                }
-                arr.sort(function (a, b) { return b[valKey] - a[valKey]; });
-                var added = 0;
-                for (var j = 0; j < arr.length && added < 20; j++) {
-                    var k = arr[j].key;
-                    if (k == null || seen[k]) continue;
-                    seen[k] = 1;
-                    rec.push(arr[j]);
-                    added++;
-                }
-            };
-            addTopBy(fullTop, 'week');
-            addTopBy(fullTop, 'recent');
-            top = rec;
+        // 轻量版：只记录三榜前 10 + 默认查看用户名在各榜前后 5 名。
+        var base = (fullTop && fullTop.length) ? fullTop.slice() : top.slice();
+        var byKey = {};
+        for (var b0 = 0; b0 < base.length; b0++) {
+            var br0 = base[b0];
+            if (!br0 || br0.key == null) continue;
+            if (!byKey[br0.key]) byKey[br0.key] = br0;
         }
-
+        var allRows = Object.keys(byKey).map(function (k) { return byKey[k]; });
+        var rankedAll = allRows.slice().sort(function (a, b) { return (Number(b.pts) || 0) - (Number(a.pts) || 0); });
+        var rankedWeek = allRows.slice().sort(function (a, b) { return (Number(b.week) || 0) - (Number(a.week) || 0); });
+        var rankedRecent = allRows.slice().sort(function (a, b) { return (Number(b.recent) || 0) - (Number(a.recent) || 0); });
+        var rankAllByKey = {}, rankWeekByKey = {}, rankRecentByKey = {};
+        for (var r0 = 0; r0 < rankedAll.length; r0++) rankAllByKey[rankedAll[r0].key] = r0 + 1;
+        for (var r1 = 0; r1 < rankedWeek.length; r1++) rankWeekByKey[rankedWeek[r1].key] = r1 + 1;
+        for (var r2 = 0; r2 < rankedRecent.length; r2++) rankRecentByKey[rankedRecent[r2].key] = r2 + 1;
+        function isNamedRow(r) { var nm = String((r && r.name) || '').trim(); return !!nm && nm.indexOf('匿名') !== 0; }
+        function addBoardTop10(ranked, seen) { for (var t0 = 0; t0 < ranked.length && t0 < 10; t0++) seen[ranked[t0].key] = 1; }
+        function addViewerAround(ranked, seen) {
+            var needle = dcStandaloneViewerName ? dcStandaloneKeyFor(dcStandaloneViewerName) : '';
+            if (!needle) return;
+            for (var v0 = 0; v0 < ranked.length; v0++) {
+                if (!isNamedRow(ranked[v0]) || dcStandaloneKeyFor(ranked[v0].name) !== needle) continue;
+                for (var v1 = Math.max(0, v0 - 5); v1 <= Math.min(ranked.length - 1, v0 + 5); v1++) seen[ranked[v1].key] = 1;
+                return;
+            }
+        }
+        var pickKeys = {};
+        addBoardTop10(rankedAll, pickKeys); addBoardTop10(rankedWeek, pickKeys); addBoardTop10(rankedRecent, pickKeys);
+        addViewerAround(rankedAll, pickKeys); addViewerAround(rankedWeek, pickKeys); addViewerAround(rankedRecent, pickKeys);
+        var rec = [];
+        for (var rk = 0; rk < rankedAll.length; rk++) if (pickKeys[rankedAll[rk].key]) rec.push(rankedAll[rk]);
+        top = rec;
+        dcStandaloneRanks = { all: rankAllByKey, week: rankWeekByKey, recent: rankRecentByKey };
+        dcStandaloneCatalog = allRows.filter(isNamedRow).map(function (r) { return { name: String(r.name).trim(), points: Number(r.pts) || 0, week: Number(r.week) || 0, recent: Number(r.recent) || 0 }; });
         lastNames = top.map(function (r) { return dcShowName(r.name); });
         lastRecent = top.map(function (r) { return typeof r.recent === 'number' ? r.recent : null; });
         lastWeek = top.map(function (r) { return typeof r.week === 'number' ? r.week : null; });
@@ -8467,6 +8511,9 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         var history = loadHistory();
         var last = history[history.length - 1];
 
+        var nowPts = top.map(function (r) { return r.pts; });
+        var nowW = top.map(function (r) { return r.week || 0; });
+        var nowR = top.map(function (r) { return r.recent || 0; });
 // dc: 上游偶发返回全 0 榜单（站点抽风）→ 直接丢弃，别写进历史（服务端也有同样的判断）
         var dcAnyPos = false;
         for (var zi = 0; zi < nowPts.length; zi++) { if (nowPts[zi] > 0) { dcAnyPos = true; break; } }
@@ -8474,9 +8521,6 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             console.warn('[WFSim] 上游返回全 0 榜单，本次快照丢弃');
             return;
         }
-        var nowPts = top.map(function (r) { return r.pts; });
-        var nowW = top.map(function (r) { return r.week || 0; });
-        var nowR = top.map(function (r) { return r.recent || 0; });
 
         // ★ 重复快照处理：CDN 约每 10 分钟才更新一次，而轮询可能更密集。
         // 若总榜分数与上一条快照完全相同（典型情况：10 分钟内重复拉取），
@@ -8484,8 +8528,8 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         // 但周榜/月榜/全站字段可能已经变化，就地更新到上一条快照上，避免丢数据。
         // 例外：超过 6 小时都没有任何变化时仍记一条，避免时间轴长时间停滞。
         var DUP_HEARTBEAT_MS = 6 * 3600e3;
-        if (last && last.p && top.length >= TOP_N && last.p.length >= TOP_N &&
-            pointsEqual(last.p.slice(0, TOP_N), nowPts.slice(0, TOP_N)) &&
+        if (last && last.p && last.p.length === top.length && last.i && last.i.length === top.length &&
+            pointsEqual(last.p, nowPts) &&
             (Date.now() - last.t) < DUP_HEARTBEAT_MS) {
             var dirty = false;
             if (!arraysEqual(last.w, nowW)) { last.w = nowW; dirty = true; }
@@ -8505,18 +8549,18 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             return false;   // 丢弃这条重复快照
         }
 
-        var sigTop = top.slice(0, TOP_N);
+        var sigTop = top;
         var sig = signatureOfPoints(sigTop.map(function (r) { return r.pts; })) +
             signatureOfPoints(sigTop.map(function (r) { return r.week || 0; })) +
             signatureOfPoints(sigTop.map(function (r) { return r.recent || 0; }));
 
         var lastSig = last ? (
-            signatureOfPoints(last.p.slice(0, TOP_N)) +
-            signatureOfPoints((last.w || []).slice(0, TOP_N)) +
-            signatureOfPoints((last.r || []).slice(0, TOP_N))
+            signatureOfPoints(last.p) +
+            signatureOfPoints(last.w || []) +
+            signatureOfPoints(last.r || [])
         ) : "";
 
-        if (last && last.p.length >= TOP_N && top.length >= TOP_N && lastSig === sig) {
+        if (last && last.p.length === top.length && lastSig === sig) {
             retryDelay = 0;
             retryCount = 0;
             return false;
@@ -8551,7 +8595,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         var clearWeek = false;
         var clearMonth = false;
 
-        if (last && last.p.length >= TOP_N && top.length >= TOP_N) {
+        if (last && last.p.length === top.length && top.length >= 2) {
             var lastT = last.t;
             // ★ 判断上一条快照是否在清榜前，而当前这条在清榜后
             var isWeekCrossed = (lastT < weekResetT && nowT >= weekResetT);
@@ -8561,7 +8605,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             var weekHadData = false, monthHadData = false;
 
             // ★ 只比较前 TOP_N 位（总榜部分位置稳定；后面追加的周/月榜用户成员会变动）
-            for (var d = 0; d < TOP_N && d < top.length; d++) {
+            for (var d = 0; d < top.length; d++) {
                 if (top[d].pts < last.p[d]) dropped++;
 
                 if (last.w && last.w[d] != null) {
@@ -8715,6 +8759,16 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             })();
 
             entry.i = ids.slice();
+            // 记录三榜真实名次，避免只记录子集时图表把第 100 名当成第 1 名。
+            entry.ra = top.map(function (r) { return dcStandaloneRanks.all[r.key] || null; });
+            entry.rw = top.map(function (r) { return dcStandaloneRanks.week[r.key] || null; });
+            entry.rm = top.map(function (r) { return dcStandaloneRanks.recent[r.key] || null; });
+            if (dcStandaloneViewerName) {
+                var dcWantName = dcStandaloneKeyFor(dcStandaloneViewerName);
+                for (var dv = 0; dv < top.length; dv++) {
+                    if (dcStandaloneKeyFor(top[dv].name) === dcWantName) { window.__dcViewer = { id: ids[dv] }; dcViewerAnchored = true; dcViewerDiffAnchored = true; break; }
+                }
+            }
 
             if (last && last.t && utcDay(last.t) !== utcDay(now)) {
                 entry.nf = 1;
@@ -9430,7 +9484,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         render(loadHistory());
     };
 
-    // dc: shim.js 调用的默认查看用户 API（模拟登录）。会话真源在 localStorage，由 shim 管。
+    // dc: shim.js 调用的默认查看用户 API。会话真源在 localStorage，由 shim 管。
     window.__dcViewerApi = {
         setViewer: function (rawId) {
             if (rawId == null) return false;
@@ -9441,7 +9495,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             dcViewerDiffAnchored = true;
             if (lastRenderHistory && lastRenderHistory.length) render(lastRenderHistory);
             else if (dcRefreshViewerUI) dcRefreshViewerUI(lastRenderHistory);
-            // 已认可的在榜具名用户可以暂时在当前榜未上榜；窗口为空也要让模拟登录生效。
+            // 已认可的在榜具名用户可以暂时在当前榜未上榜；窗口为空也要让默认查看生效。
             return dcViewerId() === id && !!(lastRenderHistory && lastRenderHistory.length);
         },
         clearViewer: function () {
@@ -9739,8 +9793,8 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         ctx.rect(padL, padT, plotW, plotH);
         ctx.clip();
         var cur = t0;
-        // 颜色只由“当时生效的引擎类型”决定：蓝=AVX2，橙=官方
-        var kind = evs.length ? (evs[0].kind || 'native') : 'native';
+        // 首条明确记录之前没有可依据的引擎类型，不着色。
+        var kind = null;
         for (var i = 0; i < evs.length; i++) {
             if (evs[i].t <= t0) kind = evs[i].kind || 'native';
             else break;
@@ -9750,7 +9804,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             var evt = Number(ev.t);
             if (!isFinite(evt) || evt > t1) break;
             var at = Math.max(t0, evt);
-            if (at > cur) drawEngineBandFill(ctx, xAt(cur), xAt(at), padT, plotH, kind);
+            if (at > cur && kind) drawEngineBandFill(ctx, xAt(cur), xAt(at), padT, plotH, kind);
             cur = Math.max(cur, at);
             kind = ev.kind || 'native';
         }
@@ -9958,6 +10012,65 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
     setTimeout(installEngineStyleMenu, 800);
     setInterval(installEngineStyleMenu, 1500);
     if (lastRenderHistory && lastRenderHistory.length) render(lastRenderHistory);
+
+        (function () {
+            function dcStandaloneOpenPicker() {
+                var old = document.getElementById('dc-standalone-viewer-dialog'); if (old) old.remove();
+                var dlg = document.createElement('div'); dlg.id = 'dc-standalone-viewer-dialog';
+                dlg.style.cssText = 'position:fixed;inset:0;z-index:100003;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px';
+                var box = document.createElement('div'); box.style.cssText = 'width:min(420px,100%);max-height:min(520px,86vh);overflow:auto;background:var(--panel3,#12151b);color:var(--text,#e8eaee);border:1px solid var(--line-strong,#2c323d);border-radius:12px;padding:14px;font:13px/1.5 system-ui,sans-serif';
+                box.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px"><b>默认显示的用户</b><button type="button" data-dc-close style="background:none;border:0;color:var(--text-2,#a6adbb);font-size:18px;cursor:pointer">×</button></div>' +
+                    '<p style="margin:0 0 8px;color:var(--text-2,#a6adbb);font-size:11.5px">选一位公开具名贡献者。记录范围只保留三榜前 10 以及此人在各榜前后 5 名；不选时只看默认范围。</p>' +
+                    '<input id="dc-standalone-viewer-search" type="search" placeholder="输入用户名" style="width:100%;box-sizing:border-box;padding:7px 9px;border-radius:8px;border:1px solid var(--line,#2c323d);background:var(--panel2,#171a21);color:var(--text,#e8eaee);font:12px system-ui">' +
+                    '<div id="dc-standalone-viewer-list" style="margin-top:8px"></div>' +
+                    '<div style="margin-top:8px;text-align:right"><button type="button" id="dc-standalone-viewer-clear" style="background:none;border:1px solid var(--line,#2c323d);color:var(--text-2,#a6adbb);border-radius:8px;padding:5px 9px;cursor:pointer;font:12px system-ui">取消默认查看</button></div>';
+                dlg.appendChild(box); document.documentElement.appendChild(dlg);
+                var list = box.querySelector('#dc-standalone-viewer-list'), inp = box.querySelector('#dc-standalone-viewer-search');
+                function draw() {
+                    var q = dcStandaloneKeyFor(inp.value);
+                    var rows = (dcStandaloneCatalog || []).filter(function (r) { return !q || dcStandaloneKeyFor(r.name).indexOf(q) >= 0; });
+                    rows.sort(function (a, b) { return (b.points || 0) - (a.points || 0); });
+                    rows = rows.slice(0, q ? 40 : 12);
+                    list.innerHTML = rows.length ? rows.map(function (r) {
+                        var cur = dcStandaloneKeyFor(r.name) === dcStandaloneKeyFor(dcStandaloneViewerName);
+                        return '<button type="button" data-dc-pick="' + encodeURIComponent(r.name) + '" style="display:flex;justify-content:space-between;gap:8px;width:100%;text-align:left;padding:6px 8px;margin:2px 0;border:1px solid ' + (cur ? 'var(--accent,#4a9eff)' : 'transparent') + ';border-radius:7px;background:var(--panel2,#171a21);color:var(--text,#e8eaee);cursor:pointer;font:12px system-ui"><span>' + dcEscHtml(r.name) + '</span><span style="color:var(--text-2,#a6adbb)">' + fmtAxis(r.points) + '</span></button>';
+                    }).join('') : '<div style="padding:8px;color:var(--muted,#8b93a3);font-size:12px">当前榜单里没有匹配的公开具名用户。</div>';
+                }
+                function choose(name) {
+                    dcStandaloneViewerName = name || '';
+                    try { if (name) localStorage.setItem('wfsim-dc-standalone-viewer-v1', name); else localStorage.removeItem('wfsim-dc-standalone-viewer-v1'); } catch (e) {}
+                    var v = dcStandaloneFindViewerId();
+                    if (v != null) { window.__dcViewer = { id: v }; dcViewerAnchored = true; dcViewerDiffAnchored = true; } else { window.__dcViewer = null; dcViewerAnchored = false; }
+                    dlg.remove(); if (lastRenderHistory && lastRenderHistory.length) render(lastRenderHistory);
+                }
+                inp.addEventListener('input', draw);
+                list.addEventListener('click', function (ev) { var b = ev.target.closest ? ev.target.closest('[data-dc-pick]') : null; if (b) choose(decodeURIComponent(b.getAttribute('data-dc-pick'))); });
+                box.querySelector('#dc-standalone-viewer-clear').addEventListener('click', function () { choose(''); });
+                box.querySelector('[data-dc-close]').addEventListener('click', function () { dlg.remove(); });
+                dlg.addEventListener('click', function (ev) { if (ev.target === dlg) dlg.remove(); });
+                draw(); inp.focus();
+            }
+            function installDefaultViewer() {
+                var menu = document.getElementById(PANEL_ID + '-datamenu');
+                if (!menu || menu.querySelector('[data-mi="dcviewer"]')) return;
+                var item = document.createElement('div'); item.className = PANEL_ID + '-mi'; item.setAttribute('data-mi', 'dcviewer');
+                item.style.cssText = 'padding:4px 8px;border-radius:4px;cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;';
+                item.textContent = '默认查看用户' + (dcStandaloneViewerName ? '：' + dcStandaloneViewerName : '…');
+                item.title = '选择默认查看用户；记录范围只保留三榜前 10 和该用户前后 5 名';
+                item.addEventListener('mouseenter', function () { item.style.background = 'var(--hover,#262b35)'; });
+                item.addEventListener('mouseleave', function () { item.style.background = 'transparent'; });
+                item.addEventListener('click', function (ev) { ev.stopPropagation(); dcStandaloneOpenPicker(); });
+                var importEl = menu.querySelector('[data-mi="import"]');
+                if (importEl) menu.insertBefore(item, importEl); else menu.appendChild(item);
+                if (!dcStandaloneViewerName) return;
+                var vid = dcStandaloneFindViewerId();
+                if (vid != null) { window.__dcViewer = { id: vid }; dcViewerAnchored = true; dcViewerDiffAnchored = true; }
+            }
+            setTimeout(function () { installDefaultViewer(); if (!dcStandaloneViewerName) return; var vid = dcStandaloneFindViewerId(); if (vid != null && dcViewerId() !== vid) { window.__dcViewer = { id: vid }; dcViewerAnchored = true; dcViewerDiffAnchored = true; render(lastRenderHistory); } }, 0);
+            setTimeout(function () { installDefaultViewer(); }, 800);
+            setInterval(installDefaultViewer, 1500);
+            render = (function (orig) { return function (h) { var r = orig.apply(this, arguments); return r; }; })(render);
+        })();
 
     var rz;
     window.addEventListener('resize', function () {

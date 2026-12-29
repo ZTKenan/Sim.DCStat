@@ -5,13 +5,13 @@
 // @run-at       document-idle
 // @grant        GM_xmlhttpRequest
 // @connect      cdn.wfsim.app
-// @version      1.78
+// @version      1.79
 // @description  Sim.DCStat · 基于 WFSim 公开贡献者数据的积分统计工具：增速、分差、泳道、积分分布等。读取 https://cdn.wfsim.app/stats/contributors.json
 // ==/UserScript==
 
 // ================= 版本约定 =================
 // 文件名保持不变（避免浏览器内容监听失效、以及被当成另一个脚本重复导入）；
-// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.78
+// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.79
 // ============================================
 
 
@@ -586,7 +586,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
     var showTo = 5;   // dc: 增速类默认展示 1~5 名
     var diffFrom = 1;
     var diffTo = 2;
-    // dc: 浏览器默认查看的用户（模拟登录）。会话在 shim.js；这里只管窗口和排序。
+    // dc: 浏览器默认查看的用户。会话在 shim.js；这里只管窗口和排序。
     var dcViewerAnchored = true;
     var dcViewerDiffAnchored = true;
     var dcRefreshViewerUI = null;
@@ -2464,7 +2464,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         ids.forEach(function (id, i) { people[id].lastRank = i + 1; });
     }
 
-    // ================= dc: 默认查看的用户（浏览器模拟登录） =================
+    // ================= dc: 默认查看的用户 =================
     // shim.js 管会话、弹窗和撤回判断；这里按 window.__dcViewer.id 找具名排名位置。
     // 只看公开具名行；名次用服务端真实的 ra/rw/rm，所以匿名空位照样留空。
     function scopeRankArray(entry) {
@@ -5214,7 +5214,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:4px;';
         leftCol.appendChild(topNamesEl);
 
-        // dc: 当前默认查看的用户（浏览器模拟登录状态）；没有选择时隐藏。
+        // dc: 当前默认查看的用户；没有选择时隐藏。
         var viewerLine = document.createElement('div');
         viewerLine.id = PANEL_ID + '-viewer';
         viewerLine.style.cssText = 'font-size:11px;line-height:1.5;color:var(--accent,#4a9eff);flex:0 0 auto;display:none;white-space:normal;';
@@ -5613,7 +5613,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             if (win) {
                 var scopeLabel = scopeMode === 'week' ? '周榜' : (scopeMode === 'month' ? '月榜' : '总榜');
                 vline.textContent = '默认查看 ' + win.name + ' · 当前' + scopeLabel + '第 ' + win.rank + ' 名 · ' + (dcViewerAnchored ? ('相邻 ' + win.items.length + ' 位具名用户（以我为 0）') : '已手动调整显示范围（仍以我为 0）');
-                vline.title = '浏览器里的模拟登录，不是上游网站的登录态；可在面板菜单里更换或退出。';
+                vline.title = '浏览器里的默认查看设置，不是上游网站的登录态；可在面板菜单里更换或取消。';
                 vline.style.display = '';
             } else if (dcViewerId() != null) {
                 var scopeLabel2 = scopeMode === 'week' ? '周榜' : (scopeMode === 'month' ? '月榜' : '总榜');
@@ -7070,11 +7070,23 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         }
 
         document.getElementById(PANEL_ID + '-x').addEventListener('click', function () {
-            panel.style.display = 'none';
-            var ui2 = loadUI() || {};
-            ui2.closed = true;
-            saveUI(ui2);
-            showReopen();
+            var dcR = panel.getBoundingClientRect();
+            panel.style.transformOrigin = '0 0';
+            panel.style.transition = 'transform .22s ease, opacity .22s ease';
+            panel.style.transform = 'translate(' + Math.max(0, window.innerWidth - dcR.left - 70) + 'px,' + Math.max(0, window.innerHeight - dcR.top - 20) + 'px) scale(.08)';
+            panel.style.opacity = '0';
+            panel.style.pointerEvents = 'none';
+            setTimeout(function () {
+                panel.style.display = 'none';
+                panel.style.transition = '';
+                panel.style.transform = '';
+                panel.style.opacity = '';
+                panel.style.pointerEvents = '';
+                var ui2 = loadUI() || {};
+                ui2.closed = true;
+                saveUI(ui2);
+                showReopen();
+            }, 230);
         });
 
         // 模式切换
@@ -7288,19 +7300,25 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         if (document.getElementById(PANEL_ID + '-reopen')) return;
         var b = document.createElement('button');
         b.id = PANEL_ID + '-reopen';
-        b.textContent = '📈 积分变化图';
+        b.textContent = '数据统计';
+        b.title = '展开 Sim.DCStat 数据统计面板';
         b.style.cssText =
-            'position:fixed;right:14px;bottom:14px;z-index:99999;' +
-            'background:var(--panel3,#12151b);color:var(--text,#e8eaee);border:1px solid var(--accent,#4a9eff);border-radius:8px;' +
-            'padding:6px 12px;font:12px system-ui,sans-serif;cursor:pointer;box-shadow:0 3px 10px rgba(0,0,0,.4)';
+            'position:fixed;right:18px;bottom:calc(74px + env(safe-area-inset-bottom,0px));z-index:61;height:44px;width:90px;padding:0;display:flex;align-items:center;justify-content:center;' +
+            'border:none;border-radius:22px;background:var(--accent,#4a9eff);color:#fff;font:700 14px/1 system-ui,sans-serif;cursor:pointer;' +
+            'box-shadow:0 4px 14px rgba(0,0,0,.18)';
         b.addEventListener('click', function () {
             var p = document.getElementById(PANEL_ID);
-            if (p) p.style.display = '';
             b.remove();
+            if (p) {
+                p.style.display = 'flex';
+                p.style.opacity = '0';
+                p.style.transition = 'opacity .2s ease';
+                requestAnimationFrame(function () { p.style.opacity = '1'; setTimeout(function () { p.style.transition = ''; p.style.opacity = ''; }, 220); });
+                render(lastRenderHistory);
+            }
             var ui = loadUI() || {};
             ui.closed = false;
             saveUI(ui);
-            render(lastRenderHistory);
         });
         document.documentElement.appendChild(b);
     }
@@ -8471,6 +8489,9 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         var history = loadHistory();
         var last = history[history.length - 1];
 
+        var nowPts = top.map(function (r) { return r.pts; });
+        var nowW = top.map(function (r) { return r.week || 0; });
+        var nowR = top.map(function (r) { return r.recent || 0; });
 // dc: 上游偶发返回全 0 榜单（站点抽风）→ 直接丢弃，别写进历史（服务端也有同样的判断）
         var dcAnyPos = false;
         for (var zi = 0; zi < nowPts.length; zi++) { if (nowPts[zi] > 0) { dcAnyPos = true; break; } }
@@ -8478,9 +8499,6 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             console.warn('[WFSim] 上游返回全 0 榜单，本次快照丢弃');
             return;
         }
-        var nowPts = top.map(function (r) { return r.pts; });
-        var nowW = top.map(function (r) { return r.week || 0; });
-        var nowR = top.map(function (r) { return r.recent || 0; });
 
         // ★ 重复快照处理：CDN 约每 10 分钟才更新一次，而轮询可能更密集。
         // 若总榜分数与上一条快照完全相同（典型情况：10 分钟内重复拉取），
@@ -9434,7 +9452,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         render(loadHistory());
     };
 
-    // dc: shim.js 调用的默认查看用户 API（模拟登录）。会话真源在 localStorage，由 shim 管。
+    // dc: shim.js 调用的默认查看用户 API。会话真源在 localStorage，由 shim 管。
     window.__dcViewerApi = {
         setViewer: function (rawId) {
             if (rawId == null) return false;
@@ -9445,7 +9463,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             dcViewerDiffAnchored = true;
             if (lastRenderHistory && lastRenderHistory.length) render(lastRenderHistory);
             else if (dcRefreshViewerUI) dcRefreshViewerUI(lastRenderHistory);
-            // 已认可的在榜具名用户可以暂时在当前榜未上榜；窗口为空也要让模拟登录生效。
+            // 已认可的在榜具名用户可以暂时在当前榜未上榜；窗口为空也要让默认查看生效。
             return dcViewerId() === id && !!(lastRenderHistory && lastRenderHistory.length);
         },
         clearViewer: function () {
@@ -9743,8 +9761,8 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         ctx.rect(padL, padT, plotW, plotH);
         ctx.clip();
         var cur = t0;
-        // 颜色只由“当时生效的引擎类型”决定：蓝=AVX2，橙=官方
-        var kind = evs.length ? (evs[0].kind || 'native') : 'native';
+        // 首条明确记录之前没有可依据的引擎类型，不着色。
+        var kind = null;
         for (var i = 0; i < evs.length; i++) {
             if (evs[i].t <= t0) kind = evs[i].kind || 'native';
             else break;
@@ -9754,7 +9772,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             var evt = Number(ev.t);
             if (!isFinite(evt) || evt > t1) break;
             var at = Math.max(t0, evt);
-            if (at > cur) drawEngineBandFill(ctx, xAt(cur), xAt(at), padT, plotH, kind);
+            if (at > cur && kind) drawEngineBandFill(ctx, xAt(cur), xAt(at), padT, plotH, kind);
             cur = Math.max(cur, at);
             kind = ev.kind || 'native';
         }

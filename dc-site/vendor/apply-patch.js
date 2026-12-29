@@ -1833,6 +1833,8 @@ require('./patch56')({ replace: replace });
 require('./patch57')({ replace: replace });
 // 记录点按钮：泳道/积分分布模式置灰且不可点击（patch58）。
 require('./patch58')({ replace: replace });
+require('./patch59')({ replace: replace, transform: transform });
+require('./patch60')({ replace: replace, transform: transform, standalone: STANDALONE });
 
 const TARGET = STANDALONE ? OUT_STANDALONE : OUT;
 fs.writeFileSync(TARGET, code, 'utf8');

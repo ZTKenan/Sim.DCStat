@@ -1241,8 +1241,8 @@ const server = http.createServer(async (req, res) => {
         }
         if (url === '/api/owner/publish' && method === 'POST') {
             if (!requestIsSecure(req)) return sendJson(res, 403, { ok: false, error: 'https_required' });
-            await readJsonSmall(req);
-            const out = await ownerData.publish(req.headers.authorization);
+            const b = await readJsonSmall(req);
+            const out = await ownerData.publish(req.headers.authorization, { anonymousDisplay: (b && typeof b.anonymousDisplay === 'boolean') ? b.anonymousDisplay : undefined });
             if (out.body && out.body.info) touchHistory();
             return sendJson(res, out.status, out.body);
         }

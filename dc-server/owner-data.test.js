@@ -66,10 +66,10 @@ test('a manage capability can withdraw or unpublish after the official token is 
     assert.equal(fs.readFileSync(file, 'utf8').includes(imp.body.info.id), false);
     assert.equal((await store.withdraw(undefined, 'wrong')).status, 401);
 });
-test('anonymous import is keyed only by a hash of the token and is labelled 未具名 when public', async () => {
+test('anonymous import is keyed only by a hash of the token and is labelled 匿名 when public', async () => {
     const nowRef = {t:NOW0}; const {store} = make({'/api/v1/me': {status:200, body:{ok:true, sub:'anon-subject-1', username:'alice', display_name:null, named:false, profile:null}}}, nowRef);
     const r = await store.importData('Bearer ' + TOKEN);
-    assert.equal(r.status, 200); assert.equal(r.body.info.named, false); assert.equal(r.body.info.label, '未具名');
+    assert.equal(r.status, 200); assert.equal(r.body.info.named, false); assert.equal(r.body.info.label, '匿名');
     await store.publish('Bearer ' + TOKEN);
     assert.equal(store.listPublic()[0].name, undefined); assert.equal(store.listPublic()[0].named, false);
     assert.equal(fs.readFileSync(store._file, 'utf8').includes(TOKEN), false);
@@ -199,4 +199,17 @@ test('records from one account cannot be managed by another account', async () =
     const other = await store.unpublish(undefined, 'wfsim_dc_owner_not-the-token');
     assert.equal(other.status, 401);
     assert.equal(store.listPublic().length, 1);
+});
+
+test('a named owner can publish under anonymous display, and a background refresh keeps that choice', async () => {
+    const nowRef = {t:NOW0}; const {file, store} = make({}, nowRef);
+    const pub = await store.publish('Bearer ' + TOKEN, {anonymousDisplay:true});
+    assert.equal(pub.status, 200); assert.equal(pub.body.info.visible, true); assert.equal(pub.body.info.named, true); assert.equal(pub.body.info.anonymousDisplay, true);
+    let row = store.listPublic()[0]; assert.equal(row.named, true); assert.equal(row.anonymousDisplay, true); assert.equal(row.label, 'Alice');
+    const refreshed = await store.publish('Bearer ' + TOKEN, {});
+    assert.equal(refreshed.body.info.anonymousDisplay, true, 'omitted option preserves the stored anonymous choice');
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).owners[0].anonymousDisplay, true);
+    const namedAgain = await store.publish('Bearer ' + TOKEN, {anonymousDisplay:false});
+    assert.equal(namedAgain.body.info.anonymousDisplay, false, 'owner can switch back to named display');
+    assert.equal(store.listPublic()[0].anonymousDisplay, false);
 });
