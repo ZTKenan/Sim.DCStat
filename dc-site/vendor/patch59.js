@@ -60,4 +60,55 @@ module.exports = function (api) {
         "            'position:fixed;right:18px;bottom:calc(74px + env(safe-area-inset-bottom,0px));z-index:61;height:44px;width:90px;padding:0;display:flex;align-items:center;justify-content:center;' +\n            'border:none;border-radius:22px;background:var(--accent,#4a9eff);color:#fff;font:700 14px/1 system-ui,sans-serif;cursor:pointer;' +",
         'reopen button same size as nona fab'
     );
+
+    // 可见文案统一：上游 → WFSim，技术词换成用户能看懂的表达（仅改会显示在界面上的文字）。
+    replace(
+        "                ctx.fillText(native ? 'native' : '上游', 0, 0);",
+        "                ctx.fillText(native ? 'native' : 'WFSim', 0, 0);",
+        'copy: engine band label WFSim'
+    );
+    replace(
+        "        if (engineInfo.fallback) return \"引擎 上游\" + up + \" · native 未就绪\";",
+        "        if (engineInfo.fallback) return \"引擎 WFSim\" + up + \" · native 未就绪\";",
+        'copy: engine fallback label'
+    );
+    replace(
+        "        return up ? \"引擎 上游\" + up : \"\";",
+        "        return up ? \"引擎 WFSim\" + up : \"\";",
+        'copy: engine version label'
+    );
+    replace(
+        "btn.title = '当前 #' + val + (nm ? ' ' + nm : '') + ' · 点击选择当前榜单的具名用户；滚轮或左右拖动可调节名次';",
+        "btn.title = '当前 #' + val + (nm ? ' ' + nm : '') + ' · 点击选择当前榜单的用户；滚轮或左右拖动可调节名次';",
+        'copy: rank picker title'
+    );
+    replace(
+        "vline.textContent = '默认查看 ' + win.name + ' · 当前' + scopeLabel + '第 ' + win.rank + ' 名 · ' + (dcViewerAnchored ? ('相邻 ' + win.items.length + ' 位具名用户（以我为 0）') : '已手动调整显示范围（仍以我为 0）');",
+        "vline.textContent = '默认查看 ' + win.name + ' · 当前' + scopeLabel + '第 ' + win.rank + ' 名 · ' + (dcViewerAnchored ? ('相邻 ' + win.items.length + ' 位用户（以我为 0）') : '已手动调整显示范围（仍以我为 0）');",
+        'copy: viewer info line'
+    );
+    replace(
+        "vline.title = '浏览器里的默认查看设置，不是上游网站的登录态；可在面板菜单里更换或取消。';",
+        "vline.title = '浏览器里的默认查看设置，不是 WFSim 网站的登录态；可在面板菜单里更换或取消。';",
+        'copy: viewer title'
+    );
+    replace(
+        "                var na = ld.idA != null ? dcNameForId(ld.idA, '') : '匿名（未公开具名）';\n                var nb = ld.idB != null ? dcNameForId(ld.idB, '') : '匿名（未公开具名）';",
+        "                var na = ld.idA != null ? dcNameForId(ld.idA, '') : '匿名（未公开用户名）';\n                var nb = ld.idB != null ? dcNameForId(ld.idB, '') : '匿名（未公开用户名）';",
+        'copy: diff anonymous labels'
+    );
+    replace(
+        "                '<span>暂无分差数据：所选的具名锚点未在当前榜公开。</span>';",
+        "                '<span>暂无分差数据：所选用户未在当前榜公开。</span>';",
+        'copy: diff anchor empty'
+    );
+    replace(
+        "            '<br>上游榜单数据约每 10 分钟更新一次。' +",
+        "            '<br>WFSim 榜单数据约每 10 分钟更新一次。' +",
+        'copy: about refresh cadence'
+    );
+    transform(function (code) {
+        return code
+            .replace(/相邻 ('?\s*\+?\s*win\.items\.length\s*\+?\s*'?)\s*位具名用户/g, '相邻 $1 位用户');
+    }, 'copy: vendor remaining 具名 visible strings');
 };

@@ -41,3 +41,16 @@ test('a named owner without anonymousDisplay still projects the named curve', ()
     const last = ph.project([],0).pop();
     assert.equal(state.names[last.i[0]], 'Alice'); assert.equal(ph.members([])[0].name, 'Alice');
 });
+
+test('hourly points after the last snapshot keep every public member and name', () => {
+    let rows = [owner({hours:[{hour:'2026-10-09T00',points:100},{hour:'2026-10-09T01',points:50},{hour:'2026-10-09T02',points:25}], officialPoints:175})];
+    const {ph, state} = make(() => rows);
+    state.profiles['p:profile-alice'] = 1;
+    const base = [{t: Date.parse('2026-10-09T01:30:00Z'), i:[1, 2], p:[150, 999], w:[1, 2], r:[1, 2]}];
+    state.names[1] = 'Alice'; state.names[2] = 'Bob';
+    const out = ph.project(base, 0), last = out[out.length - 1];
+    assert.ok(out.length > 1);
+    assert.deepEqual(last.i, [1, 2], 'the synthetic tail keeps both members');
+    assert.equal(last.p[0], 175); assert.equal(last.p[1], 999);
+    assert.equal(last.w[1], 2);
+});

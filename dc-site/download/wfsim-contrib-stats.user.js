@@ -157,7 +157,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         if (dcReadAuto) return;
         if (rd.curve === false) dcReadCurve = false;
         if (typeof rd.windowH === 'number' && isFinite(rd.windowH)) {
-            rateSmoothWindowH = Math.max(0, Math.min(12, rd.windowH));
+            rateSmoothWindowH = Math.max(0, Math.min(24, rd.windowH));
         }
         if (typeof rd.ruleMix === 'number' && isFinite(rd.ruleMix)) {
             rateSmoothRuleMix = Math.max(0, Math.min(1, rd.ruleMix));
@@ -201,9 +201,9 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         var spanFactor = Math.max(0.35, Math.min(1, (spanH - 2) / 30));
         // 0..20 的每一档都拉开容差；顶档在长时间选区内到达单项滑块允许的 40% 上限。
         var tol = Math.min(0.40, 0.20 * Math.pow(u, 1.05) * spanFactor);
-        var baseWin = 0.5 + 11.5 * Math.pow(u, 1.25);
-        var cap = Math.max(0.5, spanH * 0.20);
-        var winH = Math.max(0.5, Math.min(12, baseWin, cap));
+        var baseWin = 0.5 + 23.5 * Math.pow(u, 1.15);
+        var cap = Math.max(0.5, spanH * 0.35);
+        var winH = Math.max(0.5, Math.min(24, baseWin, cap));
         // Below the default the window looks both ways; as the slider reaches
         // stronger settings the blend leans toward later confirmations without a switch point.
         var ruleMix = Math.max(0, Math.min(1, (u - 0.4) / 0.5));
@@ -234,7 +234,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
     //   实际跳几帧按真实采样间隔换算：官方每小时采样时 10~60 分钟都用每个快照，
     //   70 分钟起每 2 个快照取后一个。
     var DC_COMPUTE_STEP_KEY = 'wfsim-hist-compute-step-v1';
-    var DC_COMPUTE_STEP_MAX = 120;   // 上限120分钟：只影响前端参与计算的采样密度，不改原始历史
+    var DC_COMPUTE_STEP_MAX = 240;   // 上限120分钟：只影响前端参与计算的采样密度，不改原始历史
     var dcComputeStepMin = 10;
     try {
         var _dcCs0 = parseInt(localStorage.getItem(DC_COMPUTE_STEP_KEY), 10);
@@ -1490,27 +1490,34 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
     function dcReadSoftenRun(run, tolPx) {
         var n = run.length;
         if (n < 3 || !(tolPx > 0)) return run;
-        var windowMs = Math.max(0, Math.min(12, rateSmoothWindowH)) * 3600e3;
+        var windowMs = Math.max(0, Math.min(24, rateSmoothWindowH)) * 3600e3;
         var half = windowMs / 2;
         if (!(half > 0)) return run;
-        var rangeSigma = Math.max(1.5, tolPx * 0.75);
-        var out = new Array(n);
-        var lo = 0, hi = 0;
-        for (var i = 0; i < n; i++) {
-            var ti = run[i].t, yi = run[i].y, num = 0, den = 0;
-            while (lo < n && run[lo].t < ti - half) lo++;
-            if (hi < lo) hi = lo;
-            while (hi < n && run[hi].t <= ti + half) hi++;
-            for (var j = lo; j < hi; j++) {
-                var ws = 1 - Math.abs(run[j].t - ti) / half;
-                var dy = (run[j].y - yi) / rangeSigma;
-                var w = ws * ws * Math.exp(-dy * dy);
-                num += run[j].y * w;
-                den += w;
+        // 两遍时间域平滑：随着容差和窗口拉大，更宽的横向权重压过局部起伏；
+        // 纵向权重放宽，避免保边核把锯齿原样留下。
+        var rangeSigma = Math.max(2.5, tolPx * 1.25 + 2);
+        var src = run, out = run;
+        var passes = tolPx >= 8 ? 2 : 1;
+        for (var pass = 0; pass < passes; pass++) {
+            out = new Array(n);
+            var lo = 0, hi = 0;
+            for (var i = 0; i < n; i++) {
+                var ti = src[i].t, yi = src[i].y, num = 0, den = 0;
+                while (lo < n && src[lo].t < ti - half) lo++;
+                if (hi < lo) hi = lo;
+                while (hi < n && src[hi].t <= ti + half) hi++;
+                for (var j = lo; j < hi; j++) {
+                    var ws = 1 - Math.abs(src[j].t - ti) / half;
+                    var dy = (src[j].y - yi) / rangeSigma;
+                    var w = ws * ws * Math.exp(-dy * dy * 0.5);
+                    num += src[j].y * w;
+                    den += w;
+                }
+                out[i] = {
+                    x: src[i].x, y: den > 0 ? num / den : yi, t: src[i].t, raw: src[i].raw, edge: src[i].edge
+                };
             }
-            out[i] = {
-                x: run[i].x, y: den > 0 ? num / den : yi, t: run[i].t, raw: run[i].raw, edge: run[i].edge
-            };
+            src = out;
         }
         return out;
     }
@@ -1870,7 +1877,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 ctx.font = '8px system-ui, sans-serif';
                 ctx.textAlign = 'left';
                 ctx.textBaseline = 'middle';
-                ctx.fillText(native ? 'native' : '上游', 0, 0);
+                ctx.fillText(native ? 'native' : 'WFSim', 0, 0);
                 ctx.restore();
                 lastLabelX = x;
             }
@@ -1882,9 +1889,9 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         if (!engineInfo) return "";
         var up = engineInfo.upstream ? String(engineInfo.upstream.engine || "").slice(0, 4) : "";
         var nat = engineInfo.native ? String(engineInfo.native.engine || "").slice(0, 4) : "";
-        if (engineInfo.fallback) return "引擎 上游" + up + " · native 未就绪";
+        if (engineInfo.fallback) return "引擎 WFSim" + up + " · native 未就绪";
         if (nat) return "引擎 " + nat + " · native 就绪";
-        return up ? "引擎 上游" + up : "";
+        return up ? "引擎 WFSim" + up : "";
     }
     // dc: 匿名用户图像最多只保留当前 UTC 日：旧版跨天合并过的匿名 id 可能有更早的点，
     //     渲染前把非当前 UTC 日的匿名点置空（返回浅拷贝，不改动 lastRenderHistory）。
@@ -2785,7 +2792,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 // ★ 平滑窗口由图像平滑总控 / 逐项滑块给到小时数；相邻两段折成样本后按三角核的平方加权。
                 //   时间轴纯线性，只有最新一条取原始相邻差值；0 小时则整条线都不做时间平滑。
                 var SMOOTH_OFF = !(rateSmoothWindowH > 0);
-                var SMOOTH_WIN_MS = Math.max(0, Math.min(12, rateSmoothWindowH)) * 3600e3;
+                var SMOOTH_WIN_MS = Math.max(0, Math.min(24, rateSmoothWindowH)) * 3600e3;
                 // 对称：前后各占一半；向后看：前面最多 30 分钟（小窗口取 1/4）。
                 // 总滑块在这两端之间连续配比（对称 → 联动 → 向后），不会在某个窗口长度突然改规则。
                 var symPast = SMOOTH_WIN_MS / 2;
@@ -5483,7 +5490,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                     var rows = rowsNow(); var nm = '';
                     for (var k = 0; k < rows.length; k++) if (Number(rows[k].rank) === Number(val)) { nm = rows[k].name; break; }
                     btn.textContent = '#' + val + (nm ? ' ' + nm : '') + ' ▾';
-                    btn.title = '当前 #' + val + (nm ? ' ' + nm : '') + ' · 点击选择当前榜单的具名用户；滚轮或左右拖动可调节名次';
+                    btn.title = '当前 #' + val + (nm ? ' ' + nm : '') + ' · 点击选择当前榜单的用户；滚轮或左右拖动可调节名次';
                     btn.setAttribute('aria-label', labelText + '：#' + val + (nm ? ' ' + nm : ''));
                     if (p.open) { buildMenu(p); scrollSelected(p); }
                 };
@@ -5629,8 +5636,8 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             if (!vline) return;
             if (win) {
                 var scopeLabel = scopeMode === 'week' ? '周榜' : (scopeMode === 'month' ? '月榜' : '总榜');
-                vline.textContent = '默认查看 ' + win.name + ' · 当前' + scopeLabel + '第 ' + win.rank + ' 名 · ' + (dcViewerAnchored ? ('相邻 ' + win.items.length + ' 位具名用户（以我为 0）') : '已手动调整显示范围（仍以我为 0）');
-                vline.title = '浏览器里的默认查看设置，不是上游网站的登录态；可在面板菜单里更换或取消。';
+                vline.textContent = '默认查看 ' + win.name + ' · 当前' + scopeLabel + '第 ' + win.rank + ' 名 · ' + (dcViewerAnchored ? ('相邻 ' + win.items.length + ' 位用户（以我为 0）') : '已手动调整显示范围（仍以我为 0）');
+                vline.title = '浏览器里的默认查看设置，不是 WFSim 网站的登录态；可在面板菜单里更换或取消。';
                 vline.style.display = '';
             } else if (dcViewerId() != null) {
                 var scopeLabel2 = scopeMode === 'week' ? '周榜' : (scopeMode === 'month' ? '月榜' : '总榜');
@@ -5865,7 +5872,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         smoothRow.innerHTML =
             '<span id="' + PANEL_ID + '-smoothwinwrap" style="display:inline-flex;align-items:center;gap:4px">' +
             '<span>平滑窗口</span>' +
-            '<input type="range" id="' + PANEL_ID + '-slider-rate-window-input" min="0" max="12" step="0.1" value="' + rateSmoothWindowH + '" style="width:80px">' +
+            '<input type="range" id="' + PANEL_ID + '-slider-rate-window-input" min="0" max="24" step="0.1" value="' + rateSmoothWindowH + '" style="width:80px">' +
             '<b id="' + PANEL_ID + '-slider-rate-window-val" style="color:var(--text,#e8eaee);display:inline-block;flex:0 0 36px;width:36px;text-align:left">' + (rateSmoothWindowH > 0 ? rateSmoothWindowH + 'h' : '关闭') + '</b>' +
             '</span>';
         var rateRuleBtn = mkBtn('规则：' + dcReadRuleLabel(),
@@ -8003,7 +8010,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             '历史超过上限时会自动分桶压缩。每一行写 <b style="color:var(--text,#e8eaee)">小时,分钟</b>：' +
             '比该小时数更早的数据，采样间隔劣化成该分钟数。用 <b style="color:var(--text,#e8eaee)">;</b> 分隔多行，' +
             '小时可以写 <b style="color:var(--text,#e8eaee)">3*24</b> 这样的算式。第一行之前的数据原样保留。' +
-            '<br>上游榜单数据约每 10 分钟更新一次。' +
+            '<br>WFSim 榜单数据约每 10 分钟更新一次。' +
             '<br><b style="color:var(--text,#e8eaee)">这里的规则只用于历史抽稀，不会改变服务端每 10 分钟保存一次的原始快照</b>；想让曲线按更长时间间隔计算去抖，请用面板底部的「绘图采样间隔」滑块。' +
             '</div>' +
             '<div style="flex:0 0 auto;padding:0 10px 6px;">' +
@@ -8254,11 +8261,11 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                     '<span>近1小时: <b style="color:' + colorChange + '">' + changeStr + '</b></span>';
             } else if (lastDiffAnchor) {
                 var ld = lastDiffAnchor;
-                var na = ld.idA != null ? dcNameForId(ld.idA, '') : '匿名（未公开具名）';
-                var nb = ld.idB != null ? dcNameForId(ld.idB, '') : '匿名（未公开具名）';
+                var na = ld.idA != null ? dcNameForId(ld.idA, '') : '匿名（未公开用户名）';
+                var nb = ld.idB != null ? dcNameForId(ld.idB, '') : '匿名（未公开用户名）';
                 legend.innerHTML =
                     '<span style="font-weight:600; color:var(--text,#e8eaee);">' + dcEscHtml(na) + '（第' + ld.a + '名） − ' + dcEscHtml(nb) + '（第' + ld.b + '名）</span>' +
-                    '<span>暂无分差数据：所选的具名锚点未在当前榜公开。</span>';
+                    '<span>暂无分差数据：所选用户未在当前榜公开。</span>';
             } else {
                 legend.innerHTML = '';
             }
@@ -10020,7 +10027,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                 dlg.style.cssText = 'position:fixed;inset:0;z-index:100003;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px';
                 var box = document.createElement('div'); box.style.cssText = 'width:min(420px,100%);max-height:min(520px,86vh);overflow:auto;background:var(--panel3,#12151b);color:var(--text,#e8eaee);border:1px solid var(--line-strong,#2c323d);border-radius:12px;padding:14px;font:13px/1.5 system-ui,sans-serif';
                 box.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px"><b>默认显示的用户</b><button type="button" data-dc-close style="background:none;border:0;color:var(--text-2,#a6adbb);font-size:18px;cursor:pointer">×</button></div>' +
-                    '<p style="margin:0 0 8px;color:var(--text-2,#a6adbb);font-size:11.5px">选一位公开具名贡献者。记录范围只保留三榜前 10 以及此人在各榜前后 5 名；不选时只看默认范围。</p>' +
+                    '<p style="margin:0 0 8px;color:var(--text-2,#a6adbb);font-size:11.5px">选一位公开了用户名的贡献者。记录范围只保留三榜前 10 以及此人在各榜前后 5 名；不选时只看默认范围。</p>' +
                     '<input id="dc-standalone-viewer-search" type="search" placeholder="输入用户名" style="width:100%;box-sizing:border-box;padding:7px 9px;border-radius:8px;border:1px solid var(--line,#2c323d);background:var(--panel2,#171a21);color:var(--text,#e8eaee);font:12px system-ui">' +
                     '<div id="dc-standalone-viewer-list" style="margin-top:8px"></div>' +
                     '<div style="margin-top:8px;text-align:right"><button type="button" id="dc-standalone-viewer-clear" style="background:none;border:1px solid var(--line,#2c323d);color:var(--text-2,#a6adbb);border-radius:8px;padding:5px 9px;cursor:pointer;font:12px system-ui">取消默认查看</button></div>';
@@ -10034,7 +10041,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                     list.innerHTML = rows.length ? rows.map(function (r) {
                         var cur = dcStandaloneKeyFor(r.name) === dcStandaloneKeyFor(dcStandaloneViewerName);
                         return '<button type="button" data-dc-pick="' + encodeURIComponent(r.name) + '" style="display:flex;justify-content:space-between;gap:8px;width:100%;text-align:left;padding:6px 8px;margin:2px 0;border:1px solid ' + (cur ? 'var(--accent,#4a9eff)' : 'transparent') + ';border-radius:7px;background:var(--panel2,#171a21);color:var(--text,#e8eaee);cursor:pointer;font:12px system-ui"><span>' + dcEscHtml(r.name) + '</span><span style="color:var(--text-2,#a6adbb)">' + fmtAxis(r.points) + '</span></button>';
-                    }).join('') : '<div style="padding:8px;color:var(--muted,#8b93a3);font-size:12px">当前榜单里没有匹配的公开具名用户。</div>';
+                    }).join('') : '<div style="padding:8px;color:var(--muted,#8b93a3);font-size:12px">当前榜单里没有匹配的公开用户。</div>';
                 }
                 function choose(name) {
                     dcStandaloneViewerName = name || '';

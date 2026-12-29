@@ -69,7 +69,16 @@ function createPublicHistory(state, store) {
         const cutoff = days > 0 ? Date.now() - days * 86400e3 : 0;
         const byT = new Map(out.map(e => [e.t, e]));
         const baseFirst = out.length ? out[0].t : Infinity, baseLast = out.length ? out[out.length - 1].t : -Infinity;
-        function ensure(t) { let e = byT.get(t); if (!e) { e = { t, i: [], p: [] }; byT.set(t, e); out.push(e); } return e; }
+        const firstSnap = out.length ? out[0] : null, lastSnap = out.length ? out[out.length - 1] : null;
+        function cloneSnapshot(e, t) {
+            const o = { t, i: e.i.slice(), p: e.p.slice() };
+            for (const k of ['w','r','ra','rw','rm','x','xw','xr','nf','g','h','hr','ha','hd']) if (Array.isArray(e[k])) o[k] = e[k].slice();
+            return o;
+        }
+        // A synthetic hourly point outside the snapshot range must keep the full public
+        // membership of the nearest real snapshot, otherwise the newest entry would
+        // list only the published owner and hide every other username from clients.
+        function ensure(t) { let e = byT.get(t); if (!e) { const src = t < baseFirst ? firstSnap : lastSnap; e = src ? cloneSnapshot(src, t) : { t, i: [], p: [] }; byT.set(t, e); out.push(e); } return e; }
         function put(e, id, p) { const k = e.i.indexOf(id); if (k >= 0) e.p[k] = p; else { e.i.push(id); e.p.push(p); } }
         for (const v of viewItems) {
             // Incremental merge: keep the auto-recorded snapshot values and only fill
@@ -84,7 +93,9 @@ function createPublicHistory(state, store) {
                 // Existing snapshots already receive the interpolated hourly value above;
                 // only synthesize hourly points before the first or after the last snapshot.
                 if (t >= baseFirst && t <= baseLast) continue;
-                const e = ensure(t); if (Array.isArray(e.i) && e.i.indexOf(v.id) >= 0) continue; put(e, v.id, o.value);
+                const fresh = !byT.has(t), e = ensure(t), at = e.i.indexOf(v.id);
+                if (at >= 0) { if (fresh) e.p[at] = o.value; continue; }
+                put(e, v.id, o.value);
             }
         }
         for (const e of out) { if (e.i.includes(undefined) || e.i.length !== e.p.length) throw new Error('invalid snapshot projection'); }
