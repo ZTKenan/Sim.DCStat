@@ -1,12 +1,12 @@
 // ==UserScript==
-// @name         WFSim 贡献者积分统计
+// @name         Sim.DCStat 贡献者积分统计
 // @namespace    wfsim-diff
 // @match        https://wfsim.app/contributors
 // @run-at       document-idle
 // @grant        GM_xmlhttpRequest
 // @connect      cdn.wfsim.app
 // @version      1.78
-// @description  贡献者积分统计，包含增速、分差等维度。轮询官方接口https://cdn.wfsim.app/stats/contributors.json获取数据
+// @description  Sim.DCStat · 基于 WFSim 公开贡献者数据的积分统计工具：增速、分差、泳道、积分分布等。读取 https://cdn.wfsim.app/stats/contributors.json
 // ==/UserScript==
 
 // ================= 版本约定 =================
@@ -801,7 +801,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 r.rematched = true;
                 r.lost = false;
                 changed = true;
-                console.log('[WFSim] 备注已重新匹配: "' + r.text + '" → 第' + r.rank + '名 ' + r.name);
+                console.log('[Sim.DCStat] 备注已重新匹配: "' + r.text + '" → 第' + r.rank + '名 ' + r.name);
             } else {
                 r.lost = true;
             }
@@ -1933,7 +1933,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         // ★ dc: 窄屏（手机）把左右留白收紧，绘图区尽量铺满，别浪费横向空间
         var dcNarrow = W < 600;
         var padL = dcNarrow ? 38 : 52, padR = dcNarrow ? 6 : 20, padB = (viewMode === 'activity') ? 30 : 22;
-        var padT = (viewMode === 'pie' || viewMode === 'bars') ? 46 : (viewMode === 'activity' ? 24 : 16);
+        var padT = (viewMode === 'pie') ? 64 : (viewMode === 'bars' ? 46 : (viewMode === 'activity' ? 24 : 16));
         if (viewMode === 'rate') padT += 14;   // dc: 顶部留一条给峰值数字
         var plotW = W - padL - padR;
         history = dcThinByComputeStep(history);   // dc: 按底部「绘图采样间隔」滑块抽稀参与计算的历史（默认10分钟=不抽）；只影响前端，不改服务端原始快照
@@ -4185,16 +4185,20 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         var dcColorKeyNow = String(scopeMode) + ':' + String(dcColorAnchor == null ? 'none' : dcColorAnchor);
         if (!dcBarsColorCache || dcBarsColorKey !== dcColorKeyNow) {
             var dcRefMax = 0, dcRefMin = Infinity;
-            stats.forEach(function (ss) {
-                var rr = ss.arr || [], prev = null;
-                for (var ri = 0; ri < rr.length; ri++) {
-                    if (rr[ri].t < t0 || rr[ri].t > t1) continue;
-                    if (prev && rr[ri].t > prev.t) {
-                        var rvv = Math.max(0, (rr[ri].v - prev.v) / ((rr[ri].t - prev.t) / 3600e3));
+            // 颜色基准只取一次：优先当前点击选中的行（名次）；否则取当前默认用户（id）；仍没有才取所有可见行。
+            var sourceRows = [];
+            if (ptsPickRank != null) sourceRows = stats.filter(function (ss) { return ss.rank === ptsPickRank; });
+            else if (dcViewerId() != null) sourceRows = stats.filter(function (ss) { return ss.id === dcViewerId(); });
+            if (!sourceRows.length) sourceRows = stats;
+            sourceRows.forEach(function (ss) {
+                var rr = ss.arr || [];
+                for (var ri = 1; ri < rr.length; ri++) {
+                    if (rr[ri].t < cutT) continue;
+                    if (rr[ri].t > rr[ri - 1].t) {
+                        var rvv = Math.max(0, (rr[ri].v - rr[ri - 1].v) / ((rr[ri].t - rr[ri - 1].t) / 3600e3));
                         if (rvv > dcRefMax) dcRefMax = rvv;
                         if (rvv > 0 && rvv < dcRefMin) dcRefMin = rvv;
                     }
-                    prev = rr[ri];
                 }
             });
             if (!(dcRefMax > 0)) dcRefMax = 1;
@@ -4279,31 +4283,11 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             var isPicked = ptsPickRank === s.rank;
             var isHover = ptsHoverRank === s.rank;
 
-            // 整行悬停/选中的淡色矩形（有效点击范围 = 整行左右到底）
-            if (isPicked) ctx.fillStyle = dcCv('cell-picked');
-            else if (isHover) ctx.fillStyle = dcCv('cell-hover');
-            if (isPicked || isHover) ctx.fillRect(padL, padT + r * rowH, plotW, rowH);
+            var cellPts = [];
 
             var barH = Math.max(2, Math.min(rowH - 3, rowH * 0.5));
 
-            // ★ 对数模式下限制单根柱的跨度：两端最多相差 MAX_DECADES 个数量级。
-            //   否则「从 0 开始」的用户会画成一条横贯全图的超长柱，
-            //   看起来比真正增长量更大的头部用户还长，误导性很强。
-            var MAX_DECADES = 2;
             var visStart = s.start, visEnd = s.end, clipped = false;
-            if (ptsBarLog) {
-                var hiV = Math.max(s.start, s.end);
-                var loV = Math.min(s.start, s.end);
-                if (hiV > 0) {
-                    var floorV = hiV / Math.pow(10, MAX_DECADES);
-                    if (loV < floorV) {
-                        loV = floorV;
-                        clipped = true;
-                        if (s.end >= s.start) { visStart = loV; visEnd = hiV; }
-                        else { visStart = hiV; visEnd = loV; }
-                    }
-                }
-            }
             var x1 = xAtVal(visStart);
             var x2 = xAtVal(visEnd);
             var left = Math.min(x1, x2);
@@ -4318,42 +4302,15 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             if (label.length > 16) label = label.slice(0, 15) + '…';
             ctx.fillText(label, barL - 6, cy);
 
-            // 泳道：整行一条淡底，区间按增速上色（蓝 → 橙）
-            var dcRate = dcSpanH > 0 ? Math.max(0, (s.end - s.start) / dcSpanH) : 0;
-            var dcT = dcRateMax > 0 ? Math.log1p(dcRate) / Math.log1p(dcRateMax) : 0;
-            var dcHue = Math.round(212 - 192 * dcT);
-            ctx.save();
-            ctx.globalAlpha = isPicked ? 0.55 : (isHover ? 0.42 : 0.22);
-            ctx.fillStyle = dcCv('grid');
-            ctx.beginPath();
-            if (dcRound) ctx.roundRect(padL, padT + r * rowH + 1, plotW, Math.max(2, rowH - 2), Math.min(5, rowH / 3)); else ctx.rect(padL, padT + r * rowH + 1, plotW, Math.max(2, rowH - 2));
-            ctx.fill();
-            ctx.restore();
-            // 逐格颜色已在上面绘制；无采样点时保留一条中性底条。
-            if (!cellPts || cellPts.length < 2) {
-                ctx.fillStyle = 'hsla(52,78%,52%,' + (isPicked ? '0.8' : '0.55') + ')';
-                ctx.beginPath();
-                if (dcRound) ctx.roundRect(left, cy - barH / 2, w, barH, Math.min(barH / 2, 6)); else ctx.rect(left, cy - barH / 2, w, barH);
-                ctx.fill();
-            }
-            if (isPicked) { ctx.strokeStyle = dcCv('text'); ctx.lineWidth = 1.2; ctx.stroke(); }
+            // 选中描边在逐格色块完成后绘制，避免被色块覆盖或残缺。
 
-            // 被截断的左端画一个小三角，提示「实际起点比这更靠左」
-            if (clipped) {
-                ctx.fillStyle = isPicked ? dcCv('text') : dcCv('accent-90');
-                ctx.beginPath();
-                ctx.moveTo(left - 4.5, cy);
-                ctx.lineTo(left + 1, cy - 3.5);
-                ctx.lineTo(left + 1, cy + 3.5);
-                ctx.closePath();
-                ctx.fill();
-            }
-
-            // dc: 竖线之间按逐段速度逐格上色；颜色由当前榜单/选中用户建立的一次性标尺决定。
-            var cellPts = [];
-            for (var ci = 0; ci < samples.length; ci++) {
-                var cvv = valAt(s.arr, samples[ci]);
-                if (cvv != null) cellPts.push({ t: samples[ci], v: cvv });
+            // dc: 竖线之间按逐段速度逐格上色，头尾严格按时间选区裁剪。
+            var cellBoundary = [t0].concat(samples.filter(function (st) { return st > t0 && st < t1; }), [t1]);
+            for (var ci = 0; ci < cellBoundary.length; ci++) {
+                var cvv = valAt(s.arr, cellBoundary[ci]);
+                // 选区最左早于首条记录/榜单起点时，补用首条有记录的值，避免第一格被跳过。
+                if (cvv == null) cvv = firstAfterCut(s.arr);
+                if (cvv != null) cellPts.push({ t: cellBoundary[ci], v: cvv, edge: ci === 0 || ci === cellBoundary.length - 1 });
             }
             if (cellPts.length > 1) {
                 var cmin = dcBarsColorCache ? dcBarsColorCache.min : 0.01;
@@ -4377,6 +4334,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 }
             }
 
+            if (isPicked) { ctx.strokeStyle = dcCv('text'); ctx.lineWidth = 1.2; ctx.beginPath(); if (dcRound) ctx.roundRect(left, cy - barH / 2, w, barH, Math.min(barH / 2, 6)); else ctx.rect(left, cy - barH / 2, w, barH); ctx.stroke(); }
             // 右端数值
             ctx.font = '9px system-ui, sans-serif';
             ctx.fillStyle = dcCv('text-2');
@@ -4461,8 +4419,8 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         for (var ts = dcur.getTime(); ts <= t1; ts += stepH * 3600e3) {
             if (ts >= t0) samples.push(ts);
         }
-        if (!samples.length || samples[samples.length - 1] < t1 - 60e3) samples.push(t1);
-        if (samples.length < 2) samples.push(t1);
+        // 后续格子绘制会自动补上 t0/t1 边界，这里不把 t1 当成采样点。
+        if (!samples.length) samples.push(t0);
         return samples;
     }
 
@@ -5320,9 +5278,9 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             rpStyle.id = 'dc-rank-picker-style';
             rpStyle.textContent = [
                 '.dc-rpwrap{position:relative;display:inline-block;vertical-align:middle}',
-                '.dc-rpbtn{display:inline-block;max-width:190px;padding:2px 8px;border:1px solid var(--line,#2c323d);border-radius:6px;background:var(--panel2,#1e222b);color:var(--text,#e8eaee);font:inherit;font-size:11px;line-height:1.45;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle}',
+                '.dc-rpbtn{display:inline-block;max-width:190px;padding:2px 8px;border:1px solid var(--line,#2c323d);border-radius:6px;background:var(--panel2,#1e222b);color:var(--text,#e8eaee);font:inherit;font-size:11px;line-height:1.45;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;vertical-align:middle;touch-action:none;user-select:none}',
                 '.dc-rpbtn:hover{border-color:var(--accent,#4a9eff)}',
-                '.dc-rpmenu{position:absolute;left:0;top:calc(100% + 3px);z-index:10001;min-width:190px;max-width:min(310px,80vw);max-height:236px;overflow-y:auto;padding:3px;background:var(--surface,#171a21);border:1px solid var(--line-strong,#2c323d);border-radius:7px;box-shadow:0 10px 28px rgba(0,0,0,.45);scrollbar-width:thin}',
+                '.dc-rpmenu{position:absolute;left:0;top:calc(100% + 3px);z-index:10001;min-width:190px;max-width:min(310px,80vw);max-height:236px;overflow-y:auto;overflow-x:hidden;padding:3px;background:var(--surface,#171a21);border:1px solid var(--line-strong,#2c323d);border-radius:7px;box-shadow:0 10px 28px rgba(0,0,0,.45);scrollbar-width:thin;touch-action:none;will-change:transform}',
                 '.dc-rpmenu[hidden]{display:none}',
                 '.dc-rpopt{display:block;width:100%;padding:4px 7px;border:0;border-radius:4px;background:transparent;color:var(--text-2,#a6adbb);font:inherit;font-size:11px;line-height:1.45;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
                 '.dc-rpopt:hover{background:var(--panel2,#1e222b);color:var(--text,#e8eaee)}',
@@ -5377,29 +5335,130 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 var menu = document.createElement('div');
                 menu.className = 'dc-rpmenu'; menu.setAttribute('role', 'listbox'); menu.hidden = true; menu.setAttribute('aria-label', labelText);
                 wrap.appendChild(menu);
-                var p = { wrap: wrap, btn: btn, menu: menu, inputId: inputId, open: false, close: function () { p.open = false; menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); }, menu: menu };
-                btn.addEventListener('click', function (ev) {
-                    ev.stopPropagation();
-                    if (p.open) { p.close(); return; }
+                var p = { wrap: wrap, btn: btn, menu: menu, inputId: inputId, open: false, close: function () { p.open = false; menu.hidden = true; btn.setAttribute('aria-expanded', 'false'); } };
+                function rowsFor() { return rowsNow(); }
+                function setRankByIndex(idx, source) {
+                    var rows = rowsFor(); if (!rows.length) return false;
+                    var clamped = Math.max(0, Math.min(rows.length - 1, idx));
+                    var inp = document.getElementById(inputId); if (!inp) return false;
+                    var val = String(rows[clamped].rank);
+                    if (inp.value === val) { if (clamped !== idx) shake(source, clamped === 0 ? -1 : 1); return false; }
+                    inp.value = val;
+                    inp.dispatchEvent(new Event('input', { bubbles: true }));
+                    return true;
+                }
+                function indexOfRank(rank) {
+                    var rows = rowsFor();
+                    for (var k = 0; k < rows.length; k++) if (Number(rows[k].rank) === Number(rank)) return k;
+                    return -1;
+                }
+                var shakeState = { at: 0, raf: 0 };
+                function shake(el, dir) {
+                    if (!el) return;
+                    var now = performance.now(); if (now - shakeState.at < 180) return; shakeState.at = now;
+                    if (shakeState.raf) cancelAnimationFrame(shakeState.raf);
+                    var start = performance.now();
+                    function tick(ts) {
+                        var t = Math.min(1, (ts - start) / 240);
+                        if (t >= 1) { el.style.transform = ''; shakeState.raf = 0; return; }
+                        var amp = 4.5 * (1 - t);
+                        el.style.transform = 'translateX(' + (Math.sin(t * Math.PI * 4) * amp * dir).toFixed(2) + 'px)';
+                        shakeState.raf = requestAnimationFrame(tick);
+                    }
+                    shakeState.raf = requestAnimationFrame(tick);
+                }
+                function scrollSelected(target) {
+                    var q = target || p;
+                    var inp = document.getElementById(q.inputId);
+                    var val = inp ? String(inp.value) : '';
+                    var sel = q.menu.querySelector('.dc-rpopt[data-dc-rank="' + val + '"]');
+                    if (!sel) return;
+                    q.menu.scrollTop = Math.max(0, sel.offsetTop - (q.menu.clientHeight - sel.offsetHeight) / 2);
+                }
+                function stepRank(delta, source) {
+                    var inp = document.getElementById(inputId); if (!inp) return;
+                    var idx = indexOfRank(inp.value); if (idx < 0) idx = 0; else idx += delta;
+                    setRankByIndex(idx, source);
+                }
+                function openMenu() {
                     closeAll(p); buildMenu(p);
                     p.open = true; menu.hidden = false; btn.setAttribute('aria-expanded', 'true');
                     var rect = menu.getBoundingClientRect();
                     if (rect.bottom > window.innerHeight - 8) { menu.style.top = 'auto'; menu.style.bottom = 'calc(100% + 3px)'; }
                     else { menu.style.top = ''; menu.style.bottom = ''; }
                     scrollSelected(p);
+                }
+                var drag = null, suppressClickUntil = 0;
+                btn.addEventListener('click', function (ev) {
+                    ev.stopPropagation();
+                    if (Date.now() < suppressClickUntil) { suppressClickUntil = 0; return; }
+                    if (p.open) { p.close(); return; }
+                    openMenu();
                 });
+                btn.addEventListener('wheel', function (ev) {
+                    ev.preventDefault(); ev.stopPropagation();
+                    stepRank((ev.deltaY || ev.deltaX) > 0 ? 1 : -1, btn);
+                }, { passive: false });
+                btn.addEventListener('pointerdown', function (ev) {
+                    if (ev.pointerType !== 'mouse' || ev.button !== 0) return;
+                    drag = { x: ev.clientX, idx: indexOfRank(document.getElementById(inputId) ? document.getElementById(inputId).value : ''), moved: false };
+                });
+                btn.addEventListener('pointermove', function (ev) {
+                    if (!drag) return;
+                    var dx = ev.clientX - drag.x;
+                    if (!drag.moved && Math.abs(dx) < 4) return;
+                    drag.moved = true; suppressClickUntil = Date.now() + 400;
+                    var rows = rowsFor(); if (!rows.length) return;
+                    var startIdx = drag.idx < 0 ? 0 : drag.idx;
+                    var want = startIdx + Math.round(dx / 14);
+                    if (want < 0) { shake(btn, -1); want = 0; }
+                    if (want > rows.length - 1) { shake(btn, 1); want = rows.length - 1; }
+                    setRankByIndex(want, btn);
+                });
+                function endBtnDrag() { if (drag && drag.moved) suppressClickUntil = Date.now() + 350; drag = null; }
+                btn.addEventListener('pointerup', endBtnDrag);
+                btn.addEventListener('pointercancel', endBtnDrag);
                 menu.addEventListener('click', function (ev) {
                     ev.stopPropagation();
                     var o = ev.target && ev.target.closest ? ev.target.closest('[data-dc-rank]') : null;
                     if (!o) return;
-                    var inp = document.getElementById(inputId);
-                    if (!inp) return;
+                    var inp = document.getElementById(inputId); if (!inp) return;
                     p.close();
                     inp.value = o.getAttribute('data-dc-rank');
                     inp.dispatchEvent(new Event('input', { bubbles: true }));
-                    // 另一个下拉框保留它已选中的用户；下次打开时自动滚到那位用户的位置。
-                    dcRankPickerList.forEach(function (other) { if (other !== p && other.open) scrollSelected(other); });
+                    // 点击一个后，另一个下拉框跳到它已经选中的用户位置（关闭时记住，打开时再滚动）。
+                    dcRankPickerList.forEach(function (other) {
+                        if (other === p) return;
+                        other.needScroll = true;
+                        if (other.open) { buildMenu(other); scrollSelected(other); }
+                    });
                 });
+                menu.addEventListener('wheel', function (ev) {
+                    if (!p.open) return;
+                    ev.preventDefault(); ev.stopPropagation();
+                    var before = menu.scrollTop, max = Math.max(0, menu.scrollHeight - menu.clientHeight);
+                    var next = Math.max(0, Math.min(max, before + (ev.deltaY || ev.deltaX * 0.5)));
+                    if (next === before && (ev.deltaY || ev.deltaX)) shake(menu, (ev.deltaY || ev.deltaX) > 0 ? 1 : -1);
+                    menu.scrollTop = next;
+                }, { passive: false });
+                var mDrag = null;
+                menu.addEventListener('pointerdown', function (ev) {
+                    if (ev.pointerType !== 'mouse' || ev.button !== 0) return;
+                    mDrag = { x: ev.clientX, top: menu.scrollTop, moved: false };
+                });
+                menu.addEventListener('pointermove', function (ev) {
+                    if (!mDrag) return;
+                    var dx = ev.clientX - mDrag.x;
+                    if (!mDrag.moved && Math.abs(dx) > 5) { mDrag.moved = true; try { menu.setPointerCapture(ev.pointerId); } catch (e) {} }
+                    if (!mDrag.moved) return;
+                    var before = menu.scrollTop, max = Math.max(0, menu.scrollHeight - menu.clientHeight);
+                    var next = Math.max(0, Math.min(max, mDrag.top - dx * 0.6));
+                    if (next === before && Math.abs(dx) > 6) shake(menu, dx > 0 ? 1 : -1);
+                    menu.scrollTop = next;
+                });
+                function endMenuDrag() { if (mDrag && mDrag.moved) suppressClickUntil = Date.now() + 250; mDrag = null; }
+                menu.addEventListener('pointerup', endMenuDrag);
+                menu.addEventListener('pointercancel', endMenuDrag);
                 wrap.addEventListener('click', function (ev) { ev.stopPropagation(); });
                 p.refresh = function () {
                     var inp = document.getElementById(inputId);
@@ -5407,7 +5466,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                     var rows = rowsNow(); var nm = '';
                     for (var k = 0; k < rows.length; k++) if (Number(rows[k].rank) === Number(val)) { nm = rows[k].name; break; }
                     btn.textContent = '#' + val + (nm ? ' ' + nm : '') + ' ▾';
-                    btn.title = '当前 #' + val + (nm ? ' ' + nm : '') + ' · 点击选择当前榜单的具名用户';
+                    btn.title = '当前 #' + val + (nm ? ' ' + nm : '') + ' · 点击选择当前榜单的具名用户；滚轮或左右拖动可调节名次';
                     btn.setAttribute('aria-label', labelText + '：#' + val + (nm ? ' ' + nm : ''));
                     if (p.open) { buildMenu(p); scrollSelected(p); }
                 };
@@ -5491,12 +5550,29 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             });
         }
 
-        // 右上快捷区由当前默认用户驱动：标签是相对编号，data-pick 仍是真实名次。
+        // 右上快捷区由当前默认用户驱动：标签是相对编号，data-pick 仍是真实名次；
+        // 没有默认用户时以当前榜单最靠前的具名用户为锚点（0~+4），避免退回纯数字 1~5。
         dcRefreshViewerUI = function (history) {
-            var win = dcViewerWindow(history || lastRenderHistory);
+            var hh = history || lastRenderHistory || [];
+            var win = dcViewerWindow(hh);
+            if (!win && hh.length) {
+                var leadRows = dcViewerRows(hh[hh.length - 1], lastNames);
+                if (leadRows.length) {
+                    var lw = Math.min(5, leadRows.length), litems = [];
+                    for (var lq = 0; lq < lw; lq++) litems.push({ id: leadRows[lq].id, name: leadRows[lq].name, rank: leadRows[lq].rank, ordinal: leadRows[lq].ordinal, offset: -lq });
+                    win = { id: leadRows[0].id, name: leadRows[0].name, rank: leadRows[0].rank, index: 0, rows: leadRows, items: litems, start: 0, width: lw, lo: litems[0].rank, hi: litems[lw - 1].rank, maxRank: leadRows[leadRows.length - 1].rank, syntheticLead: true };
+                }
+            }
             var html = '';
             if (win) {
                 var btns = dcViewerButtons(win);
+                if (win.syntheticLead) {
+                    btns = btns.map(function (bb) {
+                        var cp = {}; for (var bk in bb) cp[bk] = bb[bk];
+                        cp.label = '#' + bb.a + '~#' + bb.b;
+                        return cp;
+                    });
+                }
                 for (var br = 0; br < btns.length; br++) {
                     if (br % 5 === 0) html += '<div style="display:flex; gap:4px; justify-content:flex-end;">';
                     html += '<button class="wfsim-tab" data-pick-a="' + btns[br].a + '" data-pick-b="' + btns[br].b +
@@ -5506,7 +5582,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 }
                 triWrap.style.width = 'max-content';
             } else {
-                // 没选默认用户（或所选用户已不在榜）：保留原来的第 1~5 名快捷区。
+                // 完全没有具名数据时才用纯名次占位。
                 var legacyPairs = [[1,2],[1,3],[1,4],[1,5],[2,3],[2,4],[2,5],[3,4],[3,5],[4,5]];
                 for (var lr = 0; lr < legacyPairs.length; lr++) {
                     if (lr % 5 === 0) html += '<div style="display:flex; gap:4px; justify-content:flex-end;">';
@@ -5654,7 +5730,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         var statsEl = document.createElement('div');
         statsEl.id = PANEL_ID + '-statstext';
         statsEl.style.cssText = 'position:absolute;left:6px;right:6px;top:0;height:44px;z-index:4;' +
-            'font:11px/1.45 system-ui,sans-serif;color:var(--text-2,#a6adbb);user-select:text;-webkit-user-select:text;' +
+            'font:11px/1.3 system-ui,sans-serif;color:var(--text-2,#a6adbb);user-select:text;-webkit-user-select:text;' +
             'cursor:text;display:none;padding:2px 175px 0 2px;pointer-events:auto;';
         wrap.appendChild(statsEl);
 
@@ -6530,6 +6606,13 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
     function refreshDefLeftBtn() {
         window.__dcRefreshDefLeftBtn = refreshDefLeftBtn;
         if (!defLeftBtn) return;
+        var dcTickable0 = (viewMode !== 'bars' && viewMode !== 'pie');
+        defLeftBtn.disabled = !dcTickable0;
+        defLeftBtn.setAttribute('aria-disabled', dcTickable0 ? 'false' : 'true');
+        defLeftBtn.style.opacity = dcTickable0 ? '' : '.55';
+        defLeftBtn.style.filter = dcTickable0 ? '' : 'grayscale(1)';
+        defLeftBtn.style.cursor = dcTickable0 ? '' : 'not-allowed';
+        defLeftBtn.style.pointerEvents = dcTickable0 ? '' : 'none';
         // ★ 只看「当前组 × 榜单」那一格：同组页签共用一份，按钮文字不显示具体时间
         var stored = (viewMode !== 'bars' && viewMode !== 'pie') ? loadLeftMark(viewMode, scopeMode) : null;
         var tickable = (viewMode !== 'bars' && viewMode !== 'pie');
@@ -6548,6 +6631,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         } else if (!tickable) {
             defLeftBtn.textContent = '记录点不可用';
             defLeftBtn.style.color = 'var(--muted-dim,#5c5546)';
+            defLeftBtn.style.opacity = '.55';
             defLeftBtn.title = '泳道/积分分布模式不使用时间轴记录点。';
         } else {
             defLeftBtn.textContent = '记录点未设置';
@@ -7327,6 +7411,12 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                 return dcShowName(v || '');
             });
         })();
+        // dc: 没有默认查看用户时，用当前榜单最靠前的具名用户作为展示锚点；有默认用户时仍以用户为 0。
+        if (dcViewerId() == null && dcViewerAnchored && lastRenderHistory && lastRenderHistory.length) {
+            var dcLeadRows = dcViewerRows(lastRenderHistory[lastRenderHistory.length - 1], lastNames);
+            if (dcLeadRows.length) { showFrom = dcLeadRows[0].rank; showTo = dcLeadRows[Math.min(4, dcLeadRows.length - 1)].rank; }
+            else { showFrom = 1; showTo = Math.min(5, TOP_N); }
+        }
         // dc: 默认查看的用户决定五人窗口和分差配对；手动拖过滑块/点过快捷区后就保留手选。
         // dc: 没选默认用户时，分差默认名次若落在匿名空位就落到最近的具名行（手选后不干预）。
         if (dcViewerId() == null && dcViewerDiffAnchored && lastRenderHistory && lastRenderHistory.length) {

@@ -67,12 +67,85 @@ test('a manage capability can withdraw or unpublish after the official token is 
     assert.equal((await store.withdraw(undefined, 'wrong')).status, 401);
 });
 test('anonymous import is keyed only by a hash of the token and is labelled 未具名 when public', async () => {
-    const nowRef = {t:NOW0}; const {store} = make({'/api/v1/me': {status:403, body:{ok:false, reason:'insufficient_scope'}}}, nowRef);
+    const nowRef = {t:NOW0}; const {store} = make({'/api/v1/me': {status:200, body:{ok:true, sub:'anon-subject-1', username:'alice', display_name:null, named:false, profile:null}}}, nowRef);
     const r = await store.importData('Bearer ' + TOKEN);
     assert.equal(r.status, 200); assert.equal(r.body.info.named, false); assert.equal(r.body.info.label, '未具名');
     await store.publish('Bearer ' + TOKEN);
     assert.equal(store.listPublic()[0].name, undefined); assert.equal(store.listPublic()[0].named, false);
     assert.equal(fs.readFileSync(store._file, 'utf8').includes(TOKEN), false);
+});
+test('only identity scope cannot read the ledger or publish, and reports named status from /me', async () => {
+    const nowRef = {t:NOW0}; const {store} = make({'/api/v1/contribution/ledger': {status:403, body:{ok:false}}, '/api/v1/contribution': {status:403, body:{ok:false}}}, nowRef);
+    const st = await store.status('Bearer ' + TOKEN);
+    assert.equal(st.status, 200); assert.equal(st.body.identityScope, true); assert.equal(st.body.named, true); assert.equal(st.body.blocked, false);
+    const r = await store.publish('Bearer ' + TOKEN);
+    assert.equal(r.status, 403); assert.equal(r.body.error, 'contribution_required');
+    assert.equal(store._records().length, 0);
+});
+test('only contribution scope cannot identify or publish', async () => {
+    const nowRef = {t:NOW0}; const {store} = make({'/api/v1/me': {status:403, body:{ok:false, reason:'insufficient_scope'}}}, nowRef);
+    const st = await store.status('Bearer ' + TOKEN);
+    assert.equal(st.status, 200); assert.equal(st.body.identityScope, false); assert.equal(st.body.owner, null);
+    const r = await store.publish('Bearer ' + TOKEN);
+    assert.equal(r.status, 403); assert.equal(r.body.error, 'identity_required');
+    assert.equal(store._records().length, 0);
+});
+test('anonymous opt-out is not applicable, while a named opt-out can be cancelled and recording resumes', async () => {
+    const nowRef = {t:NOW0}; const anon = make({'/api/v1/me': {status:200, body:{ok:true, sub:'anon-subject-1', username:'alice', display_name:null, named:false, profile:null}}}, nowRef).store;
+    const anonOut = await anon.optOut('Bearer ' + TOKEN);
+    assert.equal(anonOut.status, 403); assert.equal(anonOut.body.error, 'opt_out_not_applicable');
+    const {store} = make({}, nowRef);
+    await store.publish('Bearer ' + TOKEN);
+    assert.equal((await store.optOut('Bearer ' + TOKEN)).body.blocked, true);
+    const cancel = await store.cancelOptOut('Bearer ' + TOKEN);
+    assert.equal(cancel.status, 200); assert.equal(cancel.body.blocked, false); assert.equal(cancel.body.changed, true);
+    assert.equal(store.isBlocked({name:'Alice', profile:'profile-alice'}), false);
+    assert.equal((await store.publish('Bearer ' + TOKEN)).status, 200);
+});
+test('clear-data removes records and stops anonymous tracking; named users remain auto-recorded', async () => {
+    const nowRef = {t:NOW0}; const anon = make({'/api/v1/me': {status:200, body:{ok:true, sub:'anon-subject-1', username:'alice', display_name:null, named:false, profile:null}}}, nowRef).store;
+    await anon.publish('Bearer ' + TOKEN);
+    const ac = await anon.clearData('Bearer ' + TOKEN);
+    assert.equal(ac.status, 200); assert.equal(ac.body.cleared, true); assert.equal(anon._records().length, 0);
+    const {store} = make({}, nowRef);
+    const pub = await store.publish('Bearer ' + TOKEN);
+    const namedClear = await store.clearData('Bearer ' + TOKEN);
+    assert.equal(namedClear.status, 200); assert.equal(namedClear.body.named, true); assert.equal(namedClear.body.cleared, true);
+    assert.equal(store._records().length, 0); assert.equal(store.isBlocked({name:'Alice'}), false);
+    // A manage capability from before the clear still works and is idempotent.
+    const byManage = await store.clearData(undefined, pub.body.manageToken);
+    assert.equal(byManage.status, 200); assert.equal(byManage.body.removed, false); assert.equal(byManage.body.noop, true);
+    // A refused identity cannot be cleared into tracking again (publish is rejected while refused).
+    const refused = await store.optOut('Bearer ' + TOKEN);
+    assert.equal(refused.body.blocked, true);
+    assert.equal((await store.publish('Bearer ' + TOKEN)).body.error, 'tracking_refused');
+    const blockedClear = await store.clearData('Bearer ' + TOKEN);
+    assert.equal(blockedClear.status, 200); assert.equal(blockedClear.body.blocked, true); assert.equal(store._records().length, 0);
+});
+test('disconnect can optionally revoke the official token; refusal survives and anonymous data is cleared', async () => {
+    const nowRef = {t:NOW0};
+    const calls = [];
+    const api = async (url, init) => {
+        calls.push({url, method: init.method});
+        const p = new URL(url).pathname;
+        if (p === '/api/oauth/revoke') return new Response(JSON.stringify({ok:true}), {status:200});
+        if (p === '/api/v1/me') return new Response(JSON.stringify({ok:true, sub:'anon-subject-1', username:'alice', display_name:null, named:false, profile:null}), {status:200});
+        if (p === '/api/v1/contribution/ledger') return new Response(JSON.stringify({ok:true, hours:[{hour:'2026-12-27T08', id:'dev1', points:10}]}), {status:200});
+        if (p === '/api/v1/contribution') return new Response(JSON.stringify({ok:true, points:10}), {status:200});
+        throw new Error('unexpected ' + url);
+    };
+    const store = createOwnerData({file: tmpFile(), fetch: api, now: () => nowRef.t, apiBase:'https://official.test', upstreamTimeoutMs:1000});
+    await store.publish('Bearer ' + TOKEN);
+    const keep = await store.disconnect('Bearer ' + TOKEN, {revoke:false});
+    assert.equal(keep.status, 200); assert.equal(keep.body.revoked, false); assert.equal(keep.body.cleared, true); assert.equal(store._records().length, 0);
+    assert.equal(store.isBlocked({name:'alice'}), false, 'disconnect does not stop named auto-recording');
+    assert.equal(calls.some(c => c.url.endsWith('/api/oauth/revoke')), false);
+    await store.publish('Bearer ' + TOKEN);
+    const rev = await store.disconnect('Bearer ' + TOKEN, {revoke:true});
+    assert.equal(rev.status, 200); assert.equal(rev.body.revoked, true); assert.equal(rev.body.cleared, true);
+    assert.equal(calls.some(c => c.url.endsWith('/api/oauth/revoke') && c.method === 'POST'), true);
+    const bad = createOwnerData({file: tmpFile(), fetch: async (url, init) => new URL(url).pathname === '/api/oauth/revoke' ? new Response(JSON.stringify({ok:false}), {status:502}) : api(url, init), now: () => nowRef.t, apiBase:'https://official.test', upstreamTimeoutMs:1000});
+    assert.equal((await bad.disconnect('Bearer ' + TOKEN, {revoke:true})).body.error, 'revoke_failed');
 });
 test('missing contribution scope, invalid token and upstream outage change nothing', async () => {
     for (const [ov, expected, label] of [

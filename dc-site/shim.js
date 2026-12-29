@@ -23,7 +23,7 @@
     var LOG_LINE_KEY = 'wfsim-hist-logline-v1';     // 增速纵轴「线性/对数」分界（分/分钟），0 = 不用对数段
     var PANEL_ID = 'wfsim-hist-panel';
     // 脚本本体换过一次（apply-patch 重新生成）时改这个号，让浏览器别用缓存里的旧 vendor 脚本
-    var SCRIPT_VER = '20261229c';   // 本地站：0–20 档图像平滑、可拖动自定义面板、线性增速时间轴 + 真实名次具名下拉等部署补丁
+    var SCRIPT_VER = '20261230a';   // 本地站：0–20 档图像平滑、可拖动自定义面板、线性增速时间轴 + 真实名次具名下拉等部署补丁
     var VENDOR_SRC = '/vendor/wfsim-userscript.js?v=' + SCRIPT_VER;
     var TOP_BAR_H = 0;   // dc: 网页顶栏已隐藏，面板从窗口顶部开始
     // ?noclamp=1：截图用。放开「面板必须压在顶栏下面」的限制，允许顶到最上面
@@ -849,8 +849,8 @@
         var selfView = !!(sl && sl.isViewing());
         var selfItem = document.querySelector('[data-dc-self]');
         if (selfItem) {
-            selfItem.textContent = selfView ? '个人数据与授权（当前）' : (selfOn ? '查看个人数据与授权' : '连接 WFSim 授权…');
-            selfItem.title = selfView ? '当前显示个人数据与授权（设备积分历史与授权管理，仅本人可见）' : (selfOn ? '打开个人数据与授权（仅本人可见）' : '用 WFSim 只读 OAuth / PAT 查看自己的积分历史并管理授权');
+            selfItem.textContent = selfView ? '个人数据与授权（当前）' : (selfOn ? '查看个人数据与授权' : '连接上游授权…');
+            selfItem.title = selfView ? '当前显示个人数据与授权（设备积分历史与授权管理，仅本人可见）' : (selfOn ? '打开个人数据与授权（仅本人可见）' : '用上游只读 OAuth / PAT 查看自己的积分历史并管理授权');
         }
         if (change) {
             if (selfView) {
@@ -869,7 +869,7 @@
         }
         if (out) {
             out.style.display = active ? '' : 'none';
-            out.title = active ? '退出本机的模拟登录，不操作 WFSim 账号' : '';
+            out.title = active ? '退出本机的模拟登录，不操作上游账号' : '';
         }
     }
 
@@ -884,14 +884,14 @@
             '    <p class="dcv-sub" id="dc-viewer-sub">用用户名搜索公开具名的贡献者。选中后，历史图会显示以该用户为 0 的相邻 5 位具名用户；换周榜、月榜或总榜时按该榜名次重新居中。</p></div>',
             '    <button type="button" class="dcv-x" id="dc-viewer-close" aria-label="关闭选人弹窗">×</button></div>',
             '  <div class="dcv-notice" id="dc-viewer-notice" role="status"></div>',
-            '  <div class="dcv-self-entry" id="dc-viewer-self-entry"><div><b>个人数据与授权</b><small>仅本人可见 · 授权后先在浏览器本地解析官方小时数据，尚未上传；点「公开数据」才会公开到本站</small></div><button type="button" id="dc-viewer-self-btn">连接 WFSim 授权…</button></div>',
+            '  <div class="dcv-self-entry" id="dc-viewer-self-entry"><div><b>个人数据与授权</b><small>仅本人可见 · 授权后先在浏览器本地解析官方小时数据，尚未上传；点「公开数据」才会公开到本站</small></div><button type="button" id="dc-viewer-self-btn">连接上游授权…</button></div>',
             '  <div class="dcv-look"><label for="dc-viewer-search">按用户名搜索</label>',
             '    <input id="dc-viewer-search" type="search" autocomplete="off" spellcheck="false" placeholder="输入用户名，例如：SuperExboom"></div>',
             '  <div class="dcv-count" id="dc-viewer-count" role="status" aria-live="polite"></div>',
             '  <div id="dc-viewer-results" role="listbox" aria-label="公开具名贡献者搜索结果"></div>',
-            '  <div class="dcv-hint">想让自己也能被搜到？可以在 <a href="https://wfsim.app/signup" target="_blank" rel="noopener noreferrer">WFSim 注册 / 登录</a>，再到 <a href="https://wfsim.app/account" target="_blank" rel="noopener noreferrer">账户设置</a>里公开用户名。<br>',
+            '  <div class="dcv-hint">想让自己也能被搜到？可以在 <a href="https://wfsim.app/signup" target="_blank" rel="noopener noreferrer">上游注册 / 登录</a>，再到 <a href="https://wfsim.app/account" target="_blank" rel="noopener noreferrer">账户设置</a>里公开用户名。<br>',
             '    <b>只有公开具名的贡献者才会被记录个人曲线。</b>仍匿名或改回匿名后，服务端会从下一条快照起清除其个人历史；本页的模拟登录也会退出，图表回到默认前 5 名。<br>',
-            '    这里只是浏览器里的模拟登录，不会登录或修改你的 WFSim 账号。</div>',
+            '    这里只是浏览器里的模拟登录，不会登录或修改你的上游账号。</div>',
             '  <div class="dcv-foot"><button type="button" class="dcv-logout" id="dc-viewer-logout">取消默认查看设置</button>',
             '    <button type="button" class="dcv-esc" id="dc-viewer-skip">暂不选择</button></div>',
             '</div>'
@@ -941,7 +941,7 @@
             cnt.textContent = matches.length ? ('找到 ' + matches.length + ' 位匹配的用户' + (matches.length > 100 ? '，先显示前 100 位，请继续输入缩小范围。' : '。')) : ('没有找到用户名包含「' + q + '」的公开具名贡献者。');
         }
         if (!matches.length) {
-            box.innerHTML = '<div class="dcv-empty">' + (needle ? '换个关键词试试；也可以到 WFSim 注册并公开用户名。' : '') + '</div>';
+            box.innerHTML = '<div class="dcv-empty">' + (needle ? '换个关键词试试；也可以到上游注册并公开用户名。' : '') + '</div>';
             return;
         }
         var active = viewerActiveSession();
@@ -950,7 +950,7 @@
         for (var i = 0; i < shown.length; i++) {
             var r = shown[i];
             var cr = r.contributorRank;
-            var tierTitle = cr ? ('WFSim 贡献者段位 rank ' + cr.rank + (cr.xp == null ? '' : ' · 经验 ' + viewerFmtPoints(cr.xp))) : '这份数据没有提供贡献者段位 rank';
+            var tierTitle = cr ? ('贡献者段位 rank ' + cr.rank + (cr.xp == null ? '' : ' · 经验 ' + viewerFmtPoints(cr.xp))) : '这份数据没有提供贡献者段位 rank';
             var current = active && Number(active.id) === Number(r.id);
             html += '<button type="button" class="dcv-row" role="option" data-viewer-id="' + r.id + '"' +
                 (current ? ' data-current="1" aria-selected="true"' : '') + ' title="设为默认查看：' + esc(r.name) + '">' +
@@ -967,7 +967,7 @@
         var sl = window.DCSelfLedger;
         var btn = document.getElementById('dc-viewer-self-btn');
         if (!sl || !btn) return;
-        btn.textContent = sl.isViewing() ? '个人页面已打开' : (sl.isConnected() ? '查看个人数据' : '连接 WFSim 授权…');
+        btn.textContent = sl.isViewing() ? '个人页面已打开' : (sl.isConnected() ? '查看个人数据' : '连接上游授权…');
     }
 
     function openViewerPicker(opts) {
@@ -1036,7 +1036,7 @@
         if (window.__dcViewerApi) window.__dcViewerApi.clearViewer();
         closeViewerPickerUi();
         updateViewerMenu();
-        toast('已取消默认查看设置：' + oldName + '；图表回到默认前 5 名。这里只是浏览器的默认查看，不影响 WFSim 账号。', 3500);
+        toast('已取消默认查看设置：' + oldName + '；图表回到默认前 5 名。这里只是浏览器的默认查看，不影响上游账号。', 3500);
     }
     function markViewerRevoked(s) {
         var oldName = viewerDisplayName(s);

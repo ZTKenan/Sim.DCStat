@@ -12,7 +12,8 @@ function sha256(s) { return crypto.createHash('sha256').update(String(s)).digest
 function validHour(h) { return typeof h === 'string' && HOUR_RE.test(h) && !Number.isNaN(Date.parse(h + ':00:00Z')); }
 function hourMs(h) { return Date.parse(h + ':00:00Z'); }
 function labelOf(me) { return String(me.display_name || me.username || ''); }
-function validIdentity(me) { return !!(me && me.ok === true && typeof me.sub === 'string' && me.sub && typeof me.username === 'string' && me.username); }
+function validMe(me) { return !!(me && me.ok === true && typeof me.sub === 'string' && me.sub && typeof me.username === 'string' && me.username); }
+function isNamedMe(me) { return !!(validMe(me) && me.named === true && me.profile); }
 
 function aggregateHours(rows) {
     const totals = new Map();
@@ -91,19 +92,22 @@ function createOwnerData(opts) {
         return null;
     }
 
-    /** Read identity with the official token. Named only when /me succeeds; a 403 is an anonymous view. */
+    /** Read identity with the official token. A 403 means the token has no identity:read scope;
+     *  a successful /me with named:false is an anonymous but identity-verified account. */
     async function identityOf(token) {
         const meR = await getOfficial('/api/v1/me', token);
         const err = upstreamError(meR);
         if (err) return { error: err };
-        if (meR.ok && validIdentity(meR.body)) {
+        if (meR.status === 403) {
+            return { identityScope: false, named: false, username: '', displayName: '', profile: null, label: '', sub: null, key: null };
+        }
+        if (meR.ok && validMe(meR.body)) {
             const me = meR.body;
             const displayName = labelOf(me);
-            return { named: true, username: me.username, displayName, profile: me.profile ? String(me.profile) : null, label: displayName || me.username, sub: me.sub, key: sha256('sim-dcstat-owner-v1\0' + me.sub) };
-        }
-        if (meR.status === 403) {
-            const sub = 'anon-token:' + sha256(token);
-            return { named: false, username: '', displayName: '', profile: null, label: ANONYMOUS_NAME, sub, key: sha256('sim-dcstat-owner-v1\0' + sub) };
+            const named = isNamedMe(me);
+            const sub = me.sub;
+            const key = sha256('sim-dcstat-owner-v1\0' + sub);
+            return { identityScope: true, named, username: me.username, displayName, profile: named ? String(me.profile) : null, label: named ? (displayName || me.username) : ANONYMOUS_NAME, sub, key };
         }
         return { error: { status: 502, code: 'upstream_invalid_identity' } };
     }
@@ -123,12 +127,13 @@ function createOwnerData(opts) {
     }
 
     function findOwner(identity) {
+        if (!identity || !identity.identityScope) return null;
         if (identity.named) {
             if (identity.profile) { const byProfile = data.owners.find(o => o.named && o.profile === identity.profile); if (byProfile) return byProfile; }
             const byKey = data.owners.find(o => o.ownerKeys.includes(identity.key)); if (byKey) return byKey;
             return data.owners.find(o => o.named && o.username && o.username === identity.username && (!o.profile || !identity.profile)) || null;
         }
-        return data.owners.find(o => !o.named && o.ownerKeys.includes(identity.key)) || null;
+        return data.owners.find(o => !o.named && identity.key && o.ownerKeys.includes(identity.key)) || null;
     }
     function mergeHours(prev, rows) {
         const map = new Map((prev || []).map(h => [h.hour, h.points]));
@@ -153,6 +158,7 @@ function createOwnerData(opts) {
     }
     function rememberManage(o) { const token = makeCapability(); o.manageHash = sha256(token); return token; }
     function blockedIdentity(identity) {
+        if (!identity || !identity.identityScope || !identity.named) return false;
         for (const x of data.optOuts) {
             if (x.profile && identity.profile && x.profile === identity.profile) return true;
             if (x.username && identity.username && x.username === identity.username) return true;
@@ -175,6 +181,7 @@ function createOwnerData(opts) {
     async function importData(authorization) {
         const token = parseBearer(authorization); if (!token) return { status: 401, body: { ok: false, error: 'missing_token' } };
         const ident = await identityOf(token); if (ident.error) return { status: ident.error.status, body: { ok: false, error: ident.error.code } };
+        if (!ident.identityScope) return { status: 403, body: { ok: false, error: 'identity_required' } };
         const led = await readLedger(token); if (led.error) return { status: led.error.status, body: { ok: false, error: led.error.code } };
         const ts = now(); sweep(ts);
         if (blockedIdentity(ident)) return { status: 403, body: { ok: false, error: 'tracking_refused' } };
@@ -190,6 +197,7 @@ function createOwnerData(opts) {
     async function publish(authorization) {
         const token = parseBearer(authorization); if (!token) return { status: 401, body: { ok: false, error: 'missing_token' } };
         const ident = await identityOf(token); if (ident.error) return { status: ident.error.status, body: { ok: false, error: ident.error.code } };
+        if (!ident.identityScope) return { status: 403, body: { ok: false, error: 'identity_required' } };
         const led = await readLedger(token); if (led.error) return { status: led.error.status, body: { ok: false, error: led.error.code } };
         const ts = now(); sweep(ts);
         if (blockedIdentity(ident)) return { status: 403, body: { ok: false, error: 'tracking_refused' } };
@@ -209,6 +217,7 @@ function createOwnerData(opts) {
         if (byManage) return { owner: byManage };
         const token = parseBearer(authorization); if (!token) return { error: { status: 401, body: { ok: false, error: 'missing_token' } } };
         const ident = await identityOf(token); if (ident.error) return { error: { status: ident.error.status, body: { ok: false, error: ident.error.code } } };
+        if (!ident.identityScope) return { error: { status: 403, body: { ok: false, error: 'identity_required' } } };
         const o = findOwner(ident); if (!o) return { error: { status: 410, body: { ok: false, error: 'not_tracked' } } };
         return { owner: o, identity: ident };
     }
@@ -228,7 +237,8 @@ function createOwnerData(opts) {
     async function optOut(authorization) {
         const token = parseBearer(authorization); if (!token) return { status: 401, body: { ok: false, error: 'missing_token' } };
         const ident = await identityOf(token); if (ident.error) return { status: ident.error.status, body: { ok: false, error: ident.error.code } };
-        if (!ident.named) return { status: 403, body: { ok: false, error: 'identity_required' } };
+        if (!ident.identityScope) return { status: 403, body: { ok: false, error: 'identity_required' } };
+        if (!ident.named) return { status: 403, body: { ok: false, error: 'opt_out_not_applicable' } };
         const ts = now(); sweep(ts);
         if (!data.optOuts.some(x => (ident.profile && x.profile === ident.profile) || (x.username && x.username === ident.username))) data.optOuts.push({ profile: ident.profile, username: ident.username, displayName: ident.displayName, at: ts });
         const removedPids = [];
@@ -236,12 +246,84 @@ function createOwnerData(opts) {
         writeStore(); touch();
         return { status: 200, body: { ok: true, blocked: true, removedPids, identity: { username: ident.username, displayName: ident.displayName, profile: ident.profile } } };
     }
+    async function cancelOptOut(authorization) {
+        const token = parseBearer(authorization); if (!token) return { status: 401, body: { ok: false, error: 'missing_token' } };
+        const ident = await identityOf(token); if (ident.error) return { status: ident.error.status, body: { ok: false, error: ident.error.code } };
+        if (!ident.identityScope) return { status: 403, body: { ok: false, error: 'identity_required' } };
+        if (!ident.named) return { status: 403, body: { ok: false, error: 'opt_out_not_applicable' } };
+        const ts = now(); sweep(ts);
+        const before = data.optOuts.length;
+        data.optOuts = data.optOuts.filter(x => !((ident.profile && x.profile === ident.profile) || (ident.username && x.username === ident.username)));
+        const changed = data.optOuts.length !== before;
+        if (changed) { writeStore(); touch(); }
+        return { status: 200, body: { ok: true, blocked: false, changed, identity: { username: ident.username, displayName: ident.displayName, profile: ident.profile } } };
+    }
+    async function clearData(authorization, manageToken) {
+        const token = parseBearer(authorization);
+        const byManage = ownerFromManage(manageToken);
+        let ident = null;
+        if (token) { ident = await identityOf(token); if (ident.error) return { status: ident.error.status, body: { ok: false, error: ident.error.code } }; }
+        const ts = now(); sweep(ts);
+        const removedPids = [];
+        if (byManage) {
+            if (blockedIdentity({ identityScope: true, named: byManage.named, profile: byManage.profile, username: byManage.username })) return { status: 200, body: { ok: true, removed: false, cleared: false, noop: true, blocked: true, named: byManage.named, info: publicView(byManage), removedPids: [] } };
+            const info = publicView(byManage); removedPids.push(byManage.pid); removeOwner(byManage); writeStore(); touch();
+            return { status: 200, body: { ok: true, removed: true, cleared: true, named: info.named, info, pid: info.id, removedPids } };
+        }
+        // A stale manage capability has nothing left to clear; without any live token this is a safe no-op.
+        if (!token) return { status: manageToken ? 200 : 401, body: manageToken ? { ok: true, removed: false, cleared: false, noop: true, blocked: false, named: false, removedPids: [] } : { ok: false, error: 'missing_token' } };
+        if (!ident || !ident.identityScope) return { status: 403, body: { ok: false, error: 'identity_required' } };
+        if (blockedIdentity(ident)) return { status: 200, body: { ok: true, removed: false, cleared: false, noop: true, blocked: true, named: ident.named, identity: { username: ident.username, displayName: ident.displayName, profile: ident.profile }, removedPids: [] } };
+        for (const o of data.owners.slice()) {
+            const hit = ident.named
+                ? ((ident.profile && o.profile === ident.profile) || (ident.username && o.username === ident.username) || o.ownerKeys.includes(ident.key))
+                : (!o.named && o.ownerKeys.includes(ident.key));
+            if (hit) { removedPids.push(o.pid); removeOwner(o); }
+        }
+        if (removedPids.length) { writeStore(); touch(); }
+        return { status: 200, body: { ok: true, removed: removedPids.length > 0, cleared: removedPids.length > 0, named: ident.named, identity: { username: ident.username, displayName: ident.displayName, profile: ident.profile }, removedPids } };
+    }
+    async function disconnect(authorization, opts) {
+        opts = opts || {};
+        const token = parseBearer(authorization); if (!token) return { status: 401, body: { ok: false, error: 'missing_token' } };
+        const ident = await identityOf(token); if (ident.error) return { status: ident.error.status, body: { ok: false, error: ident.error.code } };
+        const ts = now(); sweep(ts);
+        let revoked = false;
+        if (opts.revoke === true) {
+            let rv;
+            try {
+                const res = await fetchImpl(apiBase + '/api/oauth/revoke', { method: 'POST', headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' }, credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(upstreamTimeoutMs) });
+                let body = null; try { body = await res.json(); } catch (e) {}
+                rv = { status: res.status, ok: res.ok, body };
+            } catch (e) { rv = { status: 0, network: true, body: null }; }
+            if (!rv.ok || !rv.body || rv.body.ok !== true) return { status: rv.network ? 502 : (rv.status || 502), body: { ok: false, error: rv.network ? 'upstream_unreachable' : 'revoke_failed' } };
+            revoked = true;
+        }
+        let cleared = false, keptOptOut = false, named = ident.named; const removedPids = [];
+        if (ident.identityScope && blockedIdentity(ident)) keptOptOut = true;
+        else if (ident.identityScope) {
+            // 断开授权时清除本站按授权保存的数据：匿名授权账号的记录，以及具名账号的公开小时留档；
+            // 具名账号的公开榜单自动采样历史仍由拒绝追踪控制，这里不伪装成已停止自动记录。
+            for (const o of data.owners.slice()) {
+                const hit = ident.named
+                    ? ((ident.profile && o.profile === ident.profile) || (ident.username && o.username === ident.username) || o.ownerKeys.includes(ident.key))
+                    : (!o.named && o.ownerKeys.includes(ident.key));
+                if (hit) { removedPids.push(o.pid); removeOwner(o); cleared = true; }
+            }
+            if (cleared) { writeStore(); touch(); }
+        } else if (opts.manageToken) {
+            const mo = ownerFromManage(opts.manageToken);
+            if (mo) { removedPids.push(mo.pid); removeOwner(mo); cleared = true; writeStore(); touch(); }
+        }
+        return { status: 200, body: { ok: true, revoked, cleared, keptOptOut, named, removedPids, identity: ident.identityScope ? { username: ident.username, displayName: ident.displayName, profile: ident.profile } : null } };
+    }
     async function status(authorization) {
         const token = parseBearer(authorization); if (!token) return { status: 401, body: { ok: false, error: 'missing_token' } };
         const ident = await identityOf(token); if (ident.error) return { status: ident.error.status, body: { ok: false, error: ident.error.code } };
         sweep(now());
+        if (!ident.identityScope) return { status: 200, body: { ok: true, identityScope: false, named: false, username: '', displayName: '', profile: null, label: '', blocked: false, owner: null } };
         const o = findOwner(ident);
-        return { status: 200, body: { ok: true, named: ident.named, username: ident.username, displayName: ident.displayName, profile: ident.profile, label: ident.label, blocked: blockedIdentity(ident), owner: o ? publicView(o) : null } };
+        return { status: 200, body: { ok: true, identityScope: true, named: ident.named, username: ident.username, displayName: ident.displayName, profile: ident.profile, label: ident.label, blocked: blockedIdentity(ident), owner: o ? publicView(o) : null } };
     }
     function listPublic() {
         sweep(now());
@@ -250,6 +332,6 @@ function createOwnerData(opts) {
     function ownerCount() { return data.owners.length; }
 
     readStore(); sweep(now());
-    return { importData, publish, unpublish, withdraw, optOut, status, listPublic, isBlocked, blockedIdentity, aggregateHours, _file: file, _records: () => data.owners, _optOuts: () => data.optOuts, _ownerCount: ownerCount, get revision() { return revision; } };
+    return { importData, publish, unpublish, withdraw, clearData, disconnect, optOut, cancelOptOut, status, listPublic, isBlocked, blockedIdentity, aggregateHours, _file: file, _records: () => data.owners, _optOuts: () => data.optOuts, _ownerCount: ownerCount, get revision() { return revision; } };
 }
 module.exports = { createOwnerData, aggregateHours, validHour, hourMs, DEFAULT_TTL_MS, ANONYMOUS_NAME };

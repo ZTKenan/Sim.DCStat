@@ -283,3 +283,33 @@ button.dcs-leg:hover{border-color:var(--line-strong,#303846);color:var(--text,#f
 @media (max-width:760px) and (orientation:portrait){
   .dcs-rot{display:inline-flex}
 }
+
+/* ---------------------------------------------------------------- 授权二次确认与权限勾选 */
+.dcs-confirm{position:fixed;left:0;top:0;right:0;bottom:0;z-index:100080;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.55)}
+.dcs-confirm[hidden]{display:none}
+.dcs-confirm-box{width:min(500px,100%);max-height:calc(100vh - 32px);overflow:auto;padding:18px 20px 14px;border:1px solid var(--line-strong,#303846);border-radius:14px;background:var(--panel3,#12151b);color:var(--text,#e8eaee);box-shadow:0 24px 70px rgba(0,0,0,.6);font:13px/1.65 system-ui,"Segoe UI",sans-serif}
+.dcs-confirm-box h3{margin:0 0 8px;font-size:16px;line-height:1.4;color:var(--text,#f2f4f8)}
+.dcs-confirm-body p{margin:0 0 8px;color:var(--text-2,#a6adbb);font-size:12px;line-height:1.75}
+.dcs-confirm-body a{color:var(--accent,#4a9eff)}
+.dcs-confirm-body .dcs-warn{color:var(--gold,#e8c37a)}
+.dcs-confirm-check{margin:9px 0 3px;padding:8px 10px;border:1px solid var(--line,#262c36);border-radius:8px;background:var(--surface,#171a21)}
+.dcs-confirm-check[hidden]{display:none}
+.dcs-confirm-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:12px}
+.dcs-confirm .dcs-authmsg{margin:6px 0 0}
+.dcs-scopes{display:flex;flex-direction:column;gap:7px;margin:6px 0 4px}
+.dcs-scopes .dcs-check{margin:0;padding:7px 9px;border:1px solid var(--line,#262c36);border-radius:8px;background:var(--surface,#171a21);align-items:flex-start}
+.dcs-scopes .dcs-check input{margin-top:3px}
+.dcs-scopes .dcs-check small{display:block;margin-top:2px;color:var(--muted,#8b93a3);font-size:10.5px;line-height:1.6}
+.dcs-scopes .dcs-check code{font-size:10.5px}
+
+/* 摘要三栏：只保留两行（第一行 榜#名 统一；第二行 数值，总积分旁是段位数字徽章） */
+.dcs-summary .dcs-stat{display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:2px;min-height:66px;padding:9px 12px}
+.dcs-summary .dcs-stat > .dcs-rankline{display:block;margin:0;font-size:11.5px;font-weight:600;line-height:1.35;color:var(--text-2,#a6adbb);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dcs-summary .dcs-stat.main > .dcs-rankline{color:var(--accent,#4a9eff)}
+.dcs-summary .dcs-valrow{display:flex;align-items:center;gap:8px;min-width:0}
+.dcs-summary .dcs-valrow .dcs-totalnum{margin:0;font-size:24px;line-height:1.15;font-weight:700;letter-spacing:-.01em;color:var(--text,#f2f4f8);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.dcs-summary .dcs-stat.main .dcs-valrow .dcs-totalnum{color:var(--accent,#4a9eff)}
+.dcs-summary .dcs-valrow .dcs-rankbadge{display:inline-flex;align-items:center;justify-content:center;min-height:22px;padding:1px 7px;border:1px solid rgba(var(--accent-rgb,74,158,255),.34);border-radius:7px;background:rgba(var(--accent-rgb,74,158,255),.10);line-height:1;flex:0 0 auto}
+.dcs-summary .dcs-valrow .dcs-rankbadge b{display:block;margin:0;font-size:15px;font-weight:700;line-height:1.1;color:var(--accent,#4a9eff);white-space:nowrap;letter-spacing:0}
+.dcs-summary .dcs-valrow .dcs-rankbadge.is-empty b{color:var(--muted,#8b93a3)}
+@media (max-width:760px){.dcs-summary .dcs-stat{min-height:60px;padding:7px 9px}.dcs-summary .dcs-valrow .dcs-totalnum{font-size:20px}}

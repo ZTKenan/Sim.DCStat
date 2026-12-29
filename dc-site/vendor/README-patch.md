@@ -197,6 +197,17 @@ window.__dcSetView = function (opts) {
 
 个人版服务端的同名口径：`buildSnapshot` 从上游全部榜项读取具名者的三榜真实名次与 `contributor_rank`，匿名只计入全站合计；`recordSnapshot` 只写具名个人行和真实名次数组；转匿名/撤回公开的人在下一次采样由 `reconcileNamed` / `purgePerson` 清除名字、认人映射、全部历史列和 `currentMembers`。加载旧数据时还会清除旧版 `匿名_…` 占位个人行并立即保存，具名历史和全站合计不变。
 
+
+## 补丁 54–58：主图交互、泳道与记录点
+
+- **patch54**：主图脚本 header 改用 Sim.DCStat 品牌（并注明基于 WFSim）；重写展示/分差名次下拉框，支持滚轮、左右拖动调节名次、到头抖动，选中一个后另一个自动定位；泳道取消单行数量级截断和整行黄蓝底，改为按选中用户（无则默认查看用户）全历史速度建立红—黄—绿逐格色标并缓存，拖时间不重算，首尾格按选区裁剪；积分分布绘图区顶部留白提高到 64px。
+- **patch55**：没有默认查看用户时，展示范围自动取当前榜最靠前的 5 个具名用户真实名次；快捷区间也基于这 5 人。
+- **patch56**：泳道颜色基准按选中行名次或默认用户 id 取全历史速度；快捷按钮在无默认用户时显示真实名次区间（如 #1~#6）。
+- **patch57**：删除泳道选中/悬停整行填充矩形，只保留逐格色块与选中描边。
+- **patch58**：时间轴记录点按钮在泳道、积分分布模式 disabled、aria-disabled=true、置灰（opacity .55 + grayscale）；其他模式恢复。泳道选中描边移到逐格色块之后绘制。
+
+重新生成：在 `dc-site/vendor` 执行 `node apply-patch.js` 和 `node apply-patch.js --standalone`，两份生成物不要手改。
+
 ## 注意
 
 - `dc.jiuuvd.cn.conf` 里 `/vendor/` 特意设成 `Cache-Control: no-cache`（走 ETag/304 校验），

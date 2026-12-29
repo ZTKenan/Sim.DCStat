@@ -1276,11 +1276,38 @@ const server = http.createServer(async (req, res) => {
             }
             return sendJson(res, out.status, out.body);
         }
+        if (url === '/api/owner/opt-out/cancel' && method === 'POST') {
+            if (!requestIsSecure(req)) return sendJson(res, 403, { ok: false, error: 'https_required' });
+            await readJsonSmall(req);
+            const out = await ownerData.cancelOptOut(req.headers.authorization);
+            return sendJson(res, out.status, out.body);
+        }
+        if (url === '/api/owner/clear' && method === 'POST') {
+            if (!requestIsSecure(req)) return sendJson(res, 403, { ok: false, error: 'https_required' });
+            const b = await readJsonSmall(req);
+            const out = await ownerData.clearData(req.headers.authorization, b.manageToken);
+            if (out.body && out.body.ok) {
+                if (out.body.named && out.body.identity) purgeIdentityState(out.body.identity);
+                for (const pid of (out.body.removedPids || [])) dropHourlyProjection(pid, !!out.body.named);
+                save(true); touchHistory();
+            }
+            return sendJson(res, out.status, out.body);
+        }
+        if (url === '/api/owner/disconnect' && method === 'POST') {
+            if (!requestIsSecure(req)) return sendJson(res, 403, { ok: false, error: 'https_required' });
+            const b = await readJsonSmall(req);
+            const out = await ownerData.disconnect(req.headers.authorization, { revoke: b.revoke === true, manageToken: b.manageToken });
+            if (out.body && out.body.ok && out.body.cleared) {
+                for (const pid of (out.body.removedPids || [])) dropHourlyProjection(pid, false);
+                save(true); touchHistory();
+            }
+            return sendJson(res, out.status, out.body);
+        }
         if (url === '/api/owner/status' && method === 'POST') {
             if (!requestIsSecure(req)) return sendJson(res, 403, { ok: false, error: 'https_required' });
             await readJsonSmall(req);
             const out = await ownerData.status(req.headers.authorization);
-            if (out.body && out.body.ok) out.body.auto = ownerAutoStats({ profile: out.body.profile, username: out.body.username, displayName: out.body.displayName, label: out.body.label });
+            if (out.body && out.body.ok) out.body.auto = (out.body.identityScope && out.body.named) ? ownerAutoStats({ profile: out.body.profile, username: out.body.username, displayName: out.body.displayName, label: out.body.label }) : { tracked: false, snapshots: 0 };
             return sendJson(res, out.status, out.body);
         }
 

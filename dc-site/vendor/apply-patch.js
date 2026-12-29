@@ -1827,6 +1827,12 @@ require('./patch50')({ replace: replace });
 require('./patch51')({ replace: replace });
 require('./patch52')({ replace: replace });
 require('./patch53')({ replace: replace });
+require('./patch54')({ replace: replace, transform: transform });
+require('./patch55')({ replace: replace });
+require('./patch56')({ replace: replace });
+require('./patch57')({ replace: replace });
+// 记录点按钮：泳道/积分分布模式置灰且不可点击（patch58）。
+require('./patch58')({ replace: replace });
 
 const TARGET = STANDALONE ? OUT_STANDALONE : OUT;
 fs.writeFileSync(TARGET, code, 'utf8');
