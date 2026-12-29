@@ -96,4 +96,9 @@ module.exports = function (api) {
     }`,
         'smoothing soften kernel two pass'
     );
+    replace(
+        "window.__dcReload = function () {",
+        "window.__dcRedrawPublic = function () { if (lastRenderHistory && lastRenderHistory.length) render(lastRenderHistory); else if (dcRefreshViewerUI) dcRefreshViewerUI(lastRenderHistory); };\n    window.__dcReload = function () {",
+        'public redraw hook after personal view'
+    );
 };

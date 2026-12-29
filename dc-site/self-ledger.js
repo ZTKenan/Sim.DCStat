@@ -369,8 +369,9 @@
         try { document.documentElement.classList.remove('dc-self-viewing'); } catch (e) {}
         if (!fromHistory) clearSelfHistory();
         changeViewHook();
-        // 原面板在私有视图期间被隐藏；请求它按当前视口重绘，并由尺寸适配收回旧内联尺寸。
-        try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+        // 原面板在私有视图期间被隐藏；返回公开视图时完整重绘，重新应用当前榜单/平滑设置，
+        // 避免只触发 resize 时沿用隐藏期间过期的画布状态。
+        try { if (typeof window.__dcRedrawPublic === 'function') window.__dcRedrawPublic(); else window.dispatchEvent(new Event('resize')); } catch (e) {}
     }
     function isConnected() { return !!getSelfConn(); }
     function isViewing() { var c = getSelfConn(); return !!(c && c.meta.viewing === true && c.token); }
@@ -477,11 +478,11 @@
             '<form id="dc-self-pat-form" autocomplete="off"><div class="dcs-field"><label for="dc-self-pat">只读个人访问令牌</label>',
             '<div class="dcs-field-row"><input id="dc-self-pat" type="password" name="wfsim-pat" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="粘贴只读 PAT…" aria-describedby="dc-self-authmsg">',
             '<button type="submit" class="dcs-btn primary" id="dc-self-pat-submit">连接并查看</button></div></div></form>',
-            '<p class="dcs-help">仅连接和私有查看时，令牌只会放在 Authorization 请求头里发给 WFSim 官方只读接口，不会进入网址、本站日志或公共历史。按你创建令牌时勾选的只读权限使用：<code>identity:read</code>（身份）与 <code>contribution:read</code>（贡献）；只有贡献权限也能在本地解析小时数据，但公开、拒绝追踪、清除数据需要身份权限。点「公开数据」时，令牌才会再发给本站一次用于核对官方账本。</p></div>',
+            '<p class="dcs-help">仅连接和私有查看时，令牌只会放在 Authorization 请求头里发给 WFSim 官方只读接口，不会进入网址、本站日志或公共历史。按你创建令牌时勾选的只读权限使用：<code>identity:read</code>（身份权限）与 <code>contribution:read</code>（贡献权限）；只有贡献权限也能在本地解析小时数据，但公开、拒绝追踪、清除数据都需要身份权限。点「公开数据」时，令牌才会再发给本站一次用于核对官方账本。</p></div>',
             '<div class="dcs-tabpanel" id="dc-self-panel-oauth" role="tabpanel" aria-labelledby="dc-self-tab-oauth" hidden>',
             '<div class="dcs-oauthbox"><p>用你在 WFSim 网站的已登录会话完成只读同意。Sim.DCStat 已预注册本机回调，不会接触主站 Cookie 或登录密码；授权码只在本机换取令牌。</p>',
-            '<div class="dcs-scopes" id="dc-self-scopes"><label class="dcs-check"><input type="checkbox" id="dc-self-scope-identity"><span><b>身份</b> <code>identity:read</code><small>让本站知道你的账号名与 WFSim 是否公开了用户名；用于公开署名、拒绝追踪和清除数据。只有贡献权限时无法管理本站留档。</small></span></label>',
-            '<label class="dcs-check"><input type="checkbox" id="dc-self-scope-contribution"><span><b>贡献</b> <code>contribution:read</code><small>读取你的官方小时积分账本并在浏览器本地绘图；用于公开数据的上传与增量更新。</small></span></label></div>',
+            '<div class="dcs-scopes" id="dc-self-scopes"><label class="dcs-check"><input type="checkbox" id="dc-self-scope-identity"><span><b>身份权限</b> <code>identity:read</code><small>让本站知道你的账号名与 WFSim 是否公开了用户名；用于公开署名、拒绝追踪和清除数据。只有贡献权限时无法管理本站留档。</small></span></label>',
+            '<label class="dcs-check"><input type="checkbox" id="dc-self-scope-contribution"><span><b>贡献权限</b> <code>contribution:read</code><small>读取你的官方小时积分账本并在浏览器本地绘图；用于公开数据的上传与增量更新。</small></span></label></div>',
             '<p class="dcs-help" style="margin:6px 0 8px">请按需要勾选；WFSim 只会在你勾选的范围内授权。PKCE 获得的令牌只在 Sim.DCStat 使用，断开授权时可选择同时通知 WFSim 撤销。</p>',
             '<button type="button" class="dcs-btn primary" id="dc-self-oauth-start">前往 WFSim 授权</button>',
             '<div class="dcs-oauthoff" id="dc-self-oauth-off" hidden>当前网址不是本机 HTTP loopback（127.0.0.1 / localhost 且带端口）。线上回调域名尚未注册，请在这个页面上使用只读 PAT；在本机预览地址打开时可用一键授权。</div></div>',
@@ -545,7 +546,7 @@
         if (c) {
             var m = c.meta;
             $id('dc-self-who').textContent = m.label || '已授权的本人';
-            var scopeTxt = (m.hasIdentity === false) ? '仅贡献权限' : (m.hasContribution === false ? '仅身份权限' : '身份 + 贡献权限');
+            var scopeTxt = (m.hasIdentity === false) ? '仅贡献权限' : (m.hasContribution === false ? '仅身份权限' : '身份权限 + 贡献权限');
             $id('dc-self-how').textContent = '已连接 · ' + (m.method === 'oauth' ? 'WFSim 只读 OAuth（PKCE）' : '只读个人访问令牌（PAT）') + ' · ' + scopeTxt + ' · ' + (m.remember ? '记住在此浏览器（localStorage）' : '只在本标签页（sessionStorage）');
             $id('dc-self-dialog-revoke').hidden = false;
         } else {
@@ -578,6 +579,7 @@
     // ---------------------------------------------------------------- 授权与数据管理（本站）
     var MANAGE_KEY = 'wfsim-dc-owner-manage-v1';   // 本站签发的能力凭据，不是 WFSim 令牌
     var manageBusy = '';
+    var publishNameVisible = null; // 用户在当前页面点「公开用户名/匿名显示」后的待提交选择
     var manageNotice = '', manageError = '';
     var ownerStatus = null;
     var manageRefreshPromise = null;
@@ -601,9 +603,9 @@
     function ownerError(r) {
         if (!r || r.network) return '连接本站失败，数据没有改动。请检查网络后再试。';
         var code = r.body && r.body.error;
-        if (code === 'identity_required') return '这一步需要身份权限（identity:read）：请重新授权并勾选「身份」，才能让本站确认账号并管理本站留档。';
+        if (code === 'identity_required') return '这一步需要身份权限（identity:read）：请重新授权并勾选「身份权限」，才能让本站确认账号并管理本站留档。';
         if (code === 'opt_out_not_applicable') return '只有 WFSim 公开了用户名的账号才能拒绝追踪；匿名账号本来就不会被本站自动记录，也不需要这一步。';
-        if (code === 'contribution_required') return '还需要贡献权限（contribution:read）才能读取官方小时账本。请重新授权并勾选「贡献」。';
+        if (code === 'contribution_required') return '还需要贡献权限（contribution:read）才能读取官方小时账本。请重新授权并勾选「贡献权限」。';
         if (code === 'invalid_token' || r.status === 401) return 'WFSim 授权无效或已过期，请重新连接后再试。';
         if (code === 'upstream_busy' || r.status === 429) return 'WFSim 现在限制了请求频率，请稍后再试。';
         if (code === 'upstream_unavailable' || r.status === 503) return 'WFSim 的账本服务暂时不可用，请稍后再试。';
@@ -652,18 +654,39 @@
         }
         manageNotice = ''; manageError = ownerError(res); renderManage(); notify(manageError, 4200); return false;
     }
+    function togglePublishName() {
+        var m = ownerStatus && ownerStatus.owner || null;
+        var cur = publishNameVisible;
+        if (cur == null) cur = !(m && m.anonymousDisplay);
+        publishNameVisible = !cur;
+        renderManage();
+        // 已经公开时，这是明确点击的「公开用户名」按钮：立即按新选择同步一次。
+        if (m && m.visible && !manageBusy) doPublish();
+    }
     async function doPublish() {
         if (manageBusy) return;
-        if (!privateData || privateData.contributionRestricted) { manageNotice = ''; manageError = '公开数据需要贡献权限（contribution:read）读取官方小时账本。请重新授权并勾选「贡献」。'; renderManage(); return; }
-        if (!privateData || privateData.identityRestricted) { manageNotice = ''; manageError = '公开数据需要身份权限（identity:read），本站才能确认署名账号。请重新授权并勾选「身份」。'; renderManage(); return; }
-        // 先读勾选状态：勾选 = 公开用户名，不勾选 = 公开显示为匿名。
+        var preInfo = ownerStatus && ownerStatus.owner || null;
+        if (preInfo && preInfo.visible) {
+            // 已公开后的按钮：仅用于同步数据（匿名）或重新选择公开方式（切换用户名/匿名）
+            setManageBusy('publish');
+            var preNamed = !!(privateData.me && privateData.me.named);
+            var preShow = preNamed && !(publishNameVisible === false || (publishNameVisible == null && preInfo.anonymousDisplay));
+            var pr = await localPost('/api/owner/publish', { anonymousDisplay: !preShow }, authHeader());
+            setManageBusy('');
+            if (manageApply(pr)) { publishNameVisible = null; notify('已同步公开数据' + ((pr.body.info && pr.body.info.anonymousDisplay) ? '（显示为匿名，数据公开可见）。' : '（公开显示用户名）。'), 3600); }
+            return;
+        }
+        if (!privateData || privateData.contributionRestricted) { manageNotice = ''; manageError = '公开数据需要贡献权限（contribution:read）读取官方小时账本。请重新授权并勾选「贡献权限」。'; renderManage(); return; }
+        if (!privateData || privateData.identityRestricted) { manageNotice = ''; manageError = '公开数据需要身份权限（identity:read），本站才能确认署名账号。请重新授权并勾选「身份权限」。'; renderManage(); return; }
         var named = !!(privateData.me && privateData.me.named);
-        var nameEl = $id('dcs-anon');
-        var showName = named && !!(nameEl && nameEl.checked);
+        var st = ownerStatus && ownerStatus.owner || null;
+        var showName = named && !(publishNameVisible === false || (publishNameVisible == null && st && st.anonymousDisplay));
+        if (!named) showName = false;
         setManageBusy('publish');
         var r = await localPost('/api/owner/publish', { anonymousDisplay: !showName }, authHeader());
         setManageBusy('');
         if (manageApply(r)) {
+            publishNameVisible = null;
             var i = r.body.info;
             notify((i.visible ? '已公开 ' : '') + fmtNum(i.hours) + ' 个小时的合计，并增量合并进公开图像' + (i.anonymousDisplay ? '（匿名显示，数据仍公开可见）。' : '（公开显示用户名）。'), 4200);
         }
@@ -728,7 +751,7 @@
         var hasIdentity = !!(privateData && privateData.me && !privateData.identityRestricted);
         var named = !!(privateData && privateData.me && privateData.me.named);
         if (!hasIdentity) {
-            manageNotice = ''; manageError = '清除数据需要身份权限（identity:read）。请重新授权并勾选「身份」；只有贡献权限时无法清除本站留档。'; renderManage(); return;
+            manageNotice = ''; manageError = '清除数据需要身份权限（identity:read）。请重新授权并勾选「身份权限」；只有贡献权限时无法清除本站留档。'; renderManage(); return;
         }
         if (ownerStatus && ownerStatus.blocked) {
             manageNotice = ''; manageError = '这个账号已经拒绝追踪，本站没有可清除的数据；如需恢复记录请先点「取消拒绝追踪」。'; renderManage(); return;
@@ -779,7 +802,7 @@
             return;
         }
         if (!privateData || privateData.identityRestricted || !privateData.me || !privateData.me.username) {
-            manageNotice = ''; manageError = '拒绝追踪需要身份权限（identity:read）并能验证账号。未授权身份或匿名账号本来就不会被本站自动记录，不需要这一步。'; renderManage(); return;
+            manageNotice = ''; manageError = '拒绝追踪需要身份权限（identity:read）并能验证账号。未授权身份权限或匿名账号本来就不会被本站自动记录，不需要这一步。'; renderManage(); return;
         }
         if (!privateData.me.named) {
             manageNotice = ''; manageError = '只有 WFSim 公开了用户名的账号才会被本站自动记录；匿名账号不需要拒绝追踪。'; renderManage(); return;
@@ -832,9 +855,9 @@
             var parts = [];
             if (!c) parts.push('尚未连接 WFSim 授权。');
             else {
-                if (!hasIdentity) parts.push('当前令牌只有贡献权限：身份未授权，公开数据、拒绝追踪和清除数据不可用。');
+                if (!hasIdentity) parts.push('当前令牌只有贡献权限：身份权限未授权，公开数据、拒绝追踪和清除数据不可用。');
                 else if (!named) parts.push('此账号在 WFSim 没有公开用户名：公开时显示为「匿名」（数据仍然公开可见），本站不会自动记录你。');
-                if (!hasContribution) parts.push('当前令牌只有身份权限：贡献权限未授权，无法读取官方小时账本，请重新授权并勾选「贡献」以解析数据。');
+                if (!hasContribution) parts.push('当前令牌只有身份权限：贡献权限未授权，无法读取官方小时账本，请重新授权并勾选「贡献权限」以解析数据。');
                 if (blocked) parts.push('已拒绝追踪：本站不会记录你；可点「取消拒绝追踪」恢复。');
                 else if (hasIdentity) {
                     if (auto) parts.push(auto.tracked ? '公开榜单自动记录：本站存有你的 ' + fmtNum(auto.snapshots) + ' 个历史快照采样点' : '公开榜单自动记录：本站目前没有你的历史快照');
@@ -850,17 +873,24 @@
         var msg = manageError || manageNotice || ''; note.textContent = msg; note.className = 'dcs-authmsg' + (msg ? ' show' : '') + (manageError ? ' err' : (manageNotice ? ' ok' : ''));
         function btn(id, text, disabled, title) { var b = $id(id); if (b) { b.disabled = !!disabled || !!manageBusy; b.textContent = text; b.title = title || ''; } }
         var pubDisabled = !c || !privateData || !hasIdentity || !hasContribution || blocked;
-        var pubTitle = blocked ? '已拒绝追踪，不能公开；想恢复请先取消拒绝追踪' : (!hasIdentity ? '公开数据需要身份权限（identity:read），请重新授权并勾选「身份」' : (!hasContribution ? '公开数据需要贡献权限（contribution:read），请重新授权并勾选「贡献」' : (info && info.visible ? '重新读取官方账本并增量更新已公开的逐小时合计' : '把浏览器里解析的逐小时合计上传本站并公开；不含设备明细')));
-        btn('dcs-publish', manageBusy === 'publish' ? '公开中…' : (info && info.visible ? '重新公开并更新' : '公开数据'), pubDisabled, pubTitle);
-        var anonBox = $id('dcs-anon');
-        if (anonBox) {
-            anonBox.checked = named && !(info && info.anonymousDisplay);
-            anonBox.disabled = pubDisabled || !!manageBusy || !named;
-            anonBox.title = named
-                ? '勾选 = 公开显示你的用户名；不勾选 = 公开但显示为「匿名」（数据仍然公开，其他人仍可查看）。勾选状态在点「公开数据」或「重新公开并更新」后生效。'
+        var pubTitle = blocked ? '已拒绝追踪，不能公开；想恢复请先取消拒绝追踪' : (!hasIdentity ? '公开数据需要身份权限（identity:read），请重新授权并勾选「身份权限」' : (!hasContribution ? '公开数据需要贡献权限（contribution:read），请重新授权并勾选「贡献权限」' : (info && info.visible ? '重新读取官方账本并增量更新已公开的逐小时合计' : '把浏览器里解析的逐小时合计上传本站并公开；不含设备明细')));
+        var isPub = !!(info && info.visible);
+        // 匿名授权账号（没有公开用户名）首次公开后按钮变为「同步数据」；有公开用户名的账号公开后按钮置灰。
+        var publishLabel = manageBusy === 'publish' ? (isPub && !named ? '同步中…' : '公开中…') : (isPub ? (named ? '已公开' : '同步数据') : '公开数据');
+        var publishDisabled = pubDisabled || (isPub && named);
+        var publishTitleFinal = pubTitle;
+        if (isPub && named) publishTitleFinal = '已公开，按钮已置灰；如需刷新公开数据，请点「公开用户名」或「取消公开」后重新公开。';
+        btn('dcs-publish', publishLabel, publishDisabled, publishTitleFinal);
+        var nameBtn = $id('dcs-name-toggle');
+        if (nameBtn) {
+            var showNameNow = publishNameVisible == null ? !(info && info.anonymousDisplay) : !!publishNameVisible;
+            if (!named) showNameNow = false;
+            nameBtn.textContent = '公开用户名';
+            nameBtn.setAttribute('aria-pressed', showNameNow ? 'true' : 'false');
+            nameBtn.disabled = pubDisabled || !!manageBusy || !named;
+            nameBtn.title = named
+                ? (showNameNow ? '当前公开会显示用户名（已选中）；点击改为匿名显示，数据仍然公开可见。' : '当前公开显示为「匿名」；点击改为公开显示用户名，数据仍然公开可见。') + (info && info.visible ? '点击后立即更新。' : '点击后会在下次「公开数据」时生效。')
                 : '此账号在 WFSim 没有公开用户名，公开时只能显示为「匿名」，数据仍然公开可见。';
-            var anonHint = $id('dcs-anon-hint');
-            if (anonHint) anonHint.textContent = '';
         }
         btn('dcs-unpublish', manageBusy === 'unpublish' ? '取消中…' : '取消公开', !info || !info.visible || !hasIdentity, '取消公开需要身份权限');
         var optDisabled = !c || !hasIdentity || !named || !!manageBusy;
@@ -978,7 +1008,7 @@
             '</div>',
             '<div class="dcs-banner" id="dcs-banner" role="status" aria-live="polite"></div>',
             '</header>',
-            '<div class="dcs-head"><div><div class="dcs-kicker"><span class="dcs-priv">仅本人可见</span><span>设备积分历史 · 授权管理</span></div>',
+            '<div class="dcs-head"><div>',
             '<h2 id="dcs-title">个人数据与授权</h2><div class="dcs-ident" id="dcs-ident"></div></div></div>',
             '<div class="dcs-scroll" id="dcs-scroll">',
             '<div class="dcs-summary" id="dcs-summary" aria-label="我的贡献摘要"></div>',
@@ -992,7 +1022,7 @@
             '<div class="dcs-rangewrap" id="dcs-rangewrap"><div class="dcs-rangetrack" id="dcs-rangetrack"><div class="dcs-rangesel" id="dcs-rangesel"></div></div>',
             '<div class="dcs-rangeh dcs-rangeh-l" id="dcs-rangeL" role="slider" tabindex="0" aria-label="时间范围起点" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>',
             '<div class="dcs-rangeh dcs-rangeh-r" id="dcs-rangeR" role="slider" tabindex="0" aria-label="时间范围终点" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"></div></div></div>',
-            '<div class="dcs-smoothctl"><label for="dcs-smooth">图像平滑</label><input type="range" id="dcs-smooth" min="0" max="24" step="1" value="6" aria-label="图像平滑"><b id="dcs-smoothval">6</b></div>',
+            '<div class="dcs-smoothctl"><label for="dcs-smooth">图像平滑</label><input type="range" id="dcs-smooth" min="0" max="20" step="1" value="6" aria-label="图像平滑"><b id="dcs-smoothval">6</b></div>',
             '</div>',
             '<div class="dcs-legend" id="dcs-legend" aria-label="设备曲线图例，可点击显示或隐藏"></div></section>',
             '<section class="dcs-manage" id="dcs-manage" aria-labelledby="dcs-manage-title">',
@@ -1000,16 +1030,16 @@
             '<div class="dcs-manage-status" id="dcs-manage-status" role="status" aria-live="polite"></div>',
             '<div class="dcs-authmsg" id="dcs-manage-msg" role="status" aria-live="polite"></div>',
             '<div class="dcs-manage-grid">',
-            '<div class="dcs-mop dcs-mop-pub"><h4>公开数据 <span class="dcs-scope">需要身份 + 贡献</span></h4><p>需要身份权限（identity:read）与贡献权限（contribution:read）。把浏览器里解析的逐小时合计（不含设备明细）上传本站，合并到公开图像。公开后其他人都能看到数据；「公开用户名」只决定是否显示你的用户名。「重新公开并更新」会重新读取账本并更新已公开内容；「取消公开」会从公开图像移除，留档保留至 30 天过期。</p><label class="dcs-check dcs-pubanon"><input type="checkbox" id="dcs-anon"><span>公开用户名<small id="dcs-anon-hint"></small></span></label><div class="dcs-mop-actions"><button type="button" class="dcs-btn primary" id="dcs-publish">公开数据</button><button type="button" class="dcs-btn" id="dcs-unpublish">取消公开</button></div></div>',
-            '<div class="dcs-mop"><h4>拒绝追踪 <span class="dcs-scope">需要身份</span></h4><p>需要身份权限（identity:read）。验证公开用户名后，立即清除你在本站的留档、公开曲线与公开榜单历史快照，并按账号与数据源 profile 永不再记录；之后可随时点「取消拒绝追踪」恢复，取消后本站从下次同步起重新自动记录，也可再用贡献权限公开数据。匿名账号不会被自动记录，不需要这一步。</p><button type="button" class="dcs-btn danger" id="dcs-optout">拒绝追踪</button><p class="dcs-manage-hint" id="dcs-optout-hint" hidden></p></div>',
-            '<div class="dcs-mop"><h4>清除数据 <span class="dcs-scope">需要身份</span></h4><p>需要身份权限（identity:read）。立即清除你在本站的留档、公开曲线与公开榜单历史快照并断开本机连接。WFSim 已公开用户名的用户在确认时会提示：公开榜单之后仍会自动记录你，想不再记录请用「拒绝追踪」；匿名授权账号清除后不再记录。</p><button type="button" class="dcs-btn danger" id="dcs-withdraw">清除数据</button></div>',
+            '<div class="dcs-mop dcs-mop-pub"><h4>公开数据 <span class="dcs-scope">需要身份权限 + 贡献权限</span></h4><p>需要身份权限（identity:read）与贡献权限（contribution:read）。把浏览器里解析的逐小时合计（不含设备明细）上传本站，合并到公开图像。公开后其他人都能看到数据；「公开用户名」按钮只决定公开图里是否显示你的用户名：按钮高亮表示公开显示用户名，关闭表示公开显示为「匿名」。匿名只影响名字，数据仍然公开可见。</p><div class="dcs-mop-actions"><button type="button" class="dcs-btn primary" id="dcs-publish">公开数据</button><button type="button" class="dcs-btn" id="dcs-name-toggle">公开用户名</button><button type="button" class="dcs-btn" id="dcs-unpublish">取消公开</button></div></div>',
+            '<div class="dcs-mop"><h4>拒绝追踪 <span class="dcs-scope">需要身份权限</span></h4><p>需要身份权限（identity:read）。验证账号后，立即清除你在本站的留档、公开曲线与公开榜单历史快照，并按账号与数据源 profile 永不再记录；之后可随时点「取消拒绝追踪」恢复，取消后本站从下次同步起重新自动记录，也可再用贡献权限公开数据。匿名账号不会被自动记录，不需要这一步。</p><button type="button" class="dcs-btn danger" id="dcs-optout">拒绝追踪</button><p class="dcs-manage-hint" id="dcs-optout-hint" hidden></p></div>',
+            '<div class="dcs-mop"><h4>清除数据 <span class="dcs-scope">需要身份权限</span></h4><p>需要身份权限（identity:read）。立即清除你在本站的留档、公开曲线与公开榜单历史快照并断开本机连接。WFSim 已公开用户名的用户在确认时会提示：公开榜单之后仍会自动记录你，想不再记录请用「拒绝追踪」；匿名授权账号清除后不再记录。</p><button type="button" class="dcs-btn danger" id="dcs-withdraw">清除数据</button></div>',
             '<div class="dcs-mop"><h4>断开授权</h4><p>清除本机保存的令牌并关闭个人页。是否同时通知 WFSim 撤销当前令牌，在二次确认里由你勾选；默认不通知，之后可自行前往 WFSim 账户管理（链接见下方说明）。匿名授权账号在本站保存的数据会同时清除；已公开用户名的用户的公开榜单自动记录仍以「拒绝追踪」为准。</p><button type="button" class="dcs-btn danger" id="dcs-disconnect">断开授权…</button></div>',
             '</div>',
             '<p class="dcs-help">WFSim 管理入口：<a href="' + ACCOUNT_URL + '" target="_blank" rel="noopener noreferrer">WFSim 账户 → OAuth 与个人访问令牌</a>。可以在这里撤销 Sim.DCStat 的应用授权或删除对应 PAT；如果只是断开授权且未通知 WFSim 撤销，当前令牌仍会保留到你在 WFSim 撤销或到期。</p>',
             '</section>',
             '<details class="dcs-details" id="dcs-privacy"><summary>隐私、授权与撤回说明</summary><div class="dcs-detailbody">',
             '<p><b>这是只有你本人能看到的个人页面。</b> 授权后，浏览器用 WFSim 官方只读接口读取并绘制你自己的设备积分历史；即使你在公开榜单上未公开用户名，只要授权含身份权限也能看到署名。默认仍只有你自己可见，不会因为授权而自动公开。</p>',
-            '<p><b>权限由你勾选：</b> 身份权限（identity:read）让本站知道 WFSim 提供的显示名和用户名，用于公开署名、拒绝追踪和清除数据；贡献权限（contribution:read）读取官方小时账本，用于本地解析和公开数据。公开数据需要同时具备身份与贡献权限。「公开用户名」勾选时公开显示用户名，不勾选时公开仍可见但显示为「匿名」；WFSim 未公开用户名的账号只能显示为「匿名」。无论是否显示用户名，只要公开了数据，其他人都能查看。只有贡献权限时可以在本地解析并查看，但不能上传、拒绝追踪或清除数据；只有身份权限时不能解析小时账本。授权后，小时合计只在浏览器内存里解析并绘图，不发送给本站；点「公开数据」才会把逐小时合计上传并增量合并进公开图像，不含设备明细；30 天不更新自动过期删除。</p>',
+            '<p><b>权限由你勾选：</b> 身份权限（identity:read）让本站知道 WFSim 提供的显示名和用户名，用于公开署名、拒绝追踪和清除数据；贡献权限（contribution:read）读取官方小时账本，用于本地解析和公开数据。公开数据需要同时具备身份与贡献权限。「公开用户名」按钮开启时公开显示用户名，设为匿名时公开仍可见但显示为「匿名」；WFSim 未公开用户名的账号只能显示为「匿名」。无论是否显示用户名，只要公开了数据，其他人都能查看。只有贡献权限时可以在本地解析并查看，但不能上传、拒绝追踪或清除数据；只有身份权限时不能解析小时账本。授权后，小时合计只在浏览器内存里解析并绘图，不发送给本站；点「公开数据」才会把逐小时合计上传并增量合并进公开图像，不含设备明细；30 天不更新自动过期删除。</p>',
             '<p><b>令牌在哪：</b> 默认只在当前标签页的 <code>sessionStorage</code>，关闭标签即清除；只有你明确勾选“在本浏览器记住”时才放本机 <code>localStorage</code>。本站签发的能力凭据（不是 WFSim 令牌）会存在本机，用于在本站取消公开或清除数据。</p>',
             '<p>撤销、过期或权限不足时，这里只会显示明确的错误提示，不会回退显示别人的数据。协议与 scope 见 <a href="' + DOC_URL + '" target="_blank" rel="noopener noreferrer">WFSim OAuth 文档</a>。</p>',
             '</div></details>',
@@ -1022,11 +1052,11 @@
         $id('dcs-disconnect').addEventListener('click', function () { openDisconnectConfirm(); });
         $id('dcs-clear-sel').addEventListener('click', function () { chartState.selection = null; chartState.hover = null; $id('dcs-tip').hidden = true; renderSelf(); });
         $id('dcs-publish').addEventListener('click', doPublish);
-        $id('dcs-anon').addEventListener('change', function () { /* 仅记录本次选择，点击公开/更新后再提交 */ });
+        $id('dcs-name-toggle').addEventListener('click', togglePublishName);
         $id('dcs-unpublish').addEventListener('click', doUnpublish);
         $id('dcs-withdraw').addEventListener('click', doWithdraw);
         $id('dcs-optout').addEventListener('click', doOptOut);
-        $id('dcs-smooth').addEventListener('input', function () { var v = Number(this.value); chartState.smooth = isFinite(v) ? Math.max(0, Math.min(24, Math.round(v))) : 0; $id('dcs-smoothval').textContent = String(chartState.smooth); chartState.hover = null; $id('dcs-tip').hidden = true; renderSelf(); });
+        $id('dcs-smooth').addEventListener('input', function () { var v = Number(this.value); chartState.smooth = isFinite(v) ? Math.max(0, Math.min(20, Math.round(v))) : 0; $id('dcs-smoothval').textContent = String(chartState.smooth); chartState.hover = null; $id('dcs-tip').hidden = true; renderSelf(); });
         $id('dcs-modes').addEventListener('click', function (e) { var b = e.target && e.target.closest ? e.target.closest('button[data-dcs-mode]') : null; if (!b) return; chartState.mode = b.getAttribute('data-dcs-mode'); chartState.hover = null; $id('dcs-tip').hidden = true; renderSelf(); });
         var canvas = $id('dcs-canvas');
         canvas.addEventListener('pointermove', function (ev) { onChartPointer(ev); });
@@ -1240,24 +1270,29 @@
             allIds.forEach(function (id) { arrays[id] = new Float64Array(count); arrays[id].fill(NaN); });
             ledger.records.forEach(function (r) { if (r.t < startT || r.t > endT) return; var at = Math.round((r.t - startT) / hour); if (at < 0 || at >= count) return; var arr = arrays[r.id]; if (arr) arr[at] = Number.isNaN(arr[at]) ? r.points / 60 : arr[at] + r.points / 60; });
         }
-        if (chartState.smooth > 0) {
-            var sigma = chartState.smooth <= 10 ? chartState.smooth : 10 + (chartState.smooth - 10) * 2;
-            allIds.forEach(function (id) {
-                var a = gaussSmooth(arrays[id], count, sigma);
-                if (chartState.mode === 'hour' && chartState.smooth > 8) {
-                    a = gaussSmooth(a, count, Math.max(2, sigma * 0.8));
-                    a = softenSpikes(a, count, Math.max(3, Math.round(chartState.smooth / 2)));
-                    if (chartState.smooth > 18) a = gaussSmooth(a, count, Math.max(2, sigma * 0.6));
-                }
-                arrays[id] = a;
-            });
-        }
-        // 合计始终按全部设备计算，不随图例隐藏或折叠而变化。
+        // 合计始终按全部设备计算，不随图例隐藏或折叠而变化；先算原始合计，
+        // 再对合计曲线单独平滑。否则每台设备各自缺小时的时段拼起来会在合计上形成梳齿抖动。
         var total = new Float64Array(count); if (chartState.mode === 'hour') total.fill(NaN);
         for (i = 0; i < count; i++) {
             var any = false, sum = 0;
             allIds.forEach(function (id) { var v = arrays[id] ? arrays[id][i] : NaN; if (!Number.isNaN(v)) { any = true; sum += v; } });
             if (chartState.mode === 'cum') total[i] = sum; else if (any) total[i] = sum;
+        }
+        if (chartState.smooth > 0) {
+            // 先截掉单小时尖刺，再做连续时间域平滑；水平滑块 0-20 只决定效果强度。
+            var sigma = chartState.smooth <= 10 ? chartState.smooth : 10 + (chartState.smooth - 10) * 1.5;
+            var softRadius = Math.max(1, Math.round(1 + chartState.smooth * 0.45));
+            function smoothOne(src) {
+                var a = gaussSmooth(src, count, sigma);
+                if (chartState.mode === 'hour' && chartState.smooth >= 3) {
+                    a = softenSpikes(a, count, softRadius);
+                    a = gaussSmooth(a, count, Math.max(1.5, sigma * 0.9));
+                }
+                if (chartState.mode === 'hour' && chartState.smooth >= 12) a = gaussSmooth(a, count, Math.max(2, sigma * 0.65));
+                return a;
+            }
+            allIds.forEach(function (id) { arrays[id] = smoothOne(arrays[id]); });
+            total = smoothOne(total);
         }
         return { times: times, arrays: arrays, total: total, visibleIds: eligible, allIds: allIds, devices: ledger.devices, mode: chartState.mode, startT: startT, endT: endT, maxT: maxT, smooth: chartState.smooth, selection: chartState.selection };
     }
@@ -1328,8 +1363,8 @@
         $id('dcs-smoothval').textContent = String(chartState.smooth);
         renderRangeUI(ledger);
         if (!hasC) {
-            $id('dcs-note').textContent = '这份授权只有身份权限，没有贡献权限：无法读取官方小时账本。请重新授权并勾选「贡献」。';
-            showChartEmpty('当前授权没有贡献权限（contribution:read），无法读取小时账本。请重新授权并勾选「贡献」。');
+            $id('dcs-note').textContent = '这份授权只有身份权限，没有贡献权限：无法读取官方小时账本。请重新授权并勾选「贡献权限」。';
+            showChartEmpty('当前授权没有贡献权限（contribution:read），无法读取小时账本。请重新授权并勾选「贡献权限」。');
             renderManage();
             return;
         }

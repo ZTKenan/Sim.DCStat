@@ -9453,6 +9453,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
     //   opts = { view, scope, from, to, spanHours, useLeftMark }
     //   spanHours 不给 → 保持记录点（图表左界）那套默认窗口
     // dc: 服务端模式的重绘入口（shim 拉到新快照后调用，避免浏览器自己重复采样）
+    window.__dcRedrawPublic = function () { if (lastRenderHistory && lastRenderHistory.length) render(lastRenderHistory); else if (dcRefreshViewerUI) dcRefreshViewerUI(lastRenderHistory); };
     window.__dcReload = function () {
         // ★ 服务端刚把新历史写进 localStorage；清掉脚本缓存，否则 render 还是旧数据
         memHistory = null;
