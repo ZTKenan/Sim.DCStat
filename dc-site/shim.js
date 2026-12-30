@@ -33,6 +33,10 @@
     var FORCE_ALL = /[?&]all=1/.test(location.search);
     // 首屏默认只载入服务端最近 30 天；图表「数据 ▾」里可以切到全部历史（记在本机）
     var ALL_HISTORY_KEY = 'wfsim-dc-allhistory-v1';
+    // 载入全部历史时只保留当前查看的用户本人（以及同榜的少量人）：
+    // 每条快照的 i/p/w/r… 是并列数组，长度就是当前榜人数，占了几乎所有体积。
+    // 只裁剪本地存档，服务端原始数据不动；换一批人看会重新拉一次。
+    var ALL_HISTORY_MAX_USERS = 10;
     var BOOTSTRAP_DAYS = 30;
 
     var isLocal = false;
@@ -85,6 +89,51 @@
         for (var i = 0; i < e.p.length; i++) { if (Number(e.p[i]) > 0) return false; }
         return true;
     }
+
+    /// 载入全部历史时把每条快照裁到 topN 人以内。返回新数组，不改服务端数据。
+    /// 全部历史只在用户主动切换后才走这条路；平时 30 天窗口原样保存。
+    function trimHistoryUsers(list, maxUsers) {
+        var cap = Number(maxUsers) > 0 ? Number(maxUsers) : ALL_HISTORY_MAX_USERS;
+        if (!Array.isArray(list) || !list.length) return list;
+        // 用最新一条快照里的名次顺序决定留谁：越靠前越可能是当前关心的用户。
+        var last = list[list.length - 1];
+        var keepIds = [];
+        if (last && Array.isArray(last.i)) {
+            for (var k = 0; k < last.i.length && keepIds.length < cap; k++) {
+                var idv = last.i[k];
+                if (idv != null) keepIds.push(idv);
+            }
+        }
+        if (!keepIds.length) return list;
+        var keepSet = {};
+        for (var q = 0; q < keepIds.length; q++) keepSet[String(keepIds[q])] = true;
+        var out = [];
+        for (var n = 0; n < list.length; n++) {
+            var e = list[n];
+            if (!e || !Array.isArray(e.i)) { out.push(e); continue; }
+            var ni = [], idxs = [];
+            for (var m = 0; m < e.i.length; m++) {
+                if (!keepSet[String(e.i[m])]) continue;
+                ni.push(e.i[m]); idxs.push(m);
+            }
+            if (ni.length === e.i.length) { out.push(e); continue; }
+            var copy = {};
+            for (var fld in e) copy[fld] = e[fld];
+            copy.i = ni;
+            for (var ai = 0; ai < PARALLEL_FIELDS.length; ai++) {
+                var key = PARALLEL_FIELDS[ai];
+                var arr = e[key];
+                if (!Array.isArray(arr)) continue;
+                var na = [];
+                for (var j = 0; j < idxs.length; j++) na.push(arr[idxs[j]]);
+                copy[key] = na;
+            }
+            out.push(copy);
+        }
+        return out;
+    }
+    // 与 i 并列的数组：裁剪时长度必须保持一致，否则 vendor 侧会判定快照非法。
+    var PARALLEL_FIELDS = ['p', 'w', 'r', 'ra', 'rw', 'rm'];
 
     function writeHistory(list) {
         try {
@@ -357,17 +406,19 @@
         item.className = PANEL_ID + '-mi';
         item.setAttribute('data-dc-all', '1');
         item.style.cssText = 'padding:4px 8px;border-radius:4px;cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;';
+        // 全部历史只保留前 ALL_HISTORY_MAX_USERS 名，体积才不会失控。
+        var capNote = '；只保存总榜前 ' + ALL_HISTORY_MAX_USERS + ' 名，换人查看时会重新拉取';
         if (all) {
             item.textContent = '只看最近 ' + BOOTSTRAP_DAYS + ' 天数据';
-            item.title = '当前已载入全部历史数据' + totalNote + '；点一下改回只载入最近 ' + BOOTSTRAP_DAYS + ' 天的数据';
+            item.title = '当前已载入全部历史数据' + totalNote + capNote + '；点一下改回只载入最近 ' + BOOTSTRAP_DAYS + ' 天的数据';
         } else {
             item.textContent = '载入全部历史数据';
-            item.title = '当前载入最近 ' + BOOTSTRAP_DAYS + ' 天的数据' + winNote + allNote + '；点一下载入全部历史数据';
+            item.title = '当前载入最近 ' + BOOTSTRAP_DAYS + ' 天的数据' + winNote + allNote + capNote + '；点一下载入全部历史数据';
         }
         item.addEventListener('click', function () {
             var on = !readAllHistory();
             try { localStorage.setItem(ALL_HISTORY_KEY, on ? '1' : '0'); } catch (e) {}
-            toast(on ? '正在载入全部历史…' : '改回最近 ' + BOOTSTRAP_DAYS + ' 天…', 2000);
+            toast(on ? ('正在载入全部历史（只保存前 ' + ALL_HISTORY_MAX_USERS + ' 名）…') : ('改回最近 ' + BOOTSTRAP_DAYS + ' 天…'), 2000);
             setTimeout(function () { location.reload(); }, 350);
         });
         dm.appendChild(item);
@@ -391,7 +442,9 @@
             merged.sort(function (a, b) { return a.t - b.t; });
             merged = merged.filter(function (e) { return !isZeroEntry(e); });
 
-            if (merged.length) writeHistory(merged);
+            // 载入全部历史时按人数裁剪，控制 localStorage 体积；30 天窗口原样保存。
+            var toStore = (readAllHistory() || FORCE_ALL) ? trimHistoryUsers(merged, ALL_HISTORY_MAX_USERS) : merged;
+            if (toStore.length) writeHistory(toStore);
 
             // key→id 映射：让本页自己采的样本用服务端那套 id，历史与新点才能接上同一个人
             if (d.keys && d.keys.map) {
@@ -1506,7 +1559,7 @@
             if (!r.ok || !r.data || !r.data.ok || !r.data.entries) return;
             var before = readHistory().length;
             var after = r.data.entries.length;
-            writeHistory(r.data.entries);
+            writeHistory((readAllHistory() || FORCE_ALL) ? trimHistoryUsers(r.data.entries, ALL_HISTORY_MAX_USERS) : r.data.entries);
             // 服务端已清掉转匿名者的行：下一条快照一到，默认查看设置立即失效，窗口回到前 5 名。
             checkViewerInvalidation();
             applyNames(r.data.names);
