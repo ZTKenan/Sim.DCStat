@@ -593,7 +593,16 @@
         var m = { v: 1, manageToken: token, pid: info && info.id || '', label: info && info.label || '', at: Date.now() };
         try { var st = ls(); if (st) st.setItem(MANAGE_KEY, JSON.stringify(m)); } catch (e) {}
     }
-    function clearManage() { try { var st = ls(); if (st) st.removeItem(MANAGE_KEY); } catch (e) {} }
+    function clearManage() { try { var st = ls(); if (st) { st.removeItem(MANAGE_KEY); st.removeItem('wfsim-dc-owner-autosync-v1'); } } catch (e) {} stopAutoSync(); }
+    // 自动同步：公开后按授权定时重新拉取官方账本并上传（浏览器标签页开着时生效）。
+    // 只存「开关」这一个布尔值，不存任何令牌；关掉标签页即停止。
+    var AUTOSYNC_KEY = 'wfsim-dc-owner-autosync-v1';
+    var AUTOSYNC_MS = 10 * 60 * 1000;   // 与官方账本的逐小时颗粒度对齐
+    var autoSyncTimer = null;
+    var autoSyncBusy = false;
+    var autoSyncLast = 0;
+    function readAutoSync() { try { var st = ls(); return !!st && st.getItem(AUTOSYNC_KEY) === '1'; } catch (e) { return false; } }
+    function writeAutoSync(on) { try { var st = ls(); if (st) st.setItem(AUTOSYNC_KEY, on ? '1' : '0'); } catch (e) {} }
     function authHeader() { var c = getSelfConn(); return c && c.token ? { Authorization: 'Bearer ' + c.token } : {}; }
     function localPost(path, payload, headers) {
         return fetch(path, { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json', 'Accept': 'application/json' }, headers || {}), body: JSON.stringify(payload || {}), credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' }).then(function (res) {
@@ -628,6 +637,78 @@
         }).then(function (r) { manageRefreshPromise = null; return r; });
         return manageRefreshPromise;
     }
+    /// 自动同步单次：和「同步数据」按钮同一条路径——服务端会用当前令牌重新读官方账本并合并。
+    /// 失败不弹窗打扰，只在管理面板状态行里留一句话；令牌失效能被 syncOwnerAfterLoad 的常规流程接住。
+    async function autoSyncOnce(reason) {
+        if (autoSyncBusy) return { ok: false, skipped: true };
+        var c = getSelfConn();
+        if (!c || !c.token || !privateData || privateData.identityRestricted || privateData.contributionRestricted) return { ok: false, skipped: true };
+        var info = ownerStatus && ownerStatus.owner || null;
+        if (!info || !info.visible) return { ok: false, skipped: true };   // 没公开就没有可同步的东西
+        autoSyncBusy = true;
+        try {
+            var r = await localPost('/api/owner/publish', {}, authHeader());
+            if (r.ok && r.body && r.body.info) {
+                ownerStatus.owner = r.body.info;
+                storeManage(r.body.manageToken, r.body.info);
+                autoSyncLast = Date.now();
+                manageError = '';
+            } else if (r.status === 410) {
+                ownerStatus.owner = null;
+                clearManage();
+                stopAutoSync();
+            } else if (r.status === 401) {
+                stopAutoSync();
+            } else {
+                manageNotice = '';
+                manageError = autoSyncErrorText(r);
+            }
+            renderManage();
+            return r;
+        } finally { autoSyncBusy = false; }
+    }
+    function autoSyncErrorText(r) {
+        if (r && r.network) return '自动同步：连接本站失败，稍后重试。';
+        if (r && (r.status === 429 || (r.body && r.body.error === 'upstream_busy'))) return '自动同步：WFSim 限制了请求频率，稍后重试。';
+        if (r && (r.status === 503 || (r.body && r.body.error === 'upstream_unavailable'))) return '自动同步：WFSim 账本服务暂时不可用，稍后重试。';
+        return '自动同步：这次没有成功（HTTP ' + ((r && r.status) || '未知') + '），稍后重试。';
+    }
+    function startAutoSync() {
+        if (autoSyncTimer) return;
+        autoSyncTimer = setInterval(function () {
+            if (document.hidden) return;          // 标签页在后台就先跳过，不白耗请求
+            autoSyncOnce('timer');
+        }, AUTOSYNC_MS);
+    }
+    function stopAutoSync() {
+        if (autoSyncTimer) { clearInterval(autoSyncTimer); autoSyncTimer = null; }
+    }
+    /// 开关：打开时立刻同步一次，再挂上定时器；关闭时只停定时器，已公开的数据保持不动。
+    async function setAutoSync(on) {
+        writeAutoSync(!!on);
+        if (on) { startAutoSync(); renderManage(); await autoSyncOnce('enable'); }
+        else { stopAutoSync(); renderManage(); }
+    }
+    /// 重新打开页面：开关开着才问一次，用户确认后做增量同步。
+    async function maybeAskAutoSyncOnLoad() {
+        if (!readAutoSync()) return;
+        var c = getSelfConn();
+        if (!c || !c.token || !privateData || privateData.identityRestricted || privateData.contributionRestricted) return;
+        var info = ownerStatus && ownerStatus.owner || null;
+        if (!info || !info.visible) return;
+        startAutoSync();
+        var hours = Number(info.hours) || 0;
+        var when = autoSyncLast ? fmtHourUTC(parseHourMs(new Date(autoSyncLast).toISOString().slice(0,13))) : '';
+        openConfirm({
+            title: '自动同步已开启',
+            bodyHtml: '<p>这个账号的公开数据开启了每 10 分钟自动同步。本页刚打开，是否现在按授权增量同步一次？</p>' +
+                '<p class="dcs-help">本站目前存有 ' + fmtNum(hours) + ' 个小时的合计' + (info.lastHour ? '，最新到 ' + fmtHourUTC(parseHourMs(info.lastHour)) : '') + '。同步只会上传逐小时合计，不含设备明细。</p>',
+            okText: '现在同步',
+            cancelText: '稍后',
+            onOk: function () { return autoSyncOnce('open'); }
+        });
+    }
+
     async function syncOwnerAfterLoad() {
         if (!getSelfConn() || !privateData) return;
         // 没有身份权限时无法向本站查询状态；只有贡献权限的令牌不发给本站，只本地解析。
@@ -643,6 +724,8 @@
             var r = await localPost('/api/owner/publish', {}, authHeader());
             if (r.ok && r.body && r.body.info) { ownerStatus.owner = r.body.info; storeManage(r.body.manageToken, r.body.info); manageError = ''; renderManage(); }
             else if (r.status === 410) { ownerStatus.owner = null; clearManage(); renderManage(); }
+            // 重新打开页面：开关开着才问一次，确认后做增量同步。
+            maybeAskAutoSyncOnLoad();
         }
     }
     function setManageBusy(v) { manageBusy = v || ''; renderManage(); }
@@ -673,7 +756,7 @@
             var preShow = preNamed && !(publishNameVisible === false || (publishNameVisible == null && preInfo.anonymousDisplay));
             var pr = await localPost('/api/owner/publish', { anonymousDisplay: !preShow }, authHeader());
             setManageBusy('');
-            if (manageApply(pr)) { publishNameVisible = null; notify('已同步公开数据' + ((pr.body.info && pr.body.info.anonymousDisplay) ? '（显示为匿名，数据公开可见）。' : '（公开显示用户名）。'), 3600); }
+            if (manageApply(pr)) { publishNameVisible = null; notify('已同步公开数据' + ((pr.body.info && pr.body.info.anonymousDisplay) ? '（显示为匿名，数据公开可见）。' : '（公开显示用户名）。'), 3600); if (readAutoSync()) startAutoSync(); }
             return;
         }
         if (!privateData || privateData.contributionRestricted) { manageNotice = ''; manageError = '公开数据需要贡献权限（contribution:read）读取官方小时账本。请重新授权并勾选「贡献权限」。'; renderManage(); return; }
@@ -687,6 +770,7 @@
         setManageBusy('');
         if (manageApply(r)) {
             publishNameVisible = null;
+            if (readAutoSync()) startAutoSync();   // 刚公开完，自动同步立刻接管后续增量
             var i = r.body.info;
             notify((i.visible ? '已公开 ' : '') + fmtNum(i.hours) + ' 个小时的合计，并增量合并进公开图像' + (i.anonymousDisplay ? '（匿名显示，数据仍公开可见）。' : '（公开显示用户名）。'), 4200);
         }
@@ -696,7 +780,7 @@
         setManageBusy('unpublish');
         var r = await localPost('/api/owner/unpublish', {}, authHeader());
         setManageBusy('');
-        if (manageApply(r, '已取消公开：公开图像、公开列表与数据文件里不再有这条记录；本站留档仍在。')) notify('已取消公开，公开图像不再显示这些小时。', 3600);
+        if (manageApply(r, '已取消公开：公开图像、公开列表与数据文件里不再有这条记录；本站留档仍在。')) { stopAutoSync(); notify('已取消公开，公开图像不再显示这些小时。', 3600); }
     }
     async function retireManagedData() {
         var m = readManage(); if (!m) return true;
@@ -881,6 +965,23 @@
         var publishTitleFinal = pubTitle;
         if (isPub && named) publishTitleFinal = '已公开，按钮已置灰；如需刷新公开数据，请点「公开用户名」或「取消公开」后重新公开。';
         btn('dcs-publish', publishLabel, publishDisabled, publishTitleFinal);
+        var autoOn = readAutoSync();
+        var autoBtn = $id('dcs-autosync');
+        if (autoBtn) {
+            // 只有「已公开 + 双权限齐备」才有可同步的数据；其余情况置灰并说明原因。
+            var canAuto = isPub && !pubDisabled;
+            autoBtn.disabled = !canAuto || !!manageBusy;
+            autoBtn.textContent = autoOn ? '关闭自动同步' : '开启自动同步';
+            autoBtn.setAttribute('aria-pressed', autoOn ? 'true' : 'false');
+            autoBtn.title = !isPub ? '先点「公开数据」才能自动同步' : (!canAuto ? '自动同步需要身份权限与贡献权限' : (autoOn ? '每 10 分钟按授权重新读取官方账本并上传；关掉标签页即停止' : '公开后每 10 分钟按授权自动读取官方账本并上传；只在本页打开时运行'));
+        }
+        var autoHint = $id('dcs-autosync-hint');
+        if (autoHint) {
+            if (!isPub) autoHint.textContent = '';
+            else if (!autoOn) autoHint.textContent = '关闭';
+            else if (autoSyncBusy) autoHint.textContent = '正在同步…';
+            else autoHint.textContent = '每 10 分钟同步一次';
+        }
         var nameBtn = $id('dcs-name-toggle');
         if (nameBtn) {
             var showNameNow = publishNameVisible == null ? !(info && info.anonymousDisplay) : !!publishNameVisible;
@@ -1031,7 +1132,7 @@
             '<div class="dcs-manage-status" id="dcs-manage-status" role="status" aria-live="polite"></div>',
             '<div class="dcs-authmsg" id="dcs-manage-msg" role="status" aria-live="polite"></div>',
             '<div class="dcs-manage-grid">',
-            '<div class="dcs-mop dcs-mop-pub"><h4>公开数据 <span class="dcs-scope">需要身份权限 + 贡献权限</span></h4><p>需要身份权限（identity:read）与贡献权限（contribution:read）。把浏览器里解析的逐小时合计（不含设备明细）上传本站，合并到公开图像。公开后其他人都能看到数据；「公开用户名」按钮只决定公开图里是否显示你的用户名：显示用户名时按钮为红色的「隐藏用户名」，点它改为匿名显示；显示「公开用户名」时点它改为公开显示用户名。匿名只影响名字，数据仍然公开可见。</p><div class="dcs-mop-actions"><button type="button" class="dcs-btn primary" id="dcs-publish">公开数据</button><button type="button" class="dcs-btn" id="dcs-name-toggle">公开用户名</button><button type="button" class="dcs-btn" id="dcs-unpublish">取消公开</button></div></div>',
+            '<div class="dcs-mop dcs-mop-pub"><h4>公开数据 <span class="dcs-scope">需要身份权限 + 贡献权限</span></h4><p>需要身份权限（identity:read）与贡献权限（contribution:read）。把浏览器里解析的逐小时合计（不含设备明细）上传本站，合并到公开图像。公开后其他人都能看到数据；「公开用户名」按钮只决定公开图里是否显示你的用户名：显示用户名时按钮为红色的「隐藏用户名」，点它改为匿名显示；显示「公开用户名」时点它改为公开显示用户名。匿名只影响名字，数据仍然公开可见。</p><div class="dcs-mop-actions"><button type="button" class="dcs-btn primary" id="dcs-publish">公开数据</button><button type="button" class="dcs-btn" id="dcs-name-toggle">公开用户名</button><button type="button" class="dcs-btn" id="dcs-unpublish">取消公开</button></div><div class="dcs-mop-actions"><button type="button" class="dcs-btn" id="dcs-autosync" aria-pressed="false">开启自动同步</button><span class="dcs-help" id="dcs-autosync-hint" style="margin:0"></span></div></div>',
             '<div class="dcs-mop"><h4>拒绝追踪 <span class="dcs-scope">需要身份权限</span></h4><p>需要身份权限（identity:read）。验证账号后，立即清除你在本站的留档、公开曲线与公开榜单历史快照，并按账号与数据源 profile 永不再记录；之后可随时点「取消拒绝追踪」恢复，取消后本站从下次同步起重新自动记录，也可再用贡献权限公开数据。匿名账号不会被自动记录，不需要这一步。</p><button type="button" class="dcs-btn danger" id="dcs-optout">拒绝追踪</button><p class="dcs-manage-hint" id="dcs-optout-hint" hidden></p></div>',
             '<div class="dcs-mop"><h4>清除数据 <span class="dcs-scope">需要身份权限</span></h4><p>需要身份权限（identity:read）。立即清除你在本站的留档、公开曲线与公开榜单历史快照并断开本机连接。WFSim 已公开用户名的用户在确认时会提示：公开榜单之后仍会自动记录你，想不再记录请用「拒绝追踪」；匿名授权账号清除后不再记录。</p><button type="button" class="dcs-btn danger" id="dcs-withdraw">清除数据</button></div>',
             '<div class="dcs-mop"><h4>断开授权</h4><p>清除本机保存的令牌并关闭个人页。是否同时通知 WFSim 撤销当前令牌，在二次确认里由你勾选；默认不通知，之后可自行前往 WFSim 账户管理（链接见下方说明）。匿名授权账号在本站保存的数据会同时清除；已公开用户名的用户的公开榜单自动记录仍以「拒绝追踪」为准。</p><button type="button" class="dcs-btn danger" id="dcs-disconnect">断开授权…</button></div>',
@@ -1053,6 +1154,7 @@
         $id('dcs-disconnect').addEventListener('click', function () { openDisconnectConfirm(); });
         $id('dcs-clear-sel').addEventListener('click', function () { chartState.selection = null; chartState.hover = null; $id('dcs-tip').hidden = true; renderSelf(); });
         $id('dcs-publish').addEventListener('click', doPublish);
+        $id('dcs-autosync').addEventListener('click', function () { setAutoSync(!readAutoSync()); });
         $id('dcs-name-toggle').addEventListener('click', togglePublishName);
         $id('dcs-unpublish').addEventListener('click', doUnpublish);
         $id('dcs-withdraw').addEventListener('click', doWithdraw);
