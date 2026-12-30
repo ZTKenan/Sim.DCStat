@@ -63,7 +63,7 @@ function createPublicHistory(state, store) {
         return { id: item.id, name: item.name, named: item.named, byT, valueAt, first, end, latest: byHour[byHour.length - 1].after, profile: item.r.profile || null };
     }
     function project(entries, days) {
-        const out = entries.map(e => { const o = { t:e.t, i:Array.isArray(e.i)?e.i.slice():e.i, p:Array.isArray(e.p)?e.p.slice():e.p }; for (const k of ['w','r','ra','rw','rm']) if (Array.isArray(e[k])) o[k] = e[k].slice(); for (const k of ['x','xw','xr','nf','g','h','hr','ha','hd']) if (e[k] !== undefined) o[k] = e[k]; return o; });
+        const out = entries.map(e => { const o = { t:e.t, i:Array.isArray(e.i)?e.i.slice():e.i, p:Array.isArray(e.p)?e.p.slice():e.p }; for (const k of ['w','r','ra','rw','rm']) if (Array.isArray(e[k])) o[k] = e[k].slice(); for (const k of ['x','xw','xr','nf','c','g','h','hr','ha','hd']) if (e[k] !== undefined) o[k] = e[k]; return o; });
         const viewItems = selected(store.listPublic()).map(shape).filter(Boolean);
         if (!viewItems.length) return out;
         const cutoff = days > 0 ? Date.now() - days * 86400e3 : 0;

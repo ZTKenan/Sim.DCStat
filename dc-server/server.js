@@ -14,6 +14,7 @@ const http = require('http');
 const https = require('https');
 const tls = require('tls');
 const { resetTimes, markResetFlags } = require('./reset-flags');
+const { markCompFlags } = require('./comp-flags');
 
 // Node 24 默认不加载 Windows 系统证书；GitHub API 会报 unable to verify the first certificate。
 // 把系统根证书并入默认信任列表（不设置 NODE_OPTIONS/--use-system-ca，服务重启用原命令即可生效）。
@@ -130,6 +131,8 @@ function loadState() {
         if (before !== state.entries.length) log('[load] 丢弃全 0 坏快照 ' + (before - state.entries.length) + ' 条');
         const resetFlagsAdded = markResetFlags(state.entries);
         if (resetFlagsAdded) log('[load] 补齐历史周/月清榜断点 ' + resetFlagsAdded + ' 个');
+        const compFlagsAdded = markCompFlags(state.entries);
+        if (compFlagsAdded) log('[load] 补齐历史补分标记 ' + compFlagsAdded + ' 个');
         const loadedEngineEvents = Array.isArray(raw.engineEvents) ? raw.engineEvents.filter(e => e && e.id && typeof e.t === 'number') : [];
         state.engineEvents = sanitizeEngineEvents(loadedEngineEvents);
         if (loadedEngineEvents.length !== state.engineEvents.length) {
@@ -155,14 +158,16 @@ function loadState() {
         state.leftmarksAt = Number(raw.leftmarksAt) || 0;
         state.logline = (raw.logline === 0 || (typeof raw.logline === "number" && raw.logline > 0)) ? Number(raw.logline) : null;
         state.loglineAt = Number(raw.loglineAt) || 0;
-        state.nextId = Math.max(Number(raw.nextId) || 0, ...state.entries.flatMap(e => (e.i || [])).filter(n => typeof n === 'number').map(n => n + 1), 0);
-        state.nextId = Math.max(state.nextId, ...Object.values(state.idMap).map(Number).filter(Number.isFinite).map(n => n + 1));
+        let maxId = Math.max(Number(raw.nextId) || 0, 0);
+        for (const e of state.entries) for (const n of (e.i || [])) if (typeof n === 'number' && n + 1 > maxId) maxId = n + 1;
+        for (const v of Object.values(state.idMap)) { const n = Number(v); if (Number.isFinite(n) && n + 1 > maxId) maxId = n + 1; }
+        state.nextId = maxId;
         state.lastSampleAt = Number(raw.lastSampleAt) || 0;
         state.upstreamAt = raw.upstreamAt || null;
         state.upstreamDay = raw.upstreamDay || null;
         state.lastError = raw.lastError || null;
         log('[load] 已载入历史 ' + state.entries.length + ' 条，id 水位 ' + state.nextId);
-        if (anonIds.length || resetFlagsAdded) save(true);   // 立即落盘，不把旧匿名个人行/旧清榜断点留到下一轮
+        if (anonIds.length || resetFlagsAdded || compFlagsAdded) save(true);   // 立即落盘，不把旧匿名个人行/旧清榜/补分标记留到下一轮
     } catch (e) {
         log('[load] 读取数据失败：' + e.message);
     }
@@ -537,6 +542,8 @@ function recordSnapshot(snap, opts = {}) {
     if (resets.clearMonth) entry.xr = 1;
     if (last && last.t && utcDay(last.t) !== utcDay(now)) entry.nf = 1;
     state.entries.push(entry);
+    const compFlagsAdded = markCompFlags(state.entries);
+    if (compFlagsAdded) log('[sample] 识别补分快照 ' + compFlagsAdded + ' 条');
     state.lastSampleAt = now;
     state.upstreamAt = snap.at;
     state.upstreamDay = snap.day;
@@ -558,6 +565,8 @@ function compact() {
         const e = es[i];
         if (e.t < hardCut) continue;
         if (e.t >= rawCut) { out.push(e); continue; }
+        // 补分快照即使落在被抽稀的桶里也保留，否则时间轴上的虚线会随抽稀消失。
+        if (e.c) { out.push(e); continue; }
         const next = es[i + 1];
         if (e.t < fineCut) {
             // 更老的按 6 小时一段，历史越长也不会无限膨胀
@@ -814,7 +823,7 @@ function normalizeIncoming(raw) {
     if (raw.g && typeof raw.g === 'object') {
         e.g = { t: Number(raw.g.t) || 0, w: Number(raw.g.w) || 0, r: Number(raw.g.r) || 0 };
     }
-    for (const f of ['x', 'xw', 'xr', 'nf']) if (raw[f]) e[f] = 1;   // xs / nr 已废弃（脚本 1.74 起不再读写）
+    for (const f of ['x', 'xw', 'xr', 'nf', 'c']) if (raw[f]) e[f] = 1;   // xs / nr 已废弃（脚本 1.74 起不再读写）
     return e;
 }
 
