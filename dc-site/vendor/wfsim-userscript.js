@@ -2202,6 +2202,49 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         }
     }
     // 局部采样间隔（毫秒）：取位置前后各 4 个相邻间隔的中位数。
+    // dc: 断档阈值随局部采样间隔放宽。服务端 7 天前按小时抽稀、前端再按像素抽稀后
+    //     点距会到 2~3 小时，固定 3 小时阈值会把整段旧数据误判成断档并整段清空。
+    function dcAdaptiveGapMs(arr, idx) {
+        var need = dcLocalStepMs(arr, idx) * 2.5;
+        return need > CONFIG.DASH_GAP_MS ? need : CONFIG.DASH_GAP_MS;
+    }
+
+    // dc: 与增速同一条时间域平滑：三角核平方加权，按「对称 → 向后」配比分配前后窗口。
+    function dcSmoothByWindow(vals, arr, winH, ruleMix) {
+        var winMs = Math.max(0, Math.min(24, winH)) * 3600e3;
+        if (!(winMs > 0)) return vals;
+        var past = (winMs / 2) * (1 - ruleMix) + Math.min(winMs / 4, 30 * 60e3) * ruleMix;
+        var future = winMs - past;
+        var out = vals.slice(), n = vals.length, lo = 0, hi = 0;
+        for (var i = 0; i < n; i++) {
+            if (vals[i] == null) continue;
+            var ti = arr[i].t;
+            while (lo < n && arr[lo].t < ti - past) lo++;
+            if (hi < lo) hi = lo;
+            while (hi < n && arr[hi].t <= ti + future) hi++;
+            var num = 0, den = 0;
+            for (var j = lo; j < hi; j++) {
+                if (vals[j] == null) continue;
+                var dt = arr[j].t - ti;
+                var half = dt < 0 ? past : future;
+                if (!(half > 0)) continue;
+                var w = 1 - Math.abs(dt) / half;
+                if (!(w > 0)) continue;
+                w = w * w;
+                num += vals[j] * w; den += w;
+            }
+            if (den > 0) out[i] = num / den;
+        }
+        return out;
+    }
+
+    // dc: {t: v} 时间查表，把「每条快照都全表扫用户曲线」降成一次哈希查询。
+    function dcTimeMap(pts) {
+        var map = Object.create(null);
+        for (var i = 0; i < pts.length; i++) map[pts[i].t] = pts[i].v;
+        return map;
+    }
+
     function dcLocalStepMs(arr, idx) {
         if (!arr || arr.length < 2) return 10 * 60000;
         var ds = [];
@@ -3105,7 +3148,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 for (var qs = 1; qs < arr.length; qs++) {
                     if (arr[qs].v == null || arr[qs - 1].v == null) continue;
                     if (valsUse[qs] == null || valsUse[qs - 1] == null) continue;
-                    if (arr[qs].t - arr[qs - 1].t > CONFIG.DASH_GAP_MS) continue;   // 跨缺口
+                    if (arr[qs].t - arr[qs - 1].t > dcAdaptiveGapMs(arr, qs)) continue;   // 跨缺口
                     var dtS = (arr[qs].t - arr[qs - 1].t) / 60000;
                     if (!(dtS > 0)) continue;
                     var rs = (valsUse[qs] - valsUse[qs - 1]) / dtS;
@@ -3131,7 +3174,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                     if (arr[i].v == null) { out[i] = null; continue; }
                     // ★ 数据缺口 > 3 小时：缺口后第一个增速值被稀释（增量摊到整段缺口上），
                     //   置空不画，改由虚线直接跨接缺口两端
-                    if (prevValidT != null && arr[i].t - prevValidT > CONFIG.DASH_GAP_MS) {
+                    if (prevValidT != null && arr[i].t - prevValidT > dcAdaptiveGapMs(arr, i)) {
                         out[i] = null;
                         prevValidT = arr[i].t;
                         continue;
@@ -3415,7 +3458,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                         var prevSeq = seq[seq.length - 1];
                         brk = brk || (viewMode === 'pts' && isBreakAt(pts[i], 'points', scopeMode, prevSeq.t, pts[i].t));
                         if (brk) edge = 'break';
-                        else if (pts[i].t - prevSeq.t > CONFIG.DASH_GAP_MS) edge = dcGapLeftBoard(history, id, prevSeq.t, pts[i].t) ? 'drop' : 'dash';
+                        else if (pts[i].t - prevSeq.t > dcAdaptiveGapMs(pts, i)) edge = dcGapLeftBoard(history, id, prevSeq.t, pts[i].t) ? 'drop' : 'dash';
                         else if (prevSeq.raw + 1 !== i) edge = 'straight';
                         else if (pts[i].t >= rawRecentT || prevSeq.t >= rawRecentT) edge = 'straight';
                         else edge = 'curve';
@@ -3769,7 +3812,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                     var prevSeq = seq[seq.length - 1];
                     var brk = isBreakAt(history[i], 'diff', scopeMode, prevSeq.t, history[i].t) || isCrossDayBreak(history[i], diffAnon);
                     if (brk) edge = 'break';
-                    else if (history[i].t - prevSeq.t > CONFIG.DASH_GAP_MS) edge = 'dash';
+                    else if (history[i].t - prevSeq.t > dcAdaptiveGapMs(history, i)) edge = 'dash';
                     else if (prevSeq.raw + 1 !== i) edge = 'straight';
                     else if (history[i].t >= rawRecentT || prevSeq.t >= rawRecentT) edge = 'straight';
                     else edge = 'curve';
@@ -3887,7 +3930,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             if (loIdx >= i) loIdx = i - 1;   // 窗口起点落在上一条之后：退一条兜底
             if (loIdx < 0 || i - loIdx < 1) continue;
             // ★ 缺口 > 3 小时后第一个点（值被稀释）→ 置空，虚线跨接
-            if (i > 0 && history[i].t - history[i - 1].t > CONFIG.DASH_GAP_MS) continue;
+            if (i > 0 && history[i].t - history[i - 1].t > dcAdaptiveGapMs(history, i)) continue;
 
             // 全站增量 = 窗口末端全站总积分 − 窗口起点
             var totalGlobalDelta = 0;
@@ -3913,12 +3956,9 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 var next = history[j];
                 for (var a = 0; a < ids.length; a++) {
                     var pid = ids[a];
-                    var pCur = people[pid].pts;
-                    var vPrev = null, vNext = null;
-                    for (var m = 0; m < pCur.length; m++) {
-                        if (pCur[m].t === prev.t) vPrev = pCur[m].v;
-                        if (pCur[m].t === next.t) vNext = pCur[m].v;
-                    }
+                    // dc: 时间查表代替全表扫；同一份 pts 只建一次
+                    var pCur = people[pid].tMap || (people[pid].tMap = dcTimeMap(people[pid].pts));
+                    var vPrev = pCur[prev.t], vNext = pCur[next.t];
                     if (vPrev != null && vNext != null) {
                         var d2 = vNext - vPrev;
                         // ★ 与增速同一条判据：单段增量折成每分钟超过上限（榜一除外）的，
@@ -3994,6 +4034,13 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
 
         // 相对增速沿用上面算好的 1 小时占比；容差点与曲线由 dcReadDrawSeq 统一处理。
         var ratioTolPx = RATIO_SMOOTH_ENABLED ? plotH * RATIO_SMOOTH_TOLERANCE_PX : 0;
+        // dc: 这一小时的「占比」比增速更容易抖；接上增速那套时间域平滑
+        //     （三角核平方加权 + 对称/向后配比），长窗口下才不至于全是毛刺。
+        if (RATIO_SMOOTH_ENABLED && rateSmoothWindowH > 0) {
+            for (var rs2 = 0; rs2 < series.length; rs2++) {
+                series[rs2] = dcSmoothByWindow(series[rs2], history, rateSmoothWindowH, rateSmoothRuleMix);
+            }
+        }
 
         ctx.fillStyle = dcCv('muted');
         ctx.font = '10px system-ui, sans-serif';
@@ -4080,7 +4127,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                     var edge = 'break';
                     if (seq.length) {
                         var prevSeq = seq[seq.length - 1];
-                        if (history[i].t - prevSeq.t > CONFIG.DASH_GAP_MS) edge = dcGapLeftBoard(history, id, prevSeq.t, history[i].t) ? 'drop' : 'dash';
+                        if (history[i].t - prevSeq.t > dcAdaptiveGapMs(history, i)) edge = dcGapLeftBoard(history, id, prevSeq.t, history[i].t) ? 'drop' : 'dash';
                         else if (prevSeq.raw + 1 !== i) edge = 'straight';
                         else edge = 'curve';
                     }
@@ -5280,7 +5327,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 // ★ 回归窗口跨越大缺口（>3 小时）时斜率被稀释 → 置空，虚线跨接
                 var hasGap = false;
                 for (var g2 = lo + 1; g2 < hi; g2++) {
-                    if (raw[g2].t - raw[g2 - 1].t > CONFIG.DASH_GAP_MS) { hasGap = true; break; }
+                    if (raw[g2].t - raw[g2 - 1].t > dcAdaptiveGapMs(raw, g2)) { hasGap = true; break; }
                 }
                 if (hasGap) { series.push(null); continue; }
                 var sx = 0, sy = 0;
@@ -5452,7 +5499,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 if (seq.length) {
                     var prevSeq = seq[seq.length - 1];
                     if (isBreakAt(raw[a], 'global', scopeMode)) edge = 'break';
-                    else if (raw[a].t - prevSeq.t > CONFIG.DASH_GAP_MS) edge = 'dash';
+                    else if (raw[a].t - prevSeq.t > dcAdaptiveGapMs(raw, a)) edge = 'dash';
                     else if (prevSeq.raw + 1 !== a) edge = 'straight';
                     else edge = 'curve';
                 }
