@@ -169,12 +169,6 @@ module.exports = function (api) {
                     p.close();
                     inp.value = o.getAttribute('data-dc-rank');
                     inp.dispatchEvent(new Event('input', { bubbles: true }));
-                    // 点击一个后，另一个下拉框跳到它已经选中的用户位置（关闭时记住，打开时再滚动）。
-                    dcRankPickerList.forEach(function (other) {
-                        if (other === p) return;
-                        other.needScroll = true;
-                        if (other.open) { buildMenu(other); scrollSelected(other); }
-                    });
                 });
                 menu.addEventListener('wheel', function (ev) {
                     if (!p.open) return;
@@ -184,24 +178,6 @@ module.exports = function (api) {
                     if (next === before && (ev.deltaY || ev.deltaX)) shake(menu, (ev.deltaY || ev.deltaX) > 0 ? 1 : -1);
                     menu.scrollTop = next;
                 }, { passive: false });
-                var mDrag = null;
-                menu.addEventListener('pointerdown', function (ev) {
-                    if (ev.pointerType !== 'mouse' || ev.button !== 0) return;
-                    mDrag = { x: ev.clientX, top: menu.scrollTop, moved: false };
-                });
-                menu.addEventListener('pointermove', function (ev) {
-                    if (!mDrag) return;
-                    var dx = ev.clientX - mDrag.x;
-                    if (!mDrag.moved && Math.abs(dx) > 5) { mDrag.moved = true; try { menu.setPointerCapture(ev.pointerId); } catch (e) {} }
-                    if (!mDrag.moved) return;
-                    var before = menu.scrollTop, max = Math.max(0, menu.scrollHeight - menu.clientHeight);
-                    var next = Math.max(0, Math.min(max, mDrag.top - dx * 0.6));
-                    if (next === before && Math.abs(dx) > 6) shake(menu, dx > 0 ? 1 : -1);
-                    menu.scrollTop = next;
-                });
-                function endMenuDrag() { if (mDrag && mDrag.moved) suppressClickUntil = Date.now() + 250; mDrag = null; }
-                menu.addEventListener('pointerup', endMenuDrag);
-                menu.addEventListener('pointercancel', endMenuDrag);
                 wrap.addEventListener('click', function (ev) { ev.stopPropagation(); });
                 p.refresh = function () {
                     var inp = document.getElementById(inputId);

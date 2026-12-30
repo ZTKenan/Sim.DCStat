@@ -646,6 +646,21 @@
         '@media (max-width:380px){',
         '#wfsim-hist-panel-slider-read-input{width:60px!important}',
         '}',
+        // 手机横屏：模式与榜单排成一行，右侧放一键全屏；纵向不再占两行高度。
+        '@media (orientation:landscape) and (max-height:520px){',
+        '#wfsim-hist-panel-bar{flex-direction:row!important;align-items:center!important;flex-wrap:nowrap!important;',
+        'overflow-x:auto!important;overflow-y:hidden!important;scrollbar-width:none!important}',
+        '#wfsim-hist-panel-bar::-webkit-scrollbar{display:none!important}',
+        '#wfsim-hist-panel-bar .module-tabs{flex:1 1 auto!important;min-width:0!important}',
+        '#wfsim-hist-panel-scopebox{flex:0 0 auto!important;max-width:none!important}',
+        '#dc-panel-fs{display:inline-flex!important;margin-left:auto!important;flex:0 0 auto!important}',
+        '}',
+        // 一键全屏按钮：只在窄屏/矮屏出现，桌面端保持原样。
+        '#dc-panel-fs{display:none;align-items:center;gap:4px;background:transparent;border:1px solid var(--line,#2c323d);',
+        'color:var(--text-2,#a6adbb);border-radius:8px;padding:2px 8px;font:inherit;font-size:11px;line-height:1.5;cursor:pointer;white-space:nowrap}',
+        '#dc-panel-fs:hover{background:var(--panel3,#081120);color:var(--text,#e8eaee)}',
+        '@media (orientation:landscape) and (max-height:520px){#dc-panel-fs{display:inline-flex!important}}',
+        '#dc-panel-fs-hint{display:none}',
         // 手机横屏（高度只有 390 左右）：把「名次快捷按钮」「图例留白」这些省掉，把高度让给图
         '@media (max-height:470px){',
         '#wfsim-hist-panel-tribox{display:none!important}',
@@ -1149,6 +1164,35 @@
         document.head.appendChild(st);
     }
 
+    /** 窄屏/横屏时在面板顶栏右边加一个「全屏」按钮：浏览器全屏后图表能多出几十像素高度。 */
+    function ensureFullscreenButton(bar) {
+        if (!bar || bar.querySelector('#dc-panel-fs')) return;
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.id = 'dc-panel-fs';
+        btn.className = 'wfsim-hb';
+        btn.textContent = '⛶ 全屏';
+        btn.title = '把浏览器切到全屏，图表能多显示一些高度（再点一次或按 Esc 退出）';
+        btn.addEventListener('click', function (ev) {
+            ev.stopPropagation();
+            var doc = document;
+            var el = doc.documentElement;
+            if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+                (doc.exitFullscreen || doc.webkitExitFullscreen || function () {}).call(doc);
+                return;
+            }
+            var req = el.requestFullscreen || el.webkitRequestFullscreen;
+            if (!req) { toast('这个浏览器不支持网页全屏，可以用系统手势把浏览器横过来看。', 3200); return; }
+            var p = req.call(el);
+            if (p && p.catch) p.catch(function () { toast('浏览器拒绝了全屏请求，可以手动把浏览器切到全屏。', 3200); });
+        });
+        bar.appendChild(btn);
+        document.addEventListener('fullscreenchange', function () {
+            var on = !!document.fullscreenElement;
+            btn.textContent = on ? '⛶ 退出全屏' : '⛶ 全屏';
+        });
+    }
+
     /** 给脚本生成的 DOM 挂上主站的类名（只加类，不改结构，脚本重绘也不会乱） */
     var quickObserver = new MutationObserver(equalizeQuickButtons);
     function decoratePanel() {
@@ -1170,6 +1214,7 @@
                 }) : [];
                 for (var i = 0; i < tabsBox.length; i++) tabsBox[i].classList.add('module-tabs');
                 if (box) box.classList.add('module-tabs');
+                ensureFullscreenButton(bar);
             }
     
             var body = $(PANEL_ID + '-body');
