@@ -1154,6 +1154,12 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             });
         });
     }
+    // 采样是同步触发的，而 IndexedDB 是异步读的：启动后头几秒里还没读到那份完整历史，
+    // 这时候落盘会把只剩一两条的新历史写回去，把 IndexedDB 里的完整历史冲掉。
+    // 所以读完之前只写 localStorage 镜像，读完再把内存里的合并结果写回。
+    var dcHistoryReady = false;
+    var dcHistoryDirty = false;
+
     /// 落盘：IndexedDB 存全部，localStorage 只在体积够小时镜像一份。
     function dcPersistHistory(list) {
         var raw = '';
@@ -1163,29 +1169,43 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         } else {
             try { localStorage.removeItem(STORE_KEY); } catch (e) {}
         }
+        if (!dcHistoryReady) { dcHistoryDirty = true; return; }
         dcIdbWrite(list);
     }
 
     /// 启动时从 IndexedDB 取回历史：localStorage 里那份可能因为体积没镜像。
     function dcHydrateHistory() {
         return dcIdbRead().then(function (stored) {
+            var local = memHistory || loadHistory() || [];
+            var out;
             if (!Array.isArray(stored) || !stored.length) {
                 // 第一次用 IndexedDB：把 localStorage 里已有的历史搬过去。
-                var have = loadHistory();
-                if (have && have.length) dcIdbWrite(have);
-                return false;
+                out = local;
+            } else {
+                // 合并而不是二选一：读完之前可能已经采到更新的快照，那些点不能丢，
+                // 反过来也不能让几条新点盖掉 IndexedDB 里的完整历史。
+                var storedLast = stored[stored.length - 1].t;
+                out = stored.slice();
+                for (var i = 0; i < local.length; i++) {
+                    if (local[i] && typeof local[i].t === 'number' && local[i].t > storedLast) out.push(local[i]);
+                }
+                out.sort(function (a, b) { return a.t - b.t; });
             }
-            var local = memHistory || [];
-            var localLast = local.length ? local[local.length - 1].t : 0;
-            var storedLast = stored[stored.length - 1].t;
-            if (storedLast < localLast) { dcIdbWrite(local); return false; }
-            memHistory = stored;
-            if (SHOW_PANEL_HERE && stored.length) {
-                if (lastRenderHistory && lastRenderHistory.length) render(stored);
-                else { var p = document.getElementById(PANEL_ID); if (p) render(stored); }
+            memHistory = out;
+            dcHistoryReady = true;
+            if (out && out.length) dcIdbWrite(out);
+            else if (dcHistoryDirty) dcHistoryDirty = false;
+            if (SHOW_PANEL_HERE && out && out.length) {
+                if (lastRenderHistory && lastRenderHistory.length) render(out);
+                else { var p = document.getElementById(PANEL_ID); if (p) render(out); }
             }
-            return true;
-        }).catch(function () { return false; });
+            return !!(out && out.length);
+        }).catch(function () {
+            // 读不出来也不能卡住落盘，否则之后采的点一条都存不上。
+            dcHistoryReady = true;
+            if (dcHistoryDirty && memHistory && memHistory.length) dcIdbWrite(memHistory);
+            return false;
+        });
     }
 
     // ---------- 不再追踪名单（由本站下发） ----------
