@@ -3795,8 +3795,11 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 ctx.beginPath();
                 ctx.rect(padL, padT, plotW, plotH);
                 ctx.clip();
+                // dc: 积分模式不做平滑，原始点直接连成折线；增速才走平滑。
                 dcReadDrawSeq(ctx, seq, {
-                    tolPx: rateTolPx, curve: !!dcReadCurve, color: color, dotRadius: 1.8, dropY: padT + plotH
+                    tolPx: (viewMode === 'pts') ? 0 : rateTolPx,
+                    curve: (viewMode === 'pts') ? false : !!dcReadCurve,
+                    color: color, dotRadius: 1.8, dropY: padT + plotH
                 });
                 ctx.restore();
             });
@@ -4144,8 +4147,9 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 seq.push({ x: x, y: y, t: history[i].t, raw: i, edge: edge });
             }
             if (!seq.length) return;
+            // dc: 分差回到贪心斜线：容差内合并、其余画折线；最新一个点保持原始值。
             dcReadDrawSeq(ctx, seq, {
-                tolPx: diffTolPx, curve: !!dcReadCurve, color: color, dotRadius: 2
+                tolPx: diffTolPx, curve: false, color: color, dotRadius: 2
             });
         });
         ctx.restore();
