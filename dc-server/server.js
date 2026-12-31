@@ -255,11 +255,39 @@ function fetchJson(url, timeoutMs = 20000) {
 }
 
 let upCache = { at: 0, json: null };
+let upRefresh = null;
+let upAttemptAt = 0;
+const UPSTREAM_MIN_GAP_MS = 60e3;   // 后台刷新最短间隔，避免访客多时把上游打爆
+/** 后台刷新上游；同一时刻只跑一个。 */
+function refreshUpstream() {
+    if (upRefresh) return upRefresh;
+    upAttemptAt = Date.now();
+    upRefresh = fetchJson(UPSTREAM).then(json => {
+        upCache = { at: Date.now(), json };
+        return json;
+    }).catch(e => {
+        throw e;
+    }).finally(() => { upRefresh = null; });
+    return upRefresh;
+}
 async function getUpstream(force) {
     if (!force && upCache.json && Date.now() - upCache.at < CACHE_MS) return upCache.json;
-    const json = await fetchJson(UPSTREAM);
-    upCache = { at: Date.now(), json };
-    return json;
+    return refreshUpstream();
+}
+/**
+ * 请求路径专用：不等回源。有缓存就先用缓存（过期也先用着），同时后台刷新；
+ * 一次缓存都没有时返回 null，由调用方退回到上一轮快照的成员。
+ * 采样循环每轮都会刷新 upCache，所以这份缓存最多也就是一个采样间隔那么旧。
+ */
+function upstreamCached() {
+    const stale = Date.now() - upCache.at >= CACHE_MS;
+    const canTry = Date.now() - upAttemptAt >= UPSTREAM_MIN_GAP_MS;
+    if (upCache.json) {
+        if (stale && canTry) refreshUpstream().catch(() => {});
+        return upCache.json;
+    }
+    if (canTry) refreshUpstream().catch(() => {});
+    return null;
 }
 
 /** 一次上游抓取：公开具名的贡献者逐人记录；匿名只累进全站合计，不保留个人历史。 */
@@ -1132,14 +1160,15 @@ const server = http.createServer(async (req, res) => {
 
         // 一次拿全：历史 + key→id 映射 + 当前榜单（首屏只发一个请求）
         if (url === '/api/bootstrap' && method === 'GET') {
+            // 首屏不等回源：上游回源慢的时候，这一等就是整个首屏的等待时间。
             let top = [];
             try {
-                const snap = buildSnapshot(await getUpstream(false));
-                top = snap.top.filter(m => !ownerData.isBlocked(m)).map(clientMember);
+                const cached = upstreamCached();
+                if (cached) top = buildSnapshot(cached).top.filter(m => !ownerData.isBlocked(m)).map(clientMember);
             } catch (e) {
                 state.lastError = e.message;
             }
-            // 上游临时失联时，最近一次成功快照的公开成员仍可用来选人看历史。
+            // 上游临时失联或还没缓存时，最近一次成功快照的公开成员仍可用来选人看历史。
             if (!top.length) top = (state.currentMembers || []).map(clientMember);
             const days = queryDays(query, BOOTSTRAP_DAYS);
             const entries = entriesWithin(days);
@@ -1305,7 +1334,8 @@ const server = http.createServer(async (req, res) => {
 
         if (url === '/api/contributors' && method === 'GET') {
             try {
-                const json = await getUpstream(false);
+                // 有缓存就立刻返回（过期也先用着，后台刷新），只有一次都没有时才等回源。
+                const json = upstreamCached() || await refreshUpstream();
                 return sendJson(res, 200, json);
             } catch (e) {
                 return sendJson(res, 502, { ok: false, error: e.message });
