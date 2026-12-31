@@ -1841,6 +1841,7 @@ require('./patch63')({ replace: replace });
 require('./patch64')({ replace: replace });
 require('./patch65')({ replace: replace });
 require('./patch66')({ replace: replace });
+require('./patch67')({ replace: replace });
 
 const TARGET = STANDALONE ? OUT_STANDALONE : OUT;
 fs.writeFileSync(TARGET, code, 'utf8');

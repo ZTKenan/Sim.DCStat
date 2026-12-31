@@ -2163,8 +2163,9 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             ctx.save();
             ctx.strokeStyle = color;
             ctx.fillStyle = color;
-            ctx.globalAlpha = 0.88;
-            ctx.lineWidth = 1;
+            ctx.globalAlpha = 0.9;
+            // dc: 虚线加粗到 2px，和引擎类型标记同一分量；类型背景模式下细线看不清。
+            ctx.lineWidth = 2;
             ctx.setLineDash([5, 3]);
             ctx.beginPath();
             ctx.moveTo(x, padT + 3);
@@ -2720,6 +2721,29 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             else d.setMonth(d.getMonth() - 1);
         }
         return d.getTime();
+    }
+
+    // dc: 泳道时间轴 = 当前周/月的完整跨度。返回 {t0, t1}；非泳道或总榜返回 null。
+    function dcBarsAxisOf(tMax) {
+        if (viewMode !== 'bars') return null;
+        var bs = scopeStartT(tMax);
+        if (bs == null) return null;
+        var next = bs;
+        if (scopeMode === 'week') next = bs + 7 * 86400e3;
+        else { var d = new Date(bs); d.setMonth(d.getMonth() + 1); next = d.getTime(); }
+        if (!(next > bs)) return null;
+        return { t0: bs, t1: next };
+    }
+
+    // dc: 泳道里「已经过到哪儿」的百分比：右把手最多拖到这里，再往右是还没到的时间。
+    function dcBarsReachedPct() {
+        var h = lastRenderHistory;
+        if (!h || !h.length) return 1;
+        var tMax = h[h.length - 1].t;
+        var ax = dcBarsAxisOf(tMax);
+        if (!ax) return 1;
+        var p = (tMax - ax.t0) / (ax.t1 - ax.t0);
+        return Math.max(0.001, Math.min(1, p));
     }
 
     // dc: 每个榜单的默认时间选区：
@@ -6949,6 +6973,9 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         // ★ 泳道模式：周榜/月榜锁死最早可选范围（周一 / 1 号 08:00）
         if (viewMode === 'bars') {
             barsTouchPending = true;
+            // dc: 右端不许超过最新数据（还没到的时间不在可选范围里）
+            if (t1 > tMax) t1 = tMax;
+            if (t0 > t1 - minSpan) t0 = Math.max(tMin, t1 - minSpan);
             var bsDrag = scopeStartT(t1);
             if (bsDrag != null && t0 < bsDrag) {
                 t0 = bsDrag;
@@ -7116,6 +7143,11 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                         rr = l + w;
                     }
 
+                    // dc: 泳道模式右把手不能拖到还没到的时间，整段平移也不能越过「现在」。
+                    if (viewMode === 'bars') {
+                        var dcCap = dcBarsReachedPct();
+                        if (rr > dcCap) { rr = dcCap; if (l > rr - 0.001) l = Math.max(0, rr - 0.001); }
+                    }
                     trackEl.dataset.pctL = l;
                     trackEl.dataset.pctR = rr;
                     updateHandles(l, rr);
@@ -7163,6 +7195,10 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 dragKind = 'R';
             }
 
+            if (viewMode === 'bars') {
+                var dcCapClick = dcBarsReachedPct();
+                if (rr > dcCapClick) { rr = dcCapClick; if (l > rr - 0.001) l = Math.max(0, rr - 0.001); }
+            }
             trackEl.dataset.pctL = l;
             trackEl.dataset.pctR = rr;
             updateHandles(l, rr);
@@ -7804,7 +7840,8 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             var dcKids = dcTrackNow.children;
             for (var dcKi = 0; dcKi < dcKids.length; dcKi++) {
                 var dcK = dcKids[dcKi];
-                if (!dcK.id && dcK.style && dcK.style.width === '2px') {
+                if (!dcK.id) {
+                    // dc: 非线性渐变底和 60% 分界线都属于旧映射，泳道下隐藏。
                     dcK.style.display = (viewMode === 'bars') ? 'none' : '';
                 }
             }
@@ -7816,14 +7853,19 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                 if (dcTrack && dcTrack.parentNode) {
                     dcGreyEl = document.createElement('div');
                     dcGreyEl.id = PANEL_ID + '-axisgrey';
-                    dcGreyEl.style.cssText = 'position:absolute;top:0;bottom:0;background:rgba(140,160,190,.28);border-radius:2px;pointer-events:none;display:none;';
+                    // dc: 斜线纹 + 低饱和底色；只填「还没到」的时间。
+                    dcGreyEl.style.cssText = 'position:absolute;top:0;bottom:0;border-radius:2px;pointer-events:none;display:none;' +
+                        'background-color:rgba(120,130,145,.16);' +
+                        'background-image:repeating-linear-gradient(45deg,rgba(150,160,175,.32) 0 2px,rgba(0,0,0,0) 2px 6px);';
                     dcTrack.appendChild(dcGreyEl);
                 }
             }
             if (dcGreyEl) {
+                // dc: 未经过的时间 = 最新数据时刻到本期结束，和右把手位置无关。
+                var dcReached = dcBarsReachedPct();
                 dcGreyEl.style.display = '';
-                dcGreyEl.style.left = (pctR * 100) + '%';
-                dcGreyEl.style.width = (Math.max(0, 1 - pctR) * 100) + '%';
+                dcGreyEl.style.left = (dcReached * 100) + '%';
+                dcGreyEl.style.width = (Math.max(0, 1 - dcReached) * 100) + '%';
             }
         } else if (dcGreyEl) {
             dcGreyEl.style.display = 'none';

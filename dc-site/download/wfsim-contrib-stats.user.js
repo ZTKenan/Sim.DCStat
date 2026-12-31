@@ -324,8 +324,8 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         return '#' + two(r) + two(g) + two(b);
     }
     // ================= dc: 深色（赛博）/ 浅色主题 =================
-    var DC_THEME_TOKENS_DARK = {"plane":"#060a12","surface":"#0b1322","panel2":"#0f1b2e","panel3":"#081120","panel-head":"#070d18","card-2":"#0a1526","text":"#e8f8ff","text-2":"#a7c7e8","muted":"#6c8cb0","muted-dim":"#46617f","line":"rgba(80,180,255,.14)","line-strong":"rgba(80,180,255,.32)","line-soft":"rgba(80,180,255,.08)","accent":"#00e5ff","accent-2":"#ff4fd8","accent-rgb":"0,229,255","accent-ink":"#03121a","good":"#2ff3b0","gold":"#ffd166","critical":"#ff4d6d","danger-soft":"#ff8a9e","hover":"#12233c","glow":"rgba(0,229,255,.55)","glow-soft":"rgba(0,229,255,.16)","glow-bg":"rgba(0,229,255,.12)","tooltip-bg":"#071018","grid-line":"rgba(80,200,255,.055)","cv-muted":"#6c8cb0","cv-text-2":"#a7c7e8","cv-text":"#e8f8ff","cv-accent":"#00e5ff","cv-accent-22":"rgba(0,229,255,.22)","cv-accent-55":"rgba(0,229,255,.55)","cv-accent-90":"rgba(0,229,255,.9)","cv-muted-dim":"#46617f","cv-gold":"#ffd166","cv-danger":"#ff4d6d","cv-danger-bg":"rgba(255,77,109,.82)","cv-danger-text":"#ffb4b4","cv-grid-zero":"rgba(0,229,255,.68)","cv-grid":"rgba(90,200,255,.14)","cv-grid-2":"rgba(90,200,255,.07)","cv-grid-soft":"rgba(90,200,255,.04)","cv-divider-50":"rgba(190,235,255,.5)","cv-divider-58":"rgba(190,235,255,.58)","cv-zoom-bg":"rgba(6,10,18,.86)","cv-tooltip-stroke":"rgba(6,10,18,.86)","cv-cell-picked":"rgba(0,229,255,.18)","cv-cell-hover":"rgba(0,229,255,.08)","cv-muted-75":"rgba(167,199,232,.75)","cv-gray-80":"rgba(150,185,220,.8)","cv-fill-06":"rgba(90,200,255,.07)","cv-stroke-soft":"rgba(160,220,255,.35)","cv-stroke-100":"rgba(210,245,255,.85)","cv-engine-native":"0,213,255","cv-engine-upstream":"255,181,71"};
-    var DC_THEME_TOKENS_LIGHT = {"plane":"#eef4fb","surface":"#ffffff","panel2":"#ffffff","panel3":"#e6eff9","panel-head":"#f2f8ff","card-2":"#f7fbff","text":"#081a2e","text-2":"#365576","muted":"#6b87a6","muted-dim":"#8ca3bd","line":"rgba(10,60,110,.14)","line-strong":"rgba(10,60,110,.28)","line-soft":"rgba(10,60,110,.08)","accent":"#0086b3","accent-2":"#c026d3","accent-rgb":"0,134,179","accent-ink":"#ffffff","good":"#0b9d6e","gold":"#a86a00","critical":"#d32444","danger-soft":"#d32444","hover":"#dfeaf7","glow":"rgba(0,134,179,.35)","glow-soft":"rgba(0,134,179,.12)","glow-bg":"rgba(0,134,179,.08)","tooltip-bg":"#ffffff","grid-line":"rgba(10,90,160,.07)","cv-muted":"#6b87a6","cv-text-2":"#365576","cv-text":"#081a2e","cv-accent":"#0086b3","cv-accent-22":"rgba(0,134,179,.22)","cv-accent-55":"rgba(0,134,179,.55)","cv-accent-90":"rgba(0,134,179,.9)","cv-muted-dim":"#8ca3bd","cv-gold":"#a86a00","cv-danger":"#d32444","cv-danger-bg":"rgba(211,36,68,.85)","cv-danger-text":"#7a0018","cv-grid-zero":"rgba(0,134,179,.7)","cv-grid":"rgba(10,90,160,.16)","cv-grid-2":"rgba(10,90,160,.09)","cv-grid-soft":"rgba(10,90,160,.06)","cv-divider-50":"rgba(10,60,110,.55)","cv-divider-58":"rgba(10,60,110,.62)","cv-zoom-bg":"rgba(238,244,251,.88)","cv-tooltip-stroke":"rgba(238,244,251,.88)","cv-cell-picked":"rgba(0,134,179,.16)","cv-cell-hover":"rgba(0,134,179,.08)","cv-muted-75":"rgba(54,85,118,.75)","cv-gray-80":"rgba(54,85,118,.8)","cv-fill-06":"rgba(10,90,160,.09)","cv-stroke-soft":"rgba(10,60,110,.35)","cv-stroke-100":"rgba(10,60,110,.6)","cv-engine-native":"0,119,204","cv-engine-upstream":"180,83,9"};
+    var DC_THEME_TOKENS_DARK = {"plane":"#060a12","surface":"#0b1322","panel2":"#0f1b2e","panel3":"#081120","panel-head":"#070d18","card-2":"#0a1526","text":"#e8f8ff","text-2":"#a7c7e8","muted":"#6c8cb0","muted-dim":"#46617f","line":"rgba(80,180,255,.14)","line-strong":"rgba(80,180,255,.32)","line-soft":"rgba(80,180,255,.08)","accent":"#00e5ff","accent-2":"#ff4fd8","accent-rgb":"0,229,255","accent-ink":"#03121a","good":"#2ff3b0","gold":"#ffd166","critical":"#ff4d6d","danger-soft":"#ff8a9e","hover":"#12233c","glow":"rgba(0,229,255,.55)","glow-soft":"rgba(0,229,255,.16)","glow-bg":"rgba(0,229,255,.12)","tooltip-bg":"#071018","grid-line":"rgba(80,200,255,.055)","cv-muted":"#6c8cb0","cv-text-2":"#a7c7e8","cv-text":"#e8f8ff","cv-accent":"#00e5ff","cv-accent-22":"rgba(0,229,255,.22)","cv-accent-55":"rgba(0,229,255,.55)","cv-accent-90":"rgba(0,229,255,.9)","cv-muted-dim":"#46617f","cv-gold":"#ffd166","cv-danger":"#ff4d6d","cv-danger-bg":"rgba(255,77,109,.82)","cv-danger-text":"#ffb4b4","cv-grid-zero":"rgba(0,229,255,.68)","cv-grid":"rgba(90,200,255,.14)","cv-grid-2":"rgba(90,200,255,.07)","cv-grid-soft":"rgba(90,200,255,.04)","cv-divider-50":"rgba(190,235,255,.5)","cv-divider-58":"rgba(190,235,255,.58)","cv-zoom-bg":"rgba(6,10,18,.86)","cv-tooltip-stroke":"rgba(6,10,18,.86)","cv-cell-picked":"rgba(0,229,255,.18)","cv-cell-hover":"rgba(0,229,255,.08)","cv-muted-75":"rgba(167,199,232,.75)","cv-gray-80":"rgba(150,185,220,.8)","cv-fill-06":"rgba(90,200,255,.07)","cv-stroke-soft":"rgba(160,220,255,.35)","cv-stroke-100":"rgba(210,245,255,.85)","cv-engine-native":"0,213,255","cv-engine-upstream":"255,181,71","cv-comp":"232,121,249"};
+    var DC_THEME_TOKENS_LIGHT = {"plane":"#eef4fb","surface":"#ffffff","panel2":"#ffffff","panel3":"#e6eff9","panel-head":"#f2f8ff","card-2":"#f7fbff","text":"#081a2e","text-2":"#365576","muted":"#6b87a6","muted-dim":"#8ca3bd","line":"rgba(10,60,110,.14)","line-strong":"rgba(10,60,110,.28)","line-soft":"rgba(10,60,110,.08)","accent":"#0086b3","accent-2":"#c026d3","accent-rgb":"0,134,179","accent-ink":"#ffffff","good":"#0b9d6e","gold":"#a86a00","critical":"#d32444","danger-soft":"#d32444","hover":"#dfeaf7","glow":"rgba(0,134,179,.35)","glow-soft":"rgba(0,134,179,.12)","glow-bg":"rgba(0,134,179,.08)","tooltip-bg":"#ffffff","grid-line":"rgba(10,90,160,.07)","cv-muted":"#6b87a6","cv-text-2":"#365576","cv-text":"#081a2e","cv-accent":"#0086b3","cv-accent-22":"rgba(0,134,179,.22)","cv-accent-55":"rgba(0,134,179,.55)","cv-accent-90":"rgba(0,134,179,.9)","cv-muted-dim":"#8ca3bd","cv-gold":"#a86a00","cv-danger":"#d32444","cv-danger-bg":"rgba(211,36,68,.85)","cv-danger-text":"#7a0018","cv-grid-zero":"rgba(0,134,179,.7)","cv-grid":"rgba(10,90,160,.16)","cv-grid-2":"rgba(10,90,160,.09)","cv-grid-soft":"rgba(10,90,160,.06)","cv-divider-50":"rgba(10,60,110,.55)","cv-divider-58":"rgba(10,60,110,.62)","cv-zoom-bg":"rgba(238,244,251,.88)","cv-tooltip-stroke":"rgba(238,244,251,.88)","cv-cell-picked":"rgba(0,134,179,.16)","cv-cell-hover":"rgba(0,134,179,.08)","cv-muted-75":"rgba(54,85,118,.75)","cv-gray-80":"rgba(54,85,118,.8)","cv-fill-06":"rgba(10,90,160,.09)","cv-stroke-soft":"rgba(10,60,110,.35)","cv-stroke-100":"rgba(10,60,110,.6)","cv-engine-native":"0,119,204","cv-engine-upstream":"180,83,9","cv-comp":"147,51,234"};
     var dcCvCache = { theme: null, map: {} };
     function dcIsLight() {
         try { return document.documentElement.getAttribute('data-dc-theme') === 'light'; } catch (e) { return false; }
@@ -2180,8 +2180,9 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             ctx.save();
             ctx.strokeStyle = color;
             ctx.fillStyle = color;
-            ctx.globalAlpha = 0.88;
-            ctx.lineWidth = 1;
+            ctx.globalAlpha = 0.9;
+            // dc: 虚线加粗到 2px，和引擎类型标记同一分量；类型背景模式下细线看不清。
+            ctx.lineWidth = 2;
             ctx.setLineDash([5, 3]);
             ctx.beginPath();
             ctx.moveTo(x, padT + 3);
@@ -2193,20 +2194,20 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             ctx.lineTo(x + 3, padT);
             ctx.lineTo(x, padT + 5);
             ctx.fill();
+            // dc: 横排放在虚线右侧，不旋转；允许向右超出绘图区，只受画布宽度约束。
             ctx.font = '8px system-ui, sans-serif';
             ctx.textAlign = 'left';
             ctx.textBaseline = 'top';
-            ctx.save();
-            ctx.translate(x + 2, padT + 10);
-            ctx.rotate(Math.PI / 2);
-            ctx.fillText('补分', 0, 0);
-            ctx.restore();
+            var dcLabelX = x + 3;
+            var dcLabelMax = padL + plotW + 60;   // 允许越过绘图区右边线
+            if (dcLabelX > dcLabelMax) dcLabelX = dcLabelMax;
+            ctx.fillText('补分', dcLabelX, padT + 8);
             ctx.restore();
         }
     }
     function drawCompMarks(ctx, padL, padT, plotW, plotH, xAt, t0, t1, tNow, marks) {
         if (!marks || !marks.length) return;
-        var color = dcCv('gold');
+        var color = dcCv('comp');
         if (dcUtcDayView) {
             var dayMs = 86400000;
             var splitT = (tNow != null && isFinite(tNow)) ? Number(tNow) : ((lastRenderHistory && lastRenderHistory.length) ? lastRenderHistory[lastRenderHistory.length - 1].t : t0);
@@ -2219,6 +2220,49 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         }
     }
     // 局部采样间隔（毫秒）：取位置前后各 4 个相邻间隔的中位数。
+    // dc: 断档阈值随局部采样间隔放宽。服务端 7 天前按小时抽稀、前端再按像素抽稀后
+    //     点距会到 2~3 小时，固定 3 小时阈值会把整段旧数据误判成断档并整段清空。
+    function dcAdaptiveGapMs(arr, idx) {
+        var need = dcLocalStepMs(arr, idx) * 2.5;
+        return need > CONFIG.DASH_GAP_MS ? need : CONFIG.DASH_GAP_MS;
+    }
+
+    // dc: 与增速同一条时间域平滑：三角核平方加权，按「对称 → 向后」配比分配前后窗口。
+    function dcSmoothByWindow(vals, arr, winH, ruleMix) {
+        var winMs = Math.max(0, Math.min(24, winH)) * 3600e3;
+        if (!(winMs > 0)) return vals;
+        var past = (winMs / 2) * (1 - ruleMix) + Math.min(winMs / 4, 30 * 60e3) * ruleMix;
+        var future = winMs - past;
+        var out = vals.slice(), n = vals.length, lo = 0, hi = 0;
+        for (var i = 0; i < n; i++) {
+            if (vals[i] == null) continue;
+            var ti = arr[i].t;
+            while (lo < n && arr[lo].t < ti - past) lo++;
+            if (hi < lo) hi = lo;
+            while (hi < n && arr[hi].t <= ti + future) hi++;
+            var num = 0, den = 0;
+            for (var j = lo; j < hi; j++) {
+                if (vals[j] == null) continue;
+                var dt = arr[j].t - ti;
+                var half = dt < 0 ? past : future;
+                if (!(half > 0)) continue;
+                var w = 1 - Math.abs(dt) / half;
+                if (!(w > 0)) continue;
+                w = w * w;
+                num += vals[j] * w; den += w;
+            }
+            if (den > 0) out[i] = num / den;
+        }
+        return out;
+    }
+
+    // dc: {t: v} 时间查表，把「每条快照都全表扫用户曲线」降成一次哈希查询。
+    function dcTimeMap(pts) {
+        var map = Object.create(null);
+        for (var i = 0; i < pts.length; i++) map[pts[i].t] = pts[i].v;
+        return map;
+    }
+
     function dcLocalStepMs(arr, idx) {
         if (!arr || arr.length < 2) return 10 * 60000;
         var ds = [];
@@ -2357,12 +2401,17 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         curViewT0 = vT0;
         curViewT1 = vT1;
 
-        // ★ 泳道：周榜/月榜锁死最早可选范围（周一 / 1 号 08:00）
+        // ★ 泳道：周榜/月榜的时间轴就是本期跨度，左端最多回看 3 天 / 7 天。
         if (viewMode === 'bars') {
             var bsT = scopeStartT(vT1);
-            if (bsT != null && vT0 < bsT) {
-                vT0 = bsT;
-                if (vT0 >= vT1) vT0 = Math.max(tMin, vT1 - 3600e3);
+            if (bsT != null) {
+                // 本期起点是硬下界：再早的数据属于上一个周期，分数已经清过。
+                var dcLookback = (scopeMode === 'week') ? 3 * 86400e3 : 7 * 86400e3;
+                var dcFloor = Math.max(bsT, vT1 - dcLookback);
+                if (vT0 < dcFloor) vT0 = dcFloor;
+                // 若本期已过的时长不足回看窗口，左端直接顶到本期起点。
+                if (vT0 < bsT) vT0 = bsT;
+                if (vT0 >= vT1) vT0 = Math.max(bsT, vT1 - 3600e3);
                 curViewT0 = vT0;
             }
             // 记住本榜单的时间窗口，切换榜单/模式后各自恢复
@@ -2691,6 +2740,29 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         return d.getTime();
     }
 
+    // dc: 泳道时间轴 = 当前周/月的完整跨度。返回 {t0, t1}；非泳道或总榜返回 null。
+    function dcBarsAxisOf(tMax) {
+        if (viewMode !== 'bars') return null;
+        var bs = scopeStartT(tMax);
+        if (bs == null) return null;
+        var next = bs;
+        if (scopeMode === 'week') next = bs + 7 * 86400e3;
+        else { var d = new Date(bs); d.setMonth(d.getMonth() + 1); next = d.getTime(); }
+        if (!(next > bs)) return null;
+        return { t0: bs, t1: next };
+    }
+
+    // dc: 泳道里「已经过到哪儿」的百分比：右把手最多拖到这里，再往右是还没到的时间。
+    function dcBarsReachedPct() {
+        var h = lastRenderHistory;
+        if (!h || !h.length) return 1;
+        var tMax = h[h.length - 1].t;
+        var ax = dcBarsAxisOf(tMax);
+        if (!ax) return 1;
+        var p = (tMax - ax.t0) / (ax.t1 - ax.t0);
+        return Math.max(0.001, Math.min(1, p));
+    }
+
     // dc: 每个榜单的默认时间选区：
     //   周榜 = min(3 天, 本周已过时间)，月榜 = 7 天，总榜 = 5 天。
     function defaultScopeSpan(now) {
@@ -2701,7 +2773,8 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             return Math.max(3600e3, Math.min(3 * DAY, elapsed));
         }
         if (scopeMode === 'month') return 7 * DAY;
-        return 5 * DAY;
+        // dc: 总榜默认 15 天（原来是 5 天），和「周榜 3 天 / 月榜 7 天」同一套口径。
+        return 15 * DAY;
     }
     function defaultBarsSpan(now) { return defaultScopeSpan(now); }
     // ---------- 模式：积分 / 增速 ----------
@@ -3122,7 +3195,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 for (var qs = 1; qs < arr.length; qs++) {
                     if (arr[qs].v == null || arr[qs - 1].v == null) continue;
                     if (valsUse[qs] == null || valsUse[qs - 1] == null) continue;
-                    if (arr[qs].t - arr[qs - 1].t > CONFIG.DASH_GAP_MS) continue;   // 跨缺口
+                    if (arr[qs].t - arr[qs - 1].t > dcAdaptiveGapMs(arr, qs)) continue;   // 跨缺口
                     var dtS = (arr[qs].t - arr[qs - 1].t) / 60000;
                     if (!(dtS > 0)) continue;
                     var rs = (valsUse[qs] - valsUse[qs - 1]) / dtS;
@@ -3148,7 +3221,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                     if (arr[i].v == null) { out[i] = null; continue; }
                     // ★ 数据缺口 > 3 小时：缺口后第一个增速值被稀释（增量摊到整段缺口上），
                     //   置空不画，改由虚线直接跨接缺口两端
-                    if (prevValidT != null && arr[i].t - prevValidT > CONFIG.DASH_GAP_MS) {
+                    if (prevValidT != null && arr[i].t - prevValidT > dcAdaptiveGapMs(arr, i)) {
                         out[i] = null;
                         prevValidT = arr[i].t;
                         continue;
@@ -3432,7 +3505,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                         var prevSeq = seq[seq.length - 1];
                         brk = brk || (viewMode === 'pts' && isBreakAt(pts[i], 'points', scopeMode, prevSeq.t, pts[i].t));
                         if (brk) edge = 'break';
-                        else if (pts[i].t - prevSeq.t > CONFIG.DASH_GAP_MS) edge = dcGapLeftBoard(history, id, prevSeq.t, pts[i].t) ? 'drop' : 'dash';
+                        else if (pts[i].t - prevSeq.t > dcAdaptiveGapMs(pts, i)) edge = dcGapLeftBoard(history, id, prevSeq.t, pts[i].t) ? 'drop' : 'dash';
                         else if (prevSeq.raw + 1 !== i) edge = 'straight';
                         else if (pts[i].t >= rawRecentT || prevSeq.t >= rawRecentT) edge = 'straight';
                         else edge = 'curve';
@@ -3786,7 +3859,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                     var prevSeq = seq[seq.length - 1];
                     var brk = isBreakAt(history[i], 'diff', scopeMode, prevSeq.t, history[i].t) || isCrossDayBreak(history[i], diffAnon);
                     if (brk) edge = 'break';
-                    else if (history[i].t - prevSeq.t > CONFIG.DASH_GAP_MS) edge = 'dash';
+                    else if (history[i].t - prevSeq.t > dcAdaptiveGapMs(history, i)) edge = 'dash';
                     else if (prevSeq.raw + 1 !== i) edge = 'straight';
                     else if (history[i].t >= rawRecentT || prevSeq.t >= rawRecentT) edge = 'straight';
                     else edge = 'curve';
@@ -3904,7 +3977,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             if (loIdx >= i) loIdx = i - 1;   // 窗口起点落在上一条之后：退一条兜底
             if (loIdx < 0 || i - loIdx < 1) continue;
             // ★ 缺口 > 3 小时后第一个点（值被稀释）→ 置空，虚线跨接
-            if (i > 0 && history[i].t - history[i - 1].t > CONFIG.DASH_GAP_MS) continue;
+            if (i > 0 && history[i].t - history[i - 1].t > dcAdaptiveGapMs(history, i)) continue;
 
             // 全站增量 = 窗口末端全站总积分 − 窗口起点
             var totalGlobalDelta = 0;
@@ -3930,12 +4003,9 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 var next = history[j];
                 for (var a = 0; a < ids.length; a++) {
                     var pid = ids[a];
-                    var pCur = people[pid].pts;
-                    var vPrev = null, vNext = null;
-                    for (var m = 0; m < pCur.length; m++) {
-                        if (pCur[m].t === prev.t) vPrev = pCur[m].v;
-                        if (pCur[m].t === next.t) vNext = pCur[m].v;
-                    }
+                    // dc: 时间查表代替全表扫；同一份 pts 只建一次
+                    var pCur = people[pid].tMap || (people[pid].tMap = dcTimeMap(people[pid].pts));
+                    var vPrev = pCur[prev.t], vNext = pCur[next.t];
                     if (vPrev != null && vNext != null) {
                         var d2 = vNext - vPrev;
                         // ★ 与增速同一条判据：单段增量折成每分钟超过上限（榜一除外）的，
@@ -4011,6 +4081,13 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
 
         // 相对增速沿用上面算好的 1 小时占比；容差点与曲线由 dcReadDrawSeq 统一处理。
         var ratioTolPx = RATIO_SMOOTH_ENABLED ? plotH * RATIO_SMOOTH_TOLERANCE_PX : 0;
+        // dc: 这一小时的「占比」比增速更容易抖；接上增速那套时间域平滑
+        //     （三角核平方加权 + 对称/向后配比），长窗口下才不至于全是毛刺。
+        if (RATIO_SMOOTH_ENABLED && rateSmoothWindowH > 0) {
+            for (var rs2 = 0; rs2 < series.length; rs2++) {
+                series[rs2] = dcSmoothByWindow(series[rs2], history, rateSmoothWindowH, rateSmoothRuleMix);
+            }
+        }
 
         ctx.fillStyle = dcCv('muted');
         ctx.font = '10px system-ui, sans-serif';
@@ -4097,7 +4174,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                     var edge = 'break';
                     if (seq.length) {
                         var prevSeq = seq[seq.length - 1];
-                        if (history[i].t - prevSeq.t > CONFIG.DASH_GAP_MS) edge = dcGapLeftBoard(history, id, prevSeq.t, history[i].t) ? 'drop' : 'dash';
+                        if (history[i].t - prevSeq.t > dcAdaptiveGapMs(history, i)) edge = dcGapLeftBoard(history, id, prevSeq.t, history[i].t) ? 'drop' : 'dash';
                         else if (prevSeq.raw + 1 !== i) edge = 'straight';
                         else edge = 'curve';
                     }
@@ -5297,7 +5374,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 // ★ 回归窗口跨越大缺口（>3 小时）时斜率被稀释 → 置空，虚线跨接
                 var hasGap = false;
                 for (var g2 = lo + 1; g2 < hi; g2++) {
-                    if (raw[g2].t - raw[g2 - 1].t > CONFIG.DASH_GAP_MS) { hasGap = true; break; }
+                    if (raw[g2].t - raw[g2 - 1].t > dcAdaptiveGapMs(raw, g2)) { hasGap = true; break; }
                 }
                 if (hasGap) { series.push(null); continue; }
                 var sx = 0, sy = 0;
@@ -5469,7 +5546,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 if (seq.length) {
                     var prevSeq = seq[seq.length - 1];
                     if (isBreakAt(raw[a], 'global', scopeMode)) edge = 'break';
-                    else if (raw[a].t - prevSeq.t > CONFIG.DASH_GAP_MS) edge = 'dash';
+                    else if (raw[a].t - prevSeq.t > dcAdaptiveGapMs(raw, a)) edge = 'dash';
                     else if (prevSeq.raw + 1 !== a) edge = 'straight';
                     else edge = 'curve';
                 }
@@ -5488,7 +5565,8 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         ctx.font = '10px system-ui, sans-serif';
         ctx.textAlign = 'right';
         ctx.textBaseline = 'top';
-        ctx.fillText(scopeName + ' 全站积分增量速度（分/分钟）', padL + plotW - 4, padT + 2);
+        // dc: 这行说明按榜单写「周榜全站积分增量速度」，但数据始终来自总榜，
+        //     还会和引擎标记/图例叠在一起，去掉。
     }
 
 
@@ -6855,15 +6933,30 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         dcUtcDayView = false;   // dc: 手动拖动时间轴即退出「查看当前UTC日」视图
         dcScopeSpanAuto = false; // dc: 手动选区后不再跟随榜单默认跨度
 
+        // dc: 泳道模式把时间轴改成均匀线性：整根滑块 = 当前周/月的完整时间跨度。
+        //     周榜/月榜也能拖到哪里一目了然，不再有「二次段 + 3 天线性段」的分界。
+        var dcBarsAxis = null;
+        if (viewMode === 'bars') {
+            var dcBs = scopeStartT(tMax);
+            if (dcBs != null) {
+                // 本期：从榜单开始到「当前周/月」的结束（下一期清榜时刻）
+                var dcNext = dcBs;
+                if (scopeMode === 'week') dcNext = dcBs + 7 * 86400e3;
+                else { var dn = new Date(dcBs); dn.setMonth(dn.getMonth() + 1); dcNext = dn.getTime(); }
+                dcBarsAxis = { t0: dcBs, t1: dcNext };
+            }
+        }
+
         var RECENT_SPAN = 3 * 86400e3;
         var RECENT_PCT = 0.4;
         var recentStart = Math.max(tMin, tMax - RECENT_SPAN);
         var LINEAR_PCT = RECENT_PCT;
         var CURVE_PCT = 1 - LINEAR_PCT;
 
-        // pct → time：左段二次，右段线性（最近 3 天）
+        // pct → time：泳道用均匀线性；其余模式仍是左段二次、右段线性（最近 3 天）
         function pctToTime(pct) {
             pct = Math.max(0, Math.min(1, pct));
+            if (dcBarsAxis) return dcBarsAxis.t0 + pct * (dcBarsAxis.t1 - dcBarsAxis.t0);
             if (pct >= CURVE_PCT) {
                 var subPct = (pct - CURVE_PCT) / LINEAR_PCT;
                 return recentStart + subPct * (tMax - recentStart);
@@ -6893,6 +6986,9 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         // ★ 泳道模式：周榜/月榜锁死最早可选范围（周一 / 1 号 08:00）
         if (viewMode === 'bars') {
             barsTouchPending = true;
+            // dc: 右端不许超过最新数据（还没到的时间不在可选范围里）
+            if (t1 > tMax) t1 = tMax;
+            if (t0 > t1 - minSpan) t0 = Math.max(tMin, t1 - minSpan);
             var bsDrag = scopeStartT(t1);
             if (bsDrag != null && t0 < bsDrag) {
                 t0 = bsDrag;
@@ -7060,6 +7156,11 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                         rr = l + w;
                     }
 
+                    // dc: 泳道模式右把手不能拖到还没到的时间，整段平移也不能越过「现在」。
+                    if (viewMode === 'bars') {
+                        var dcCap = dcBarsReachedPct();
+                        if (rr > dcCap) { rr = dcCap; if (l > rr - 0.001) l = Math.max(0, rr - 0.001); }
+                    }
                     trackEl.dataset.pctL = l;
                     trackEl.dataset.pctR = rr;
                     updateHandles(l, rr);
@@ -7107,6 +7208,10 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 dragKind = 'R';
             }
 
+            if (viewMode === 'bars') {
+                var dcCapClick = dcBarsReachedPct();
+                if (rr > dcCapClick) { rr = dcCapClick; if (l > rr - 0.001) l = Math.max(0, rr - 0.001); }
+            }
             trackEl.dataset.pctL = l;
             trackEl.dataset.pctR = rr;
             updateHandles(l, rr);
@@ -7682,14 +7787,29 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         var tMin = h[0].t, tMax = h[h.length - 1].t;
         var total = tMax - tMin;
 
+        // dc: 泳道用均匀线性映射，与 pctToTime 保持一致；其余模式保持原来的二次 + 线性。
+        var dcBarsAxis2 = null;
+        if (viewMode === 'bars') {
+            var dcBs2 = scopeStartT(tMax);
+            if (dcBs2 != null) {
+                var dcNext2 = dcBs2;
+                if (scopeMode === 'week') dcNext2 = dcBs2 + 7 * 86400e3;
+                else { var dn2 = new Date(dcBs2); dn2.setMonth(dn2.getMonth() + 1); dcNext2 = dn2.getTime(); }
+                dcBarsAxis2 = { t0: dcBs2, t1: dcNext2 };
+            }
+        }
+
         var RECENT_SPAN = 3 * 86400e3;
         var RECENT_PCT = 0.4;
         var recentStart = Math.max(tMin, tMax - RECENT_SPAN);
         var LINEAR_PCT = RECENT_PCT;
         var CURVE_PCT = 1 - LINEAR_PCT;
 
-        // time → pct：pctToTime 的逆函数
         function timeToPct(t) {
+            if (dcBarsAxis2) {
+                var dsp = dcBarsAxis2.t1 - dcBarsAxis2.t0;
+                return dsp > 0 ? Math.max(0, Math.min(1, (t - dcBarsAxis2.t0) / dsp)) : 0;
+            }
             if (total <= 0) return 0;
             if (t >= recentStart) {
                 var recentSpan = tMax - recentStart;
@@ -7726,6 +7846,43 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         hREl.style.left = (pR / totalWidth * 100) + '%';
         selEl.style.left = (pctL * 100) + '%';
         selEl.style.width = ((pctR - pctL) * 100) + '%';
+        // dc: 泳道模式下，选区右侧到轨道末尾铺一层灰，表示「当前周/月已经到头」。
+        // dc: 旧映射的 60% 分界线只在非线性轴下有意义，泳道隐藏它。
+        var dcTrackNow = document.getElementById(PANEL_ID + '-track');
+        if (dcTrackNow) {
+            var dcKids = dcTrackNow.children;
+            for (var dcKi = 0; dcKi < dcKids.length; dcKi++) {
+                var dcK = dcKids[dcKi];
+                if (!dcK.id) {
+                    // dc: 非线性渐变底和 60% 分界线都属于旧映射，泳道下隐藏。
+                    dcK.style.display = (viewMode === 'bars') ? 'none' : '';
+                }
+            }
+        }
+        var dcGreyEl = document.getElementById(PANEL_ID + '-axisgrey');
+        if (viewMode === 'bars') {
+            if (!dcGreyEl) {
+                var dcTrack = document.getElementById(PANEL_ID + '-track');
+                if (dcTrack && dcTrack.parentNode) {
+                    dcGreyEl = document.createElement('div');
+                    dcGreyEl.id = PANEL_ID + '-axisgrey';
+                    // dc: 斜线纹 + 低饱和底色；只填「还没到」的时间。
+                    dcGreyEl.style.cssText = 'position:absolute;top:0;bottom:0;border-radius:2px;pointer-events:none;display:none;' +
+                        'background-color:rgba(120,130,145,.16);' +
+                        'background-image:repeating-linear-gradient(45deg,rgba(150,160,175,.32) 0 2px,rgba(0,0,0,0) 2px 6px);';
+                    dcTrack.appendChild(dcGreyEl);
+                }
+            }
+            if (dcGreyEl) {
+                // dc: 未经过的时间 = 最新数据时刻到本期结束，和右把手位置无关。
+                var dcReached = dcBarsReachedPct();
+                dcGreyEl.style.display = '';
+                dcGreyEl.style.left = (dcReached * 100) + '%';
+                dcGreyEl.style.width = (Math.max(0, 1 - dcReached) * 100) + '%';
+            }
+        } else if (dcGreyEl) {
+            dcGreyEl.style.display = 'none';
+        }
 
         // ★ 当前选中时间长度，格式化为「X 天 Y 小时」
         if (lblSpan) {
@@ -10114,8 +10271,9 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         var w = Math.max(0, x2 - x1);
         if (!(w > 0.5)) return;
         // 蓝=AVX2，橙=官方；没有官方记录时整段就是蓝色
+        // dc: 每段自己铺满整段，后一段直接覆盖前一段，不做叠加混色。
         ctx.fillStyle = engineKindColor(kind, 0.055);
-        ctx.fillRect(x1, padT, w, plotH);
+        ctx.fillRect(Math.round(x1), padT, Math.ceil(w), plotH);
     }
 
     function drawEngineBands(ctx, padL, padT, plotW, plotH, xAt, t0, t1, evList) {
