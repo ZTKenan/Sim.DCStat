@@ -1332,6 +1332,18 @@ const server = http.createServer(async (req, res) => {
             return sendJson(res, out.status, out.body);
         }
 
+        // 隐私指令：本站接受「不再追踪 / 清除数据」请求后，把名单下发给独立脚本，
+        // 让它停止记录这些人并删掉本机已有的历史。只下发匹配键，不含显示名和原因。
+        if (url === '/api/privacy' && method === 'GET') {
+            const optOuts = ownerData.optOutKeys ? ownerData.optOutKeys() : [];
+            return sendJson(res, 200, {
+                ok: true,
+                optOuts,
+                updatedAt: ownerData.revision ? ownerData.revision : null,
+                serverTime: Date.now()
+            });
+        }
+
         if (url === '/api/contributors' && method === 'GET') {
             try {
                 // 有缓存就立刻返回（过期也先用着，后台刷新），只有一次都没有时才等回源。

@@ -5,6 +5,7 @@
 // @run-at       document-idle
 // @grant        GM_xmlhttpRequest
 // @connect      cdn.wfsim.app
+// @connect      dc.jiuuvd.cn
 // @version      1.79
 // @description  Sim.DCStat · 基于 WFSim 公开贡献者数据的积分统计工具：增速、分差、泳道、积分分布等。读取 https://cdn.wfsim.app/stats/contributors.json
 // ==/UserScript==
@@ -1093,6 +1094,266 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             (Array.isArray(e.p) || Array.isArray(e.snap));
     }
 
+    // ================= dc: 独立版存储与数据来源 =================
+    // 采集全部公开具名用户后，一次快照约 6KB，几十天就是好几 MB，localStorage 的
+    // 4MB 配额装不下（实测 8.4MB），超了会一路砍半。历史改存 IndexedDB，
+    // localStorage 只留一小份最近的快照当同步读的缓存。
+    var DC_IDB_NAME = 'wfsim-dc-history';
+    var DC_IDB_STORE = 'kv';
+    var DC_IDB_KEY = 'history';
+    var DC_LS_MIRROR_MAX = 900000;   // localStorage 只镜像这么多字节，超了就只留 IndexedDB
+    var DC_SITE_BASE = 'https://dc.jiuuvd.cn';
+    var DC_BLOCK_KEY = 'wfsim-dc-standalone-blocked-v1';
+    var DC_PULL_MS = 30 * 60 * 1000;
+    var dcIdbDb = null;
+    var dcIdbOpening = null;
+
+    function dcIdbOpen() {
+        if (dcIdbDb) return Promise.resolve(dcIdbDb);
+        if (dcIdbOpening) return dcIdbOpening;
+        dcIdbOpening = new Promise(function (resolve) {
+            var done = false;
+            function finish(db) { if (done) return; done = true; resolve(db || null); }
+            try {
+                var req = indexedDB.open(DC_IDB_NAME, 1);
+                req.onupgradeneeded = function () {
+                    var db = req.result;
+                    if (!db.objectStoreNames.contains(DC_IDB_STORE)) db.createObjectStore(DC_IDB_STORE);
+                };
+                req.onsuccess = function () { dcIdbDb = req.result; finish(dcIdbDb); };
+                req.onerror = function () { finish(null); };
+                req.onblocked = function () { finish(null); };
+            } catch (e) { finish(null); }
+            setTimeout(function () { finish(dcIdbDb); }, 4000);
+        });
+        return dcIdbOpening;
+    }
+    function dcIdbRead() {
+        return dcIdbOpen().then(function (db) {
+            if (!db) return null;
+            return new Promise(function (resolve) {
+                try {
+                    var req = db.transaction(DC_IDB_STORE, 'readonly').objectStore(DC_IDB_STORE).get(DC_IDB_KEY);
+                    req.onsuccess = function () { resolve(req.result || null); };
+                    req.onerror = function () { resolve(null); };
+                } catch (e) { resolve(null); }
+            });
+        });
+    }
+    function dcIdbWrite(list) {
+        return dcIdbOpen().then(function (db) {
+            if (!db) return false;
+            return new Promise(function (resolve) {
+                try {
+                    var tx = db.transaction(DC_IDB_STORE, 'readwrite');
+                    tx.objectStore(DC_IDB_STORE).put(list, DC_IDB_KEY);
+                    tx.oncomplete = function () { resolve(true); };
+                    tx.onerror = function () { resolve(false); };
+                    tx.onabort = function () { resolve(false); };
+                } catch (e) { resolve(false); }
+            });
+        });
+    }
+    /// 落盘：IndexedDB 存全部，localStorage 只在体积够小时镜像一份。
+    function dcPersistHistory(list) {
+        var raw = '';
+        try { raw = JSON.stringify(list); } catch (e) { raw = ''; }
+        if (raw && raw.length <= DC_LS_MIRROR_MAX) {
+            try { localStorage.setItem(STORE_KEY, raw); } catch (e) {}
+        } else {
+            try { localStorage.removeItem(STORE_KEY); } catch (e) {}
+        }
+        dcIdbWrite(list);
+    }
+
+    /// 启动时从 IndexedDB 取回历史：localStorage 里那份可能因为体积没镜像。
+    function dcHydrateHistory() {
+        return dcIdbRead().then(function (stored) {
+            if (!Array.isArray(stored) || !stored.length) {
+                // 第一次用 IndexedDB：把 localStorage 里已有的历史搬过去。
+                var have = loadHistory();
+                if (have && have.length) dcIdbWrite(have);
+                return false;
+            }
+            var local = memHistory || [];
+            var localLast = local.length ? local[local.length - 1].t : 0;
+            var storedLast = stored[stored.length - 1].t;
+            if (storedLast < localLast) { dcIdbWrite(local); return false; }
+            memHistory = stored;
+            if (SHOW_PANEL_HERE && stored.length) {
+                if (lastRenderHistory && lastRenderHistory.length) render(stored);
+                else { var p = document.getElementById(PANEL_ID); if (p) render(stored); }
+            }
+            return true;
+        }).catch(function () { return false; });
+    }
+
+    // ---------- 不再追踪名单（由本站下发） ----------
+    function dcLoadBlocked() {
+        try {
+            var raw = localStorage.getItem(DC_BLOCK_KEY);
+            var o = raw ? JSON.parse(raw) : null;
+            if (o && Array.isArray(o.rows)) return o.rows;
+        } catch (e) {}
+        return [];
+    }
+    // 和 i 并列的数组：删人时长度必须保持一致，否则快照会被判成非法。
+    var PARALLEL_FIELDS = ['p', 'w', 'r', 'ra', 'rw', 'rm'];
+    var dcBlockedRows = dcLoadBlocked();
+    function dcSaveBlocked(rows) {
+        dcBlockedRows = rows || [];
+        try { localStorage.setItem(DC_BLOCK_KEY, JSON.stringify({ v: 1, rows: dcBlockedRows })); } catch (e) {}
+    }
+    function dcIsBlockedRow(row) {
+        if (!row || !dcBlockedRows.length) return false;
+        var prof = row.profile != null ? String(row.profile) : '';
+        var name = String(row.name == null ? '' : row.name).trim();
+        for (var i = 0; i < dcBlockedRows.length; i++) {
+            var b = dcBlockedRows[i];
+            if (b.profile && prof && String(b.profile) === prof) return true;
+            if (b.username && name && String(b.username) === name) return true;
+        }
+        return false;
+    }
+    /// 收到「不再追踪」后，把本机已有的这些人的历史一并删掉。
+    function dcPurgeBlocked() {
+        if (!dcBlockedRows.length) return 0;
+        var names = loadIdNames();
+        var profiles = loadProfiles();
+        var dropIds = {};
+        var i, k;
+        for (k in names) {
+            if (!Object.prototype.hasOwnProperty.call(names, k)) continue;
+            if (dcIsBlockedRow({ name: names[k] })) dropIds[k] = 1;
+        }
+        for (k in profiles) {
+            if (!Object.prototype.hasOwnProperty.call(profiles, k)) continue;
+            var prof = String(k).replace(/^p:/, '');
+            if (dcIsBlockedRow({ profile: prof })) dropIds[String(profiles[k])] = 1;
+        }
+        var drop = Object.keys(dropIds);
+        if (!drop.length) return 0;
+        var h = memHistory || loadHistory();
+        var removed = 0;
+        for (var e = 0; e < h.length; e++) {
+            var entry = h[e];
+            if (!entry || !Array.isArray(entry.i)) continue;
+            var keepI = [], keepIdx = [];
+            for (i = 0; i < entry.i.length; i++) {
+                if (dropIds[String(entry.i[i])]) { removed++; continue; }
+                keepI.push(entry.i[i]); keepIdx.push(i);
+            }
+            if (keepI.length === entry.i.length) continue;
+            entry.i = keepI;
+            for (var f = 0; f < PARALLEL_FIELDS.length; f++) {
+                var fld = PARALLEL_FIELDS[f];
+                if (!Array.isArray(entry[fld])) continue;
+                var na = [];
+                for (i = 0; i < keepIdx.length; i++) na.push(entry[fld][keepIdx[i]]);
+                entry[fld] = na;
+            }
+        }
+        for (i = 0; i < drop.length; i++) {
+            delete names[drop[i]];
+            delete names[String(drop[i])];
+        }
+        saveIdNames(names);
+        for (k in profiles) {
+            if (!Object.prototype.hasOwnProperty.call(profiles, k)) continue;
+            if (dropIds[String(profiles[k])]) delete profiles[k];
+        }
+        saveProfiles(profiles);
+        if (removed) {
+            memHistory = h;
+            dcPersistHistory(h);
+            if (lastRenderHistory && lastRenderHistory.length) render(h);
+        }
+        return removed;
+    }
+    /// 拉本站的「不再追踪」名单。本站不接受追踪指令时静默跳过。
+    function dcPullPrivacy() {
+        return new Promise(function (resolve) {
+            try {
+                GM_xmlhttpRequest({
+                    method: 'GET',
+                    url: DC_SITE_BASE + '/api/privacy',
+                    timeout: 12000,
+                    onload: function (res) {
+                        if (res.status !== 200) return resolve(false);
+                        var j = null;
+                        try { j = JSON.parse(res.responseText); } catch (e) { return resolve(false); }
+                        if (!j || !j.ok || !Array.isArray(j.optOuts)) return resolve(false);
+                        var rows = j.optOuts.map(function (x) {
+                            return { profile: x.profile || null, username: x.username || null };
+                        });
+                        var before = JSON.stringify(dcBlockedRows);
+                        dcSaveBlocked(rows);
+                        var purged = dcPurgeBlocked();
+                        if (purged) presetToast('已按本站要求清除 ' + purged + ' 个点位');
+                        resolve(before !== JSON.stringify(rows) || purged > 0);
+                    },
+                    onerror: function () { resolve(false); },
+                    ontimeout: function () { resolve(false); }
+                });
+            } catch (e) { resolve(false); }
+        });
+    }
+
+    // ---------- 优先用本站的历史（按需取数） ----------
+    var dcPullBusy = false;
+    function dcPullServerHistory() {
+        if (dcPullBusy) return Promise.resolve(false);
+        dcPullBusy = true;
+        return new Promise(function (resolve) {
+            try {
+                GM_xmlhttpRequest({
+                    method: 'GET',
+                    url: DC_SITE_BASE + '/api/bootstrap?days=0',
+                    timeout: 30000,
+                    onload: function (res) {
+                        dcPullBusy = false;
+                        if (res.status !== 200) return resolve(false);
+                        var j = null;
+                        try { j = JSON.parse(res.responseText); } catch (e) { return resolve(false); }
+                        if (!j || !j.ok || !Array.isArray(j.entries)) return resolve(false);
+                        try {
+                            // 沿用本站那套 id，本机后续采样才能和取回的历史接上同一个人。
+                            if (j.keys && j.keys.map) localStorage.setItem(KEYS_KEY, JSON.stringify(j.keys));
+                            if (j.names && typeof j.names === 'object') saveIdNames(Object.assign(loadIdNames(), j.names));
+                            if (j.profiles && typeof j.profiles === 'object') saveProfiles(Object.assign(loadProfiles(), j.profiles));
+                        } catch (e) {}
+                        var server = j.entries.filter(validEntry);
+                        var local = memHistory || loadHistory();
+                        var serverLast = server.length ? server[server.length - 1].t : 0;
+                        var merged = server.slice();
+                        for (var i = 0; i < local.length; i++) {
+                            if (local[i] && typeof local[i].t === 'number' && local[i].t > serverLast) merged.push(local[i]);
+                        }
+                        merged.sort(function (a, b) { return a.t - b.t; });
+                        memHistory = merged;
+                        dcPersistHistory(merged);
+                        if (SHOW_PANEL_HERE && merged.length) render(merged);
+                        resolve(true);
+                    },
+                    onerror: function () { dcPullBusy = false; resolve(false); },
+                    ontimeout: function () { dcPullBusy = false; resolve(false); }
+                });
+            } catch (e) { dcPullBusy = false; resolve(false); }
+        });
+    }
+    /// 本站优先：能取到就用它的历史，取不到就继续用本机的。
+    function dcStartDataSources() {
+        dcHydrateHistory().then(function () {
+            return dcPullPrivacy();
+        }).then(function () {
+            return dcPullServerHistory();
+        }).then(function () {
+            if (SHOW_PANEL_HERE && (memHistory || []).length) render(memHistory);
+        }).catch(function () {});
+        setInterval(function () { dcPullPrivacy(); }, 10 * 60 * 1000);
+        setInterval(function () { dcPullServerHistory(); }, DC_PULL_MS);
+    }
+
     function loadHistory() {
         if (memHistory) return memHistory;
         var arr = null;
@@ -1163,14 +1424,10 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             }
             if (h.length > HARD_CAP) h = h.slice(h.length - HARD_CAP);
             memHistory = h;
-            localStorage.setItem(STORE_KEY, JSON.stringify(h));
+            dcPersistHistory(h);
         } catch (e) {
-            try {
-                h = h.slice(Math.floor(h.length / 2));
-                memHistory = h;
-                localStorage.setItem(STORE_KEY, JSON.stringify(h));
-                presetToast('存储写满了，已丢弃最早的一半');
-            } catch (e2) {}
+            // dc: 落盘交给 dcPersistHistory；localStorage 满了不代表没存上。
+            try { presetToast('本次写入没有完成，稍后会重试'); } catch (e2) {}
         }
     }
 
@@ -8985,9 +9242,17 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                 return;
             }
         }
+        // dc: 采集范围放开到全部公开具名用户（原来只留三榜前 10 + 默认查看前后 5 名）。
+        //     存储已改走 IndexedDB，装得下；localStorage 那份只是小体积镜像。
         var pickKeys = {};
-        addBoardTop10(rankedAll, pickKeys); addBoardTop10(rankedWeek, pickKeys); addBoardTop10(rankedRecent, pickKeys);
-        addViewerAround(rankedAll, pickKeys); addViewerAround(rankedWeek, pickKeys); addViewerAround(rankedRecent, pickKeys);
+        for (var pk0 = 0; pk0 < rankedAll.length; pk0++) {
+            var pkRow = rankedAll[pk0];
+            if (!pkRow || pkRow.key == null) continue;
+            if (!isNamedRow(pkRow)) continue;
+            // 本站要求不再追踪的人不记。
+            if (dcIsBlockedRow(pkRow)) continue;
+            pickKeys[pkRow.key] = 1;
+        }
         var rec = [];
         for (var rk = 0; rk < rankedAll.length; rk++) if (pickKeys[rankedAll[rk].key]) rec.push(rankedAll[rk]);
         top = rec;
@@ -9449,6 +9714,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             var h = loadHistory();
             if (h.length) render(h);
         }
+        dcStartDataSources();
         tick();
     })();
 
@@ -10511,7 +10777,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                 dlg.style.cssText = 'position:fixed;inset:0;z-index:100003;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px';
                 var box = document.createElement('div'); box.style.cssText = 'width:min(420px,100%);max-height:min(520px,86vh);overflow:auto;background:var(--panel3,#12151b);color:var(--text,#e8eaee);border:1px solid var(--line-strong,#2c323d);border-radius:12px;padding:14px;font:13px/1.5 system-ui,sans-serif';
                 box.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px"><b>默认显示的用户</b><button type="button" data-dc-close style="background:none;border:0;color:var(--text-2,#a6adbb);font-size:18px;cursor:pointer">×</button></div>' +
-                    '<p style="margin:0 0 8px;color:var(--text-2,#a6adbb);font-size:11.5px">选一位公开了用户名的贡献者。记录范围只保留三榜前 10 以及此人在各榜前后 5 名；不选时只看默认范围。</p>' +
+                    '<p style="margin:0 0 8px;color:var(--text-2,#a6adbb);font-size:11.5px">选一位公开了用户名的贡献者。记录全部公开具名用户。选一位后默认先看这个人。</p>' +
                     '<input id="dc-standalone-viewer-search" type="search" placeholder="输入用户名" style="width:100%;box-sizing:border-box;padding:7px 9px;border-radius:8px;border:1px solid var(--line,#2c323d);background:var(--panel2,#171a21);color:var(--text,#e8eaee);font:12px system-ui">' +
                     '<div id="dc-standalone-viewer-list" style="margin-top:8px"></div>' +
                     '<div style="margin-top:8px;text-align:right"><button type="button" id="dc-standalone-viewer-clear" style="background:none;border:1px solid var(--line,#2c323d);color:var(--text-2,#a6adbb);border-radius:8px;padding:5px 9px;cursor:pointer;font:12px system-ui">取消默认查看</button></div>';
@@ -10547,7 +10813,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                 var item = document.createElement('div'); item.className = PANEL_ID + '-mi'; item.setAttribute('data-mi', 'dcviewer');
                 item.style.cssText = 'padding:4px 8px;border-radius:4px;cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;';
                 item.textContent = '默认查看用户' + (dcStandaloneViewerName ? '：' + dcStandaloneViewerName : '…');
-                item.title = '选择默认查看用户；记录范围只保留三榜前 10 和该用户前后 5 名';
+                item.title = '选择默认查看用户；记录范围是全部公开具名用户';
                 item.addEventListener('mouseenter', function () { item.style.background = 'var(--hover,#262b35)'; });
                 item.addEventListener('mouseleave', function () { item.style.background = 'transparent'; });
                 item.addEventListener('click', function (ev) { ev.stopPropagation(); dcStandaloneOpenPicker(); });

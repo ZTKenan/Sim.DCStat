@@ -334,6 +334,11 @@ function createOwnerData(opts) {
     function ownerCount() { return data.owners.length; }
 
     readStore(); sweep(now());
-    return { importData, publish, unpublish, withdraw, clearData, disconnect, optOut, cancelOptOut, status, listPublic, isBlocked, blockedIdentity, aggregateHours, _file: file, _records: () => data.owners, _optOuts: () => data.optOuts, _ownerCount: ownerCount, get revision() { return revision; } };
+    // 对外只给「不追踪」需要的两个键：profile 和用户名。displayName 只是显示用，
+// 和上游榜单里的 name 不一定一致，拿它去匹配会误伤同名用户。
+function optOutKeys() {
+    return data.optOuts.map(x => ({ profile: x.profile || null, username: x.username || null }));
+}
+return { importData, publish, unpublish, withdraw, clearData, disconnect, optOut, cancelOptOut, status, listPublic, isBlocked, blockedIdentity, aggregateHours, optOutKeys, _file: file, _records: () => data.owners, _optOuts: () => data.optOuts, _ownerCount: ownerCount, get revision() { return revision; } };
 }
 module.exports = { createOwnerData, aggregateHours, validHour, hourMs, DEFAULT_TTL_MS, ANONYMOUS_NAME };
