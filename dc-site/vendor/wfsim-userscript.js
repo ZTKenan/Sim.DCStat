@@ -7856,7 +7856,10 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                     // dc: 斜线纹 + 低饱和底色；只填「还没到」的时间。
                     dcGreyEl.style.cssText = 'position:absolute;top:0;bottom:0;border-radius:2px;pointer-events:none;display:none;' +
                         'background-color:rgba(120,130,145,.16);' +
-                        'background-image:repeating-linear-gradient(45deg,rgba(150,160,175,.32) 0 2px,rgba(0,0,0,0) 2px 6px);';
+                        // dc: 固定 8×8 图块画同一条斜线（右上→左下），两角补上延续段：
+                        //     图块逐块相同，每条线像素级一致，不会因相位漂移显得粗细不匀。
+                        'background-image:url("data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20width=%278%27%20height=%278%27%3E%3Cpath%20d=%27M-2%202%20L2%20-2%20M0%208%20L8%200%20M6%2010%20L10%206%27%20stroke=%27rgba(150,160,175,0.32)%27%20stroke-width=%272%27%20fill=%27none%27/%3E%3C/svg%3E");' +
+                        'background-size:8px 8px;background-repeat:repeat;';
                     dcTrack.appendChild(dcGreyEl);
                 }
             }
