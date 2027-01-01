@@ -6,13 +6,13 @@
 // @run-at       document-idle
 // @grant        GM_xmlhttpRequest
 // @connect      cdn.wfsim.app
-// @version      1.84
+// @version      1.85
 // @description  Sim.DCStat · 基于 WFSim 公开贡献者数据的积分统计工具：增速、分差、泳道、积分分布等。读取 https://cdn.wfsim.app/stats/contributors.json
 // ==/UserScript==
 
 // ================= 版本约定 =================
 // 文件名保持不变（避免浏览器内容监听失效、以及被当成另一个脚本重复导入）；
-// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.84
+// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.85
 // ============================================
 
 
@@ -498,7 +498,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         return out;
     }
 
-    var UI_KEY = 'wfsim-hist-ui-v4';
+    var UI_KEY = 'wfsim-hist-ui-v5';
     // ★ 时间滑块「默认左边界」：点一次按钮把当前左把手的时间记下来，之后每次刷新网页
     //   都以这个时间作为左把手的起点（右端跟随最新数据，所以跨度会随时间变长）。
     //   只对 增速(rate)/相对增速(ratio)/分差(diff)/积分(pts)/活跃画像(activity) 生效；
@@ -981,11 +981,11 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
     function saveUI(o) {
         try { localStorage.setItem(UI_KEY, JSON.stringify(o)); } catch (e) {}
     }
-    /** 脚本版默认面板：高度占窗口 30%，宽度按绘图区约 2.1:1 反推；手机沿用原小面板。 */
+    /** 脚本版默认面板：高度占窗口 45%，宽度按绘图区约 2.1:1 反推；手机沿用原小面板。 */
     function defaultPanelGeom() {
         var vw = window.innerWidth, vh = window.innerHeight;
         if (vw <= 900) return { left: 40, top: 12, w: 560, h: 380 };
-        var h = Math.max(260, Math.min(vh - 16, Math.round(vh * 0.3)));
+        var h = Math.max(300, Math.min(vh - 16, Math.round(vh * 0.45)));
         var w = Math.max(420, Math.min(vw - 16, Math.round((h - 230) * 2.1 + 100)));
         return { left: Math.max(4, Math.round((vw - w) / 2)), top: 12, w: w, h: h };
     }
@@ -7949,7 +7949,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         if (dcRenderPending) return;
         dcRenderPending = requestAnimationFrame(function () {
             dcRenderPending = 0;
-            dcScheduleRender();
+            render(lastRenderHistory);
         });
     }
     function render(history) {

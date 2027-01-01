@@ -48,6 +48,12 @@ module.exports = function (api) {
         '局部采样间隔缓存'
     );
 
+    transform(function (code) {
+        const from = '            render(lastRenderHistory);\n        });';
+        const n = code.split(from).length - 1;
+        if (!n) throw new Error('交互重绘锚点缺失');
+        return code.split(from).join('            dcScheduleRender();\n        });');
+    }, '交互事件改用合并重绘');
     // 连续拖动（时间选区、平滑滑块、名次下拉）合并到下一帧，只画一次
     replace(
         '    function render(history) {',
@@ -62,12 +68,6 @@ module.exports = function (api) {
         '    function render(history) {',
         '连续拖动合并到一帧'
     );
-    transform(function (code) {
-        const from = '            render(lastRenderHistory);\n        });';
-        const n = code.split(from).length - 1;
-        if (!n) throw new Error('交互重绘锚点缺失');
-        return code.split(from).join('            dcScheduleRender();\n        });');
-    }, '交互事件改用合并重绘');
     replace(
         '        refreshDefLeftBtn();\n        render(lastRenderHistory);\n    };',
         '        refreshDefLeftBtn();\n        dcScheduleRender();\n    };',
