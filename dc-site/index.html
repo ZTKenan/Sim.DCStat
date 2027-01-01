@@ -210,7 +210,7 @@
     <button id="btn-hint" class="ghost-btn" title="显示关于（Esc 或再点一次关闭）">关于</button>
     <button id="btn-reset-ui" class="ghost-btn" title="把图表窗口的位置和大小恢复成默认">重置面板</button>
     <button id="btn-clear" class="ghost-btn danger local-only" title="清空服务端保存的历史快照">清空历史</button>
-    <a id="btn-script" class="ghost-btn" href="/download/wfsim-contrib-stats.user.js" download="Sim.DCStat 贡献者积分统计.user.js" title="下载原始油猴脚本（装到 Tampermonkey / Violentmonkey 后用）">油猴脚本</a>
+    <a id="btn-script" class="ghost-btn" href="/download/wfsim-contrib-stats.user.js?v=1.83" download="Sim.DCStat 贡献者积分统计.user.js" title="下载原始油猴脚本（装到 Tampermonkey / Violentmonkey 后用）">油猴脚本</a>
   </div>
 </header>
 
@@ -264,6 +264,6 @@
 <!-- self-ledger：只读本人账本（默认仅当前浏览器私有；公开是本人额外选择）。shim 先跑：补 GM 接口、铺好面板几何、从 /api/bootstrap 取共享历史写进 localStorage，
      然后才动态加载脚本本体（脚本是同步立即初始化的，早于数据写入就画不出东西） -->
 <script src="/self-ledger.js?v=20261230d"></script>
-<script src="/shim.js?v=20261230d"></script>
+<script src="/shim.js?v=20270101a"></script>
 </body>
 </html>

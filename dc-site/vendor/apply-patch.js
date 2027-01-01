@@ -1846,6 +1846,8 @@ require('./patch68')({ replace: replace, standalone: STANDALONE });
 require('./patch69')({ replace: replace });
 require('./patch70')({ replace: replace });
 require('./patch71')({ replace: replace });
+require('./patch72')({ replace: replace });
+require('./patch73')({ replace: replace });
 
 const TARGET = STANDALONE ? OUT_STANDALONE : OUT;
 fs.writeFileSync(TARGET, code, 'utf8');

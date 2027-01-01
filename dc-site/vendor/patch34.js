@@ -149,9 +149,8 @@ module.exports = function (api) {
     var DC_THEME_TOKENS_DARK = ${JSON.stringify(DARK)};
     var DC_THEME_TOKENS_LIGHT = ${JSON.stringify(LIGHT)};
     var dcCvCache = { theme: null, map: {} };
-    function dcIsLight() {
-        try { return document.documentElement.getAttribute('data-dc-theme') === 'light'; } catch (e) { return false; }
-    }
+    var dcThemeCur = 'dark';
+    function dcIsLight() { return dcThemeCur === 'light'; }
     function dcThemeName() { return dcIsLight() ? 'light' : 'dark'; }
     function dcCvTokens() { return dcIsLight() ? DC_THEME_TOKENS_LIGHT : DC_THEME_TOKENS_DARK; }
     function dcCv(key) {
@@ -208,6 +207,7 @@ module.exports = function (api) {
     }
     function dcApplyTheme(theme, persist) {
         theme = theme === 'light' ? 'light' : 'dark';
+        dcThemeCur = theme;
         try { document.documentElement.setAttribute('data-dc-theme', theme); } catch (e) {}
         if (persist !== false) { try { localStorage.setItem('dc-theme', theme); } catch (e) {} }
         dcCvCache = { theme: null, map: {} };
@@ -223,6 +223,7 @@ module.exports = function (api) {
     function dcInitTheme() {
         var t = 'dark';
         try { var s = localStorage.getItem('dc-theme'); if (s === 'light' || s === 'dark') t = s; } catch (e) {}
+        dcThemeCur = t;
         try { document.documentElement.setAttribute('data-dc-theme', t); } catch (e) {}
         dcInjectThemeStyle();
         dcCvCache = { theme: null, map: {} };

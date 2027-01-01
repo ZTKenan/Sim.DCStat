@@ -148,7 +148,7 @@ module.exports = function (api) {
         "                dlg.style.cssText = 'position:fixed;inset:0;z-index:100003;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px';\n" +
         "                var box = document.createElement('div'); box.style.cssText = 'width:min(420px,100%);max-height:min(520px,86vh);overflow:auto;background:var(--panel3,#12151b);color:var(--text,#e8eaee);border:1px solid var(--line-strong,#2c323d);border-radius:12px;padding:14px;font:13px/1.5 system-ui,sans-serif';\n" +
         "                box.innerHTML = '<div style=\"display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px\"><b>默认显示的用户</b><button type=\"button\" data-dc-close style=\"background:none;border:0;color:var(--text-2,#a6adbb);font-size:18px;cursor:pointer\">×</button></div>' +\n" +
-        "                    '<p style=\"margin:0 0 8px;color:var(--text-2,#a6adbb);font-size:11.5px\">选一位公开了用户名的贡献者。记录范围只保留三榜前 10 以及此人在各榜前后 5 名；不选时只看默认范围。</p>' +\n" +
+        "                    '<p style=\"margin:0 0 8px;color:var(--text-2,#a6adbb);font-size:11.5px\">选一位公开了用户名的贡献者。三榜积分（总/周/月）都会显示，按当前选择的榜单排序。</p>' +\n" +
         "                    '<input id=\"dc-standalone-viewer-search\" type=\"search\" placeholder=\"输入用户名\" style=\"width:100%;box-sizing:border-box;padding:7px 9px;border-radius:8px;border:1px solid var(--line,#2c323d);background:var(--panel2,#171a21);color:var(--text,#e8eaee);font:12px system-ui\">' +\n" +
         "                    '<div id=\"dc-standalone-viewer-list\" style=\"margin-top:8px\"></div>' +\n" +
         "                    '<div style=\"margin-top:8px;text-align:right\"><button type=\"button\" id=\"dc-standalone-viewer-clear\" style=\"background:none;border:1px solid var(--line,#2c323d);color:var(--text-2,#a6adbb);border-radius:8px;padding:5px 9px;cursor:pointer;font:12px system-ui\">取消默认查看</button></div>';\n" +
@@ -157,11 +157,16 @@ module.exports = function (api) {
         "                function draw() {\n" +
         "                    var q = dcStandaloneKeyFor(inp.value);\n" +
         "                    var rows = (dcStandaloneCatalog || []).filter(function (r) { return !q || dcStandaloneKeyFor(r.name).indexOf(q) >= 0; });\n" +
-        "                    rows.sort(function (a, b) { return (b.points || 0) - (a.points || 0); });\n" +
+        "                    var sc = (scopeMode === 'week') ? 'week' : (scopeMode === 'month' ? 'month' : 'total');\n" +
+        "                    function pickVal(r) { return sc === 'week' ? (r.week || 0) : (sc === 'month' ? (r.recent || 0) : (r.points || 0)); }\n" +
+        "                    rows.sort(function (a, b) { return pickVal(b) - pickVal(a) || (b.points || 0) - (a.points || 0); });\n" +
         "                    rows = rows.slice(0, q ? 40 : 12);\n" +
         "                    list.innerHTML = rows.length ? rows.map(function (r) {\n" +
         "                        var cur = dcStandaloneKeyFor(r.name) === dcStandaloneKeyFor(dcStandaloneViewerName);\n" +
-        "                        return '<button type=\"button\" data-dc-pick=\"' + encodeURIComponent(r.name) + '\" style=\"display:flex;justify-content:space-between;gap:8px;width:100%;text-align:left;padding:6px 8px;margin:2px 0;border:1px solid ' + (cur ? 'var(--accent,#4a9eff)' : 'transparent') + ';border-radius:7px;background:var(--panel2,#171a21);color:var(--text,#e8eaee);cursor:pointer;font:12px system-ui\"><span>' + dcEscHtml(r.name) + '</span><span style=\"color:var(--text-2,#a6adbb)\">' + fmtAxis(r.points) + '</span></button>';\n" +
+        "                        function cell(lbl, val, on) {\n" +
+        "                            return '<span style=\"white-space:nowrap;' + (on ? 'color:var(--text,#e8eaee);font-weight:700;' : 'color:var(--text-2,#a6adbb);') + '\">' + lbl + ' ' + fmtAxis(val || 0) + '</span>';\n" +
+        "                        }\n" +
+        "                        return '<button type=\"button\" data-dc-pick=\"' + encodeURIComponent(r.name) + '\" style=\"display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;text-align:left;padding:6px 8px;margin:2px 0;border:1px solid ' + (cur ? 'var(--accent,#4a9eff)' : 'transparent') + ';border-radius:7px;background:var(--panel2,#171a21);color:var(--text,#e8eaee);cursor:pointer;font:12px system-ui\"><span>' + dcEscHtml(r.name) + '</span><span style=\"display:flex;gap:8px;font-size:11px;font-variant-numeric:tabular-nums\">' + cell('总', r.points, sc === 'total') + cell('周', r.week, sc === 'week') + cell('月', r.recent, sc === 'month') + '</span></button>';\n" +
         "                    }).join('') : '<div style=\"padding:8px;color:var(--muted,#8b93a3);font-size:12px\">当前榜单里没有匹配的公开用户。</div>';\n" +
         "                }\n" +
         "                function choose(name) {\n" +
@@ -184,7 +189,7 @@ module.exports = function (api) {
         "                var item = document.createElement('div'); item.className = PANEL_ID + '-mi'; item.setAttribute('data-mi', 'dcviewer');\n" +
         "                item.style.cssText = 'padding:4px 8px;border-radius:4px;cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;';\n" +
         "                item.textContent = '默认查看用户' + (dcStandaloneViewerName ? '：' + dcStandaloneViewerName : '…');\n" +
-        "                item.title = '选择默认查看用户；记录范围只保留三榜前 10 和该用户前后 5 名';\n" +
+        "                item.title = '选择默认查看用户；三榜积分同时显示，按当前榜单排序';\n" +
         "                item.addEventListener('mouseenter', function () { item.style.background = 'var(--hover,#262b35)'; });\n" +
         "                item.addEventListener('mouseleave', function () { item.style.background = 'transparent'; });\n" +
         "                item.addEventListener('click', function (ev) { ev.stopPropagation(); dcStandaloneOpenPicker(); });\n" +

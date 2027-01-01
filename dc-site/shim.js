@@ -18,12 +18,12 @@
     var KEYS_KEY = 'wfsim-contrib-keys-v1';
     var NAMES_KEY = 'wfsim-contrib-names-v1';
     var PROFILES_KEY = 'wfsim-contrib-profiles-v1';
-    var UI_KEY = 'wfsim-hist-ui-v2';        // v2：老存档里是早期 seed 的 left:10（偏左），换键让所有人重取居中几何
+    var UI_KEY = 'wfsim-hist-ui-v3';        // v3：桌面默认 80% 宽 + 绘图区约 2.1:1，换键让旧默认重取一次
     var LEFT_MARK_KEY = 'wfsim-hist-leftmark-v1';   // 脚本的记录点存档 {v:2, marks:{slot:t}}
     var LOG_LINE_KEY = 'wfsim-hist-logline-v1';     // 增速纵轴「线性/对数」分界（分/分钟），0 = 不用对数段
     var PANEL_ID = 'wfsim-hist-panel';
     // 脚本本体换过一次（apply-patch 重新生成）时改这个号，让浏览器别用缓存里的旧 vendor 脚本
-    var SCRIPT_VER = '20261230h';   // 本地站：0–20 档图像平滑、可拖动自定义面板、线性增速时间轴 + 真实名次具名下拉等部署补丁
+    var SCRIPT_VER = '20270101b';   // 本地站：0–20 档图像平滑、可拖动自定义面板、线性增速时间轴 + 真实名次具名下拉等部署补丁
     var VENDOR_SRC = '/vendor/wfsim-userscript.js?v=' + SCRIPT_VER;
     var TOP_BAR_H = 0;   // dc: 网页顶栏已隐藏，面板从窗口顶部开始
     // ?noclamp=1：截图用。放开「面板必须压在顶栏下面」的限制，允许顶到最上面
@@ -162,8 +162,8 @@
             };
         }
         // 手机上不能再按 420 起步：390 宽的机型会直接撑出屏幕（原来 maxWidth 的 480 下限同理）
-        var w = Math.min(1180, Math.max(280, vw - 16));
-        var h = Math.max(240, vh - TOP_BAR_H - 16);
+        var w = Math.min(vw - 16, Math.max(280, Math.round(vw * 0.8)));
+        var h = Math.max(240, Math.min(vh - TOP_BAR_H - 16, Math.round((w - 100) / 2.1 + 417)));
         return {
             left: Math.max(4, Math.round((vw - w) / 2)),
             top: TOP_BAR_H + 4,
@@ -969,7 +969,7 @@
         el.innerHTML = [
             '<div class="dcv-card" role="dialog" aria-modal="true" aria-labelledby="dc-viewer-title" aria-describedby="dc-viewer-sub">',
             '  <div class="dcv-head"><div><h2 id="dc-viewer-title">默认查看的用户</h2>',
-            '    <p class="dcv-sub" id="dc-viewer-sub">用用户名搜索公开了用户名的贡献者。选中后，历史图会显示该用户及前后相邻的用户；换周榜、月榜或总榜时按该榜名次重新居中。</p></div>',
+            '    <p class="dcv-sub" id="dc-viewer-sub">用用户名搜索公开了用户名的贡献者。选中后，历史图会显示该用户及前后相邻的用户；列表同时显示三榜积分并按当前榜单排序；换周榜、月榜或总榜时按该榜名次重新居中。</p></div>',
             '    <button type="button" class="dcv-x" id="dc-viewer-close" aria-label="关闭选人弹窗">×</button></div>',
             '  <div class="dcv-notice" id="dc-viewer-notice" role="status"></div>',
             '  <div class="dcv-self-entry" id="dc-viewer-self-entry"><div><b>个人数据与授权</b><small>仅本人可见 · 授权后先在浏览器本地解析官方小时数据，尚未上传；点「公开数据」才会公开到本站</small></div><button type="button" id="dc-viewer-self-btn">连接 WFSim 授权…</button></div>',
@@ -1011,20 +1011,40 @@
         var rk = rank == null ? '未上榜' : ('第 ' + rank + ' 名');
         return '<div class="dcv-metric"><small>' + label + ' · ' + rk + '</small><b>' + viewerFmtPoints(pts) + ' 分</b></div>';
     }
+    /** 当前图表面板选中的榜单（周/月/总），选人列表按它排序。 */
+    function viewerScopeNow() {
+        try {
+            var el = document.querySelector('#wfsim-hist-panel #wfsim-hist-panel-scopebox .on[data-scope]');
+            var s = el ? el.getAttribute('data-scope') : '';
+            if (s === 'week' || s === 'month' || s === 'total') return s;
+        } catch (e) {}
+        return 'total';
+    }
+    function viewerSortByScope(list) {
+        var sc = viewerScopeNow();
+        var rk = sc === 'week' ? 'rankWeek' : (sc === 'month' ? 'rankRecent' : 'rankAll');
+        var pk = sc === 'week' ? 'week' : (sc === 'month' ? 'recent' : 'pts');
+        list.sort(function (a, b) {
+            var ar = a[rk] == null ? 1e9 : a[rk], br = b[rk] == null ? 1e9 : b[rk];
+            return ar - br || (b[pk] || 0) - (a[pk] || 0) || a.id - b.id;
+        });
+        return list;
+    }
     function renderViewerResults(query) {
         if (!viewerUi) return;
         var box = document.getElementById('dc-viewer-results');
         var cnt = document.getElementById('dc-viewer-count');
         var q = String(query == null ? '' : query).trim();
         var needle = q.toLowerCase();
-        var matches = needle ? viewerRows.filter(function (r) { return r.name.toLowerCase().indexOf(needle) >= 0; }) : viewerRows.slice(0, 8);
+        var matches = viewerSortByScope(needle ? viewerRows.filter(function (r) { return r.name.toLowerCase().indexOf(needle) >= 0; }) : viewerRows.slice());
+        if (!needle) matches = matches.slice(0, 8);
         if (!viewerRows.length) {
             cnt.textContent = '还没有公开用户名的用户数据';
             box.innerHTML = '<div class="dcv-empty">首次同步公开用户名单后，就可以在这里搜索选人。</div>';
             return;
         }
         if (!needle) {
-            cnt.textContent = '共 ' + viewerRows.length + ' 位公开用户名的贡献者；输入用户名搜索，目前先列出总榜前 8 位。';
+            cnt.textContent = '共 ' + viewerRows.length + ' 位公开用户名的贡献者；输入用户名搜索，目前先列出当前榜单前 8 位。';
         } else {
             cnt.textContent = matches.length ? ('找到 ' + matches.length + ' 位匹配的用户' + (matches.length > 100 ? '，先显示前 100 位，请继续输入缩小范围。' : '。')) : ('没有找到用户名包含「' + q + '」的公开用户名用户。');
         }

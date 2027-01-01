@@ -7,13 +7,13 @@
 // @grant        GM_xmlhttpRequest
 // @connect      cdn.wfsim.app
 // @connect      dc.jiuuvd.cn
-// @version      1.81
+// @version      1.83
 // @description  Sim.DCStat · 基于 WFSim 公开贡献者数据的积分统计工具：增速、分差、泳道、积分分布等。读取 https://cdn.wfsim.app/stats/contributors.json
 // ==/UserScript==
 
 // ================= 版本约定 =================
 // 文件名保持不变（避免浏览器内容监听失效、以及被当成另一个脚本重复导入）；
-// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.81
+// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.83
 // ============================================
 
 
@@ -307,9 +307,10 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
 
     // ★ 调色板用代码生成：黄金角均匀取色 + 明度/饱和度交替，保证相邻色区分度
     function hslToHex(h, s, l) {
+        var abs = Math.abs, round = Math.round;
         s /= 100; l /= 100;
-        var c = (1 - Math.abs(2 * l - 1)) * s;
-        var x = c * (1 - Math.abs((h / 60) % 2 - 1));
+        var c = (1 - abs(2 * l - 1)) * s;
+        var x = c * (1 - abs((h / 60) % 2 - 1));
         var m = l - c / 2;
         var r = 0, g = 0, b = 0;
         if (h < 60) { r = c; g = x; }
@@ -319,7 +320,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         else if (h < 300) { r = x; b = c; }
         else { r = c; b = x; }
         function two(v) {
-            var n = Math.round((v + m) * 255);
+            var n = round((v + m) * 255);
             if (n < 0) n = 0; if (n > 255) n = 255;
             return ('0' + n.toString(16)).slice(-2);
         }
@@ -329,9 +330,8 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
     var DC_THEME_TOKENS_DARK = {"plane":"#060a12","surface":"#0b1322","panel2":"#0f1b2e","panel3":"#081120","panel-head":"#070d18","card-2":"#0a1526","text":"#e8f8ff","text-2":"#a7c7e8","muted":"#6c8cb0","muted-dim":"#46617f","line":"rgba(80,180,255,.14)","line-strong":"rgba(80,180,255,.32)","line-soft":"rgba(80,180,255,.08)","accent":"#00e5ff","accent-2":"#ff4fd8","accent-rgb":"0,229,255","accent-ink":"#03121a","good":"#2ff3b0","gold":"#ffd166","critical":"#ff4d6d","danger-soft":"#ff8a9e","hover":"#12233c","glow":"rgba(0,229,255,.55)","glow-soft":"rgba(0,229,255,.16)","glow-bg":"rgba(0,229,255,.12)","tooltip-bg":"#071018","grid-line":"rgba(80,200,255,.055)","cv-muted":"#6c8cb0","cv-text-2":"#a7c7e8","cv-text":"#e8f8ff","cv-accent":"#00e5ff","cv-accent-22":"rgba(0,229,255,.22)","cv-accent-55":"rgba(0,229,255,.55)","cv-accent-90":"rgba(0,229,255,.9)","cv-muted-dim":"#46617f","cv-gold":"#ffd166","cv-danger":"#ff4d6d","cv-danger-bg":"rgba(255,77,109,.82)","cv-danger-text":"#ffb4b4","cv-grid-zero":"rgba(0,229,255,.68)","cv-grid":"rgba(90,200,255,.14)","cv-grid-2":"rgba(90,200,255,.07)","cv-grid-soft":"rgba(90,200,255,.04)","cv-divider-50":"rgba(190,235,255,.5)","cv-divider-58":"rgba(190,235,255,.58)","cv-zoom-bg":"rgba(6,10,18,.86)","cv-tooltip-stroke":"rgba(6,10,18,.86)","cv-cell-picked":"rgba(0,229,255,.18)","cv-cell-hover":"rgba(0,229,255,.08)","cv-muted-75":"rgba(167,199,232,.75)","cv-gray-80":"rgba(150,185,220,.8)","cv-fill-06":"rgba(90,200,255,.07)","cv-stroke-soft":"rgba(160,220,255,.35)","cv-stroke-100":"rgba(210,245,255,.85)","cv-engine-native":"0,213,255","cv-engine-upstream":"255,181,71","cv-comp":"232,121,249"};
     var DC_THEME_TOKENS_LIGHT = {"plane":"#eef4fb","surface":"#ffffff","panel2":"#ffffff","panel3":"#e6eff9","panel-head":"#f2f8ff","card-2":"#f7fbff","text":"#081a2e","text-2":"#365576","muted":"#6b87a6","muted-dim":"#8ca3bd","line":"rgba(10,60,110,.14)","line-strong":"rgba(10,60,110,.28)","line-soft":"rgba(10,60,110,.08)","accent":"#0086b3","accent-2":"#c026d3","accent-rgb":"0,134,179","accent-ink":"#ffffff","good":"#0b9d6e","gold":"#a86a00","critical":"#d32444","danger-soft":"#d32444","hover":"#dfeaf7","glow":"rgba(0,134,179,.35)","glow-soft":"rgba(0,134,179,.12)","glow-bg":"rgba(0,134,179,.08)","tooltip-bg":"#ffffff","grid-line":"rgba(10,90,160,.07)","cv-muted":"#6b87a6","cv-text-2":"#365576","cv-text":"#081a2e","cv-accent":"#0086b3","cv-accent-22":"rgba(0,134,179,.22)","cv-accent-55":"rgba(0,134,179,.55)","cv-accent-90":"rgba(0,134,179,.9)","cv-muted-dim":"#8ca3bd","cv-gold":"#a86a00","cv-danger":"#d32444","cv-danger-bg":"rgba(211,36,68,.85)","cv-danger-text":"#7a0018","cv-grid-zero":"rgba(0,134,179,.7)","cv-grid":"rgba(10,90,160,.16)","cv-grid-2":"rgba(10,90,160,.09)","cv-grid-soft":"rgba(10,90,160,.06)","cv-divider-50":"rgba(10,60,110,.55)","cv-divider-58":"rgba(10,60,110,.62)","cv-zoom-bg":"rgba(238,244,251,.88)","cv-tooltip-stroke":"rgba(238,244,251,.88)","cv-cell-picked":"rgba(0,134,179,.16)","cv-cell-hover":"rgba(0,134,179,.08)","cv-muted-75":"rgba(54,85,118,.75)","cv-gray-80":"rgba(54,85,118,.8)","cv-fill-06":"rgba(10,90,160,.09)","cv-stroke-soft":"rgba(10,60,110,.35)","cv-stroke-100":"rgba(10,60,110,.6)","cv-engine-native":"0,119,204","cv-engine-upstream":"180,83,9","cv-comp":"147,51,234"};
     var dcCvCache = { theme: null, map: {} };
-    function dcIsLight() {
-        try { return document.documentElement.getAttribute('data-dc-theme') === 'light'; } catch (e) { return false; }
-    }
+    var dcThemeCur = 'dark';
+    function dcIsLight() { return dcThemeCur === 'light'; }
     function dcThemeName() { return dcIsLight() ? 'light' : 'dark'; }
     function dcCvTokens() { return dcIsLight() ? DC_THEME_TOKENS_LIGHT : DC_THEME_TOKENS_DARK; }
     function dcCv(key) {
@@ -388,6 +388,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
     }
     function dcApplyTheme(theme, persist) {
         theme = theme === 'light' ? 'light' : 'dark';
+        dcThemeCur = theme;
         try { document.documentElement.setAttribute('data-dc-theme', theme); } catch (e) {}
         if (persist !== false) { try { localStorage.setItem('dc-theme', theme); } catch (e) {} }
         dcCvCache = { theme: null, map: {} };
@@ -403,6 +404,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
     function dcInitTheme() {
         var t = 'dark';
         try { var s = localStorage.getItem('dc-theme'); if (s === 'light' || s === 'dark') t = s; } catch (e) {}
+        dcThemeCur = t;
         try { document.documentElement.setAttribute('data-dc-theme', t); } catch (e) {}
         dcInjectThemeStyle();
         dcCvCache = { theme: null, map: {} };
@@ -426,14 +428,21 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 }
             }
         }
+        var dcSqrt = Math.sqrt;
         function hexRgb(c) {
-            return [parseInt(c.substr(1, 2), 16), parseInt(c.substr(3, 2), 16), parseInt(c.substr(5, 2), 16)];
+            function h2(i) {
+                var a = c.charCodeAt(i), b = c.charCodeAt(i + 1);
+                a = a >= 97 ? a - 87 : (a >= 65 ? a - 55 : a - 48);
+                b = b >= 97 ? b - 87 : (b >= 65 ? b - 55 : b - 48);
+                return a * 16 + b;
+            }
+            return [h2(1), h2(3), h2(5)];
         }
         // 加权 RGB 距离（人眼对绿更敏感）
         function dist(a, b) {
             var x = hexRgb(a), y = hexRgb(b);
             var dr = x[0] - y[0], dg = x[1] - y[1], db = x[2] - y[2];
-            return Math.sqrt(2 * dr * dr + 4 * dg * dg + 3 * db * db);
+            return dcSqrt(2 * dr * dr + 4 * dg * dg + 3 * db * db);
         }
         // 贪心最远点采样：每次选「离已选颜色最远」的那个，保证整体区分度最大
         // dc: 深色（赛博）/ 浅色主题的系列主色
@@ -457,11 +466,14 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         }
         return chosen;
     }
-    var COLOR_A = generatePalette(24);
+    var dcPaletteCache = { dark: null, light: null };
+    var COLOR_A = (dcPaletteCache[dcIsLight() ? 'light' : 'dark'] = generatePalette(24));
     var COLOR_UP = dcIsLight() ? '#0077cc' : '#22d3ee';
     var COLOR_OTHER = dcIsLight() ? '#94a3b8' : '#475569';
     function dcRefreshPalette() {
-        COLOR_A = generatePalette(24);
+        var dcKey = dcIsLight() ? 'light' : 'dark';
+        if (!dcPaletteCache[dcKey]) dcPaletteCache[dcKey] = generatePalette(24);
+        COLOR_A = dcPaletteCache[dcKey];
         COLOR_UP = dcIsLight() ? '#0077cc' : '#22d3ee';
         COLOR_OTHER = dcIsLight() ? '#94a3b8' : '#475569';
     }
@@ -487,7 +499,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         return out;
     }
 
-    var UI_KEY = 'wfsim-hist-ui-v2';
+    var UI_KEY = 'wfsim-hist-ui-v3';
     // ★ 时间滑块「默认左边界」：点一次按钮把当前左把手的时间记下来，之后每次刷新网页
     //   都以这个时间作为左把手的起点（右端跟随最新数据，所以跨度会随时间变长）。
     //   只对 增速(rate)/相对增速(ratio)/分差(diff)/积分(pts)/活跃画像(activity) 生效；
@@ -986,6 +998,14 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
     }
     function saveUI(o) {
         try { localStorage.setItem(UI_KEY, JSON.stringify(o)); } catch (e) {}
+    }
+    /** 电脑端默认面板：宽度占页面 80%，高度按绘图区约 2.1:1 反推；手机沿用原小面板。 */
+    function defaultPanelGeom() {
+        var vw = window.innerWidth, vh = window.innerHeight;
+        if (vw <= 900) return { left: 40, top: 12, w: 560, h: 380 };
+        var w = Math.min(vw - 16, Math.max(280, Math.round(vw * 0.8)));
+        var hh = Math.max(240, Math.min(vh - 16, Math.round((w - 100) / 2.1 + 417)));
+        return { left: Math.max(4, Math.round((vw - w) / 2)), top: 12, w: w, h: hh };
     }
 // dc: 记住用户手选的「视图 / 榜单」，下次打开面板时还原
     function dcSaveTabs() {
@@ -3629,7 +3649,8 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             maxV = Math.max.apply(null, allVals);
             if (minV === maxV) { minV -= 1; maxV += 1; }
             var padV = (maxV - minV) * 0.08;
-            minV -= padV; maxV += padV;
+            minV = (minV >= 0 && minV - padV < 0) ? 0 : (minV - padV);
+            maxV += padV;
         }
 
         var yAt = function (v) {
@@ -3814,7 +3835,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 dcReadDrawSeq(ctx, seq, {
                     tolPx: (viewMode === 'pts') ? 0 : rateTolPx,
                     curve: (viewMode === 'pts') ? false : !!dcReadCurve,
-                    color: color, dotRadius: 1.8, dropY: padT + plotH
+                    color: color, dotRadius: 1.8, dropY: yAt(0)
                 });
                 ctx.restore();
             });
@@ -5869,15 +5890,16 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
     // ---------- 面板 ----------
     function buildPanel() {
         var ui = loadUI() || {};
+        var dg = defaultPanelGeom();
 
         var panel = document.createElement('div');
         panel.id = PANEL_ID;
         panel.style.cssText =
             'position:fixed;z-index:99999;' +
-            'left:' + (ui.left != null ? ui.left : 40) + 'px;' +
-            'top:' + (ui.top != null ? ui.top : 12) + 'px;' +
-            'width:' + (ui.w || 560) + 'px;' +
-            'height:' + (ui.h || 380) + 'px;' +
+            'left:' + (ui.left != null ? ui.left : dg.left) + 'px;' +
+            'top:' + (ui.top != null ? ui.top : dg.top) + 'px;' +
+            'width:' + (ui.w || dg.w) + 'px;' +
+            'height:' + (ui.h || dg.h) + 'px;' +
             'background:var(--panel3,#12151b);color:var(--text,#e8eaee);border:1px solid var(--accent,#4a9eff);border-radius:10px;' +
             'font:13px/1.5 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.4);' +
             'display:flex;flex-direction:column;overflow:hidden';
@@ -10819,7 +10841,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                 dlg.style.cssText = 'position:fixed;inset:0;z-index:100003;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px';
                 var box = document.createElement('div'); box.style.cssText = 'width:min(420px,100%);max-height:min(520px,86vh);overflow:auto;background:var(--panel3,#12151b);color:var(--text,#e8eaee);border:1px solid var(--line-strong,#2c323d);border-radius:12px;padding:14px;font:13px/1.5 system-ui,sans-serif';
                 box.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px"><b>默认显示的用户</b><button type="button" data-dc-close style="background:none;border:0;color:var(--text-2,#a6adbb);font-size:18px;cursor:pointer">×</button></div>' +
-                    '<p style="margin:0 0 8px;color:var(--text-2,#a6adbb);font-size:11.5px">选一位公开了用户名的贡献者。记录全部公开具名用户。选一位后默认先看这个人。</p>' +
+                    '<p style="margin:0 0 8px;color:var(--text-2,#a6adbb);font-size:11.5px">记录全部公开具名用户。选一位后默认先看这个人。</p>' +
                     '<input id="dc-standalone-viewer-search" type="search" placeholder="输入用户名" style="width:100%;box-sizing:border-box;padding:7px 9px;border-radius:8px;border:1px solid var(--line,#2c323d);background:var(--panel2,#171a21);color:var(--text,#e8eaee);font:12px system-ui">' +
                     '<div id="dc-standalone-viewer-list" style="margin-top:8px"></div>' +
                     '<div style="margin-top:8px;text-align:right"><button type="button" id="dc-standalone-viewer-clear" style="background:none;border:1px solid var(--line,#2c323d);color:var(--text-2,#a6adbb);border-radius:8px;padding:5px 9px;cursor:pointer;font:12px system-ui">取消默认查看</button></div>';
@@ -10828,11 +10850,16 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                 function draw() {
                     var q = dcStandaloneKeyFor(inp.value);
                     var rows = (dcStandaloneCatalog || []).filter(function (r) { return !q || dcStandaloneKeyFor(r.name).indexOf(q) >= 0; });
-                    rows.sort(function (a, b) { return (b.points || 0) - (a.points || 0); });
+                    var sc = (scopeMode === 'week') ? 'week' : (scopeMode === 'month' ? 'month' : 'total');
+                    function pickVal(r) { return sc === 'week' ? (r.week || 0) : (sc === 'month' ? (r.recent || 0) : (r.points || 0)); }
+                    rows.sort(function (a, b) { return pickVal(b) - pickVal(a) || (b.points || 0) - (a.points || 0); });
                     rows = rows.slice(0, q ? 40 : 12);
                     list.innerHTML = rows.length ? rows.map(function (r) {
                         var cur = dcStandaloneKeyFor(r.name) === dcStandaloneKeyFor(dcStandaloneViewerName);
-                        return '<button type="button" data-dc-pick="' + encodeURIComponent(r.name) + '" style="display:flex;justify-content:space-between;gap:8px;width:100%;text-align:left;padding:6px 8px;margin:2px 0;border:1px solid ' + (cur ? 'var(--accent,#4a9eff)' : 'transparent') + ';border-radius:7px;background:var(--panel2,#171a21);color:var(--text,#e8eaee);cursor:pointer;font:12px system-ui"><span>' + dcEscHtml(r.name) + '</span><span style="color:var(--text-2,#a6adbb)">' + fmtAxis(r.points) + '</span></button>';
+                        function cell(lbl, val, on) {
+                            return '<span style="white-space:nowrap;' + (on ? 'color:var(--text,#e8eaee);font-weight:700;' : 'color:var(--text-2,#a6adbb);') + '">' + lbl + ' ' + fmtAxis(val || 0) + '</span>';
+                        }
+                        return '<button type="button" data-dc-pick="' + encodeURIComponent(r.name) + '" style="display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;text-align:left;padding:6px 8px;margin:2px 0;border:1px solid ' + (cur ? 'var(--accent,#4a9eff)' : 'transparent') + ';border-radius:7px;background:var(--panel2,#171a21);color:var(--text,#e8eaee);cursor:pointer;font:12px system-ui"><span>' + dcEscHtml(r.name) + '</span><span style="display:flex;gap:8px;font-size:11px;font-variant-numeric:tabular-nums">' + cell('总', r.points, sc === 'total') + cell('周', r.week, sc === 'week') + cell('月', r.recent, sc === 'month') + '</span></button>';
                     }).join('') : '<div style="padding:8px;color:var(--muted,#8b93a3);font-size:12px">当前榜单里没有匹配的公开用户。</div>';
                 }
                 function choose(name) {
