@@ -7,13 +7,13 @@
 // @grant        GM_xmlhttpRequest
 // @connect      cdn.wfsim.app
 // @connect      dc.jiuuvd.cn
-// @version      1.80
+// @version      1.81
 // @description  Sim.DCStat · 基于 WFSim 公开贡献者数据的积分统计工具：增速、分差、泳道、积分分布等。读取 https://cdn.wfsim.app/stats/contributors.json
 // ==/UserScript==
 
 // ================= 版本约定 =================
 // 文件名保持不变（避免浏览器内容监听失效、以及被当成另一个脚本重复导入）；
-// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.80
+// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.81
 // ============================================
 
 
@@ -1362,12 +1362,26 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             } catch (e) { dcPullBusy = false; resolve(false); }
         });
     }
+    // 本站偶尔会被 Cloudflare 判成 522（源站超时）。以前一次失败就要等半小时的下一次轮询，
+    // 这段时间里新装脚本的人只看到本机刚采的一两条，时间轴也就拖不到几十天前。
+    // 失败后改成每 45 秒重试，直到拿到为止；成功后再回到半小时一次的节奏。
+    var dcPullRetryTimer = null;
+    function dcPullServerHistoryUntilOk() {
+        dcPullServerHistory().then(function (ok) {
+            if (ok) return;
+            if (dcPullRetryTimer) clearTimeout(dcPullRetryTimer);
+            dcPullRetryTimer = setTimeout(function () {
+                dcPullRetryTimer = null;
+                dcPullServerHistoryUntilOk();
+            }, 45 * 1000);
+        });
+    }
     /// 本站优先：能取到就用它的历史，取不到就继续用本机的。
     function dcStartDataSources() {
         dcHydrateHistory().then(function () {
             return dcPullPrivacy();
         }).then(function () {
-            return dcPullServerHistory();
+            dcPullServerHistoryUntilOk();
         }).then(function () {
             if (SHOW_PANEL_HERE && (memHistory || []).length) render(memHistory);
         }).catch(function () {});
