@@ -2,16 +2,17 @@
 // @name         Sim.DCStat 贡献者积分统计
 // @namespace    wfsim-diff
 // @match        https://wfsim.app/contributors
+// @match        https://wfsim.app/*/contributors
 // @run-at       document-idle
 // @grant        GM_xmlhttpRequest
 // @connect      cdn.wfsim.app
-// @version      1.79
+// @version      1.80
 // @description  Sim.DCStat · 基于 WFSim 公开贡献者数据的积分统计工具：增速、分差、泳道、积分分布等。读取 https://cdn.wfsim.app/stats/contributors.json
 // ==/UserScript==
 
 // ================= 版本约定 =================
 // 文件名保持不变（避免浏览器内容监听失效、以及被当成另一个脚本重复导入）；
-// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.79
+// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.80
 // ============================================
 
 
@@ -301,7 +302,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
 
     var bustCache = false;
     var bustSeq = 0;
-    var SHOW_PANEL_HERE = /^\/(contributors)?$/.test(location.pathname);   // dc: 根路径也画图
+    var SHOW_PANEL_HERE = /^\/(?:(?:en|zh|tc|pt|es|ja|ko|ru)\/)?(?:contributors)?\/?$/.test(location.pathname);   // dc: 语言前缀 + 根路径也画图
 
     // ★ 调色板用代码生成：黄金角均匀取色 + 明度/饱和度交替，保证相邻色区分度
     function hslToHex(h, s, l) {

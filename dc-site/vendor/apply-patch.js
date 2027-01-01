@@ -428,7 +428,7 @@ replace(
 // 根路径不满足这个正则就只会后台采样、不画图，所以放宽成「/ 或 /contributors」。
 replace(
     "    var SHOW_PANEL_HERE = /^\\/contributors/.test(location.pathname);",
-    "    var SHOW_PANEL_HERE = /^\\/(contributors)?$/.test(location.pathname);   // dc: 根路径也画图",
+    "    var SHOW_PANEL_HERE = /^\\/(?:(?:en|zh|tc|pt|es|ja|ko|ru)\\/)?(?:contributors)?\\/?$/.test(location.pathname);   // dc: 语言前缀 + 根路径也画图",
     '根路径也画图'
 );
 
@@ -1844,6 +1844,7 @@ require('./patch66')({ replace: replace });
 require('./patch67')({ replace: replace });
 require('./patch68')({ replace: replace, standalone: STANDALONE });
 require('./patch69')({ replace: replace });
+require('./patch70')({ replace: replace });
 
 const TARGET = STANDALONE ? OUT_STANDALONE : OUT;
 fs.writeFileSync(TARGET, code, 'utf8');
