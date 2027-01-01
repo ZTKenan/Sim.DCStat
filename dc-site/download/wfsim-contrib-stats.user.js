@@ -7,13 +7,13 @@
 // @grant        GM_xmlhttpRequest
 // @connect      cdn.wfsim.app
 // @connect      dc.jiuuvd.cn
-// @version      1.83
+// @version      1.84
 // @description  Sim.DCStat · 基于 WFSim 公开贡献者数据的积分统计工具：增速、分差、泳道、积分分布等。读取 https://cdn.wfsim.app/stats/contributors.json
 // ==/UserScript==
 
 // ================= 版本约定 =================
 // 文件名保持不变（避免浏览器内容监听失效、以及被当成另一个脚本重复导入）；
-// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.83
+// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.84
 // ============================================
 
 
@@ -92,7 +92,7 @@ var dcUtcDayView = false;        // dc: 「查看当前UTC日」视图（时间�
 var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默认跨度（手动拖过滑块 / 切到 UTC 日后不再改）
 
 
-(function () {
+(function (Math, Date, parseInt, parseFloat, Number, String, Boolean, JSON, Object, Array, isNaN, isFinite, RegExp, Error, Promise, WeakMap, document, window, localStorage, sessionStorage, setTimeout, clearTimeout, setInterval, clearInterval, requestAnimationFrame, cancelAnimationFrame, performance, console, Blob, URL, fetch, navigator, Event, MouseEvent, CustomEvent, KeyboardEvent, Element, HTMLElement, Node, getComputedStyle, location, matchMedia, Intl, devicePixelRatio, XMLHttpRequest) {
     'use strict';
 
     var MAX_POINTS = CONFIG.MAX_POINTS;
@@ -499,7 +499,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         return out;
     }
 
-    var UI_KEY = 'wfsim-hist-ui-v3';
+    var UI_KEY = 'wfsim-hist-ui-v4';
     // ★ 时间滑块「默认左边界」：点一次按钮把当前左把手的时间记下来，之后每次刷新网页
     //   都以这个时间作为左把手的起点（右端跟随最新数据，所以跨度会随时间变长）。
     //   只对 增速(rate)/相对增速(ratio)/分差(diff)/积分(pts)/活跃画像(activity) 生效；
@@ -999,13 +999,13 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
     function saveUI(o) {
         try { localStorage.setItem(UI_KEY, JSON.stringify(o)); } catch (e) {}
     }
-    /** 电脑端默认面板：宽度占页面 80%，高度按绘图区约 2.1:1 反推；手机沿用原小面板。 */
+    /** 脚本版默认面板：高度占窗口 30%，宽度按绘图区约 2.1:1 反推；手机沿用原小面板。 */
     function defaultPanelGeom() {
         var vw = window.innerWidth, vh = window.innerHeight;
         if (vw <= 900) return { left: 40, top: 12, w: 560, h: 380 };
-        var w = Math.min(vw - 16, Math.max(280, Math.round(vw * 0.8)));
-        var hh = Math.max(240, Math.min(vh - 16, Math.round((w - 100) / 2.1 + 417)));
-        return { left: Math.max(4, Math.round((vw - w) / 2)), top: 12, w: w, h: hh };
+        var h = Math.max(260, Math.min(vh - 16, Math.round(vh * 0.3)));
+        var w = Math.max(420, Math.min(vw - 16, Math.round((h - 230) * 2.1 + 100)));
+        return { left: Math.max(4, Math.round((vw - w) / 2)), top: 12, w: w, h: h };
     }
 // dc: 记住用户手选的「视图 / 榜单」，下次打开面板时还原
     function dcSaveTabs() {
@@ -2575,17 +2575,26 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         return map;
     }
 
+    var dcStepCache = new WeakMap();
     function dcLocalStepMs(arr, idx) {
         if (!arr || arr.length < 2) return 10 * 60000;
+        var c = dcStepCache.get(arr);
+        if (!c) { c = new Array(arr.length); dcStepCache.set(arr, c); }
+        var hit = c[idx];
+        if (hit !== undefined) return hit;
         var ds = [];
         var from = Math.max(1, idx - 4), to = Math.min(arr.length - 1, idx + 4);
         for (var j = from; j <= to; j++) {
             var dt = arr[j].t - arr[j - 1].t;
             if (dt > 0) ds.push(dt);
         }
-        if (!ds.length) return 10 * 60000;
-        ds.sort(function (a, b) { return a - b; });
-        return ds[ds.length >> 1];
+        var out = 10 * 60000;
+        if (ds.length) {
+            ds.sort(function (a, b) { return a - b; });
+            out = ds[ds.length >> 1];
+        }
+        c[idx] = out;
+        return out;
     }
 
     function drawChart(canvas, history) {
@@ -6960,7 +6969,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             leftMarkT = t;
             refreshDefLeftBtn();
             presetToast('时间轴记录点已更新');
-            render(lastRenderHistory);
+            dcScheduleRender();
         });
         // ★ 固定宽度：mkBtn 用的是 flex 子项，只写 maxWidth 会跟文字一起「收缩到内容宽度」，
         //   文字一变（时间轴记录点:未设 → 时间轴记录点:已设）按钮就跳；同时 flex 子项默认 shrink:1，
@@ -6987,7 +6996,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             followLatest = true;
             refreshDefLeftBtn();
             presetToast('已取消时间轴记录点');
-            render(lastRenderHistory);
+            dcScheduleRender();
         });
 
         tools.appendChild(defLeftBtnObj);
@@ -7027,7 +7036,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             viewSpanMs = 86400000;
             refreshDefLeftBtn();
             presetToast('时间轴已切到当前 UTC 日（再点一次眼睛退出）');
-            render(lastRenderHistory);
+            dcScheduleRender();
         });
         defUtcDayBtnObj.style.flex = '0 0 auto';
         defUtcDayBtnObj.style.display = 'inline-flex';
@@ -7345,7 +7354,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         if (followLatest) viewEndT = null;
         // ★ 先落状态再刷新按钮：即使刷新按钮出问题，也不会让「拖了没反应」
         refreshDefLeftBtn();
-        render(lastRenderHistory);
+        dcScheduleRender();
     };
 
     // 时间轴鼠标坐标 → 百分比（track 宽度是 offsetWidth）
@@ -7644,7 +7653,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             RATE_SMOOTH_TOLERANCE_PX = value;
             if (value > 0) dcReadCurve = true;
             dcReadSave();
-            render(lastRenderHistory);
+            dcScheduleRender();
         });
 
         var ratioPxInp = document.querySelector('#' + PANEL_ID + '-slider-ratio-px-input');
@@ -7656,7 +7665,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             RATIO_SMOOTH_TOLERANCE_PX = value;
             if (value > 0) dcReadCurve = true;
             dcReadSave();
-            render(lastRenderHistory);
+            dcScheduleRender();
         });
 
         var globalPxInp = document.querySelector('#' + PANEL_ID + '-slider-global-px-input');
@@ -7668,7 +7677,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             GLOBAL_SMOOTH_TOLERANCE_PX = value;
             if (value > 0) dcReadCurve = true;
             dcReadSave();
-            render(lastRenderHistory);
+            dcScheduleRender();
         });
 
         var diffPxInp = document.querySelector('#' + PANEL_ID + '-slider-diff-px-input');
@@ -7680,7 +7689,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             DIFF_SMOOTH_TOLERANCE_PX = value;
             if (value > 0) dcReadCurve = true;
             dcReadSave();
-            render(lastRenderHistory);
+            dcScheduleRender();
         });
 
         rateWinInp.addEventListener('input', function () {
@@ -7689,7 +7698,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             if (!isFinite(rateSmoothWindowH)) rateSmoothWindowH = 0;
             if (rateSmoothWindowH > 0) dcReadCurve = true;
             dcReadSave();
-            render(lastRenderHistory);
+            dcScheduleRender();
         });
 
         // 绘图采样间隔是独立的前端抽稀，不参与总滑块的四项联动。
@@ -7702,7 +7711,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             dcComputeStepMin = v;
             computeStepVal.textContent = v + 'm';
             dcSaveComputeStep();
-            render(lastRenderHistory);
+            dcScheduleRender();
         });
 
         // 总控联动后把派生值回写到滑块 / 文字，逐项视图永远显示当前真正生效的值。
@@ -7929,7 +7938,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             syncRange();
             var triBtns = document.querySelectorAll('#' + PANEL_ID + '-tribox button');
             Array.prototype.forEach.call(triBtns, function (x) { x.classList.remove('on'); });
-            render(lastRenderHistory);
+            dcScheduleRender();
         });
         toEl.addEventListener('input', function () {
             var v = parseInt(this.value, 10);
@@ -7940,7 +7949,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             syncRange();
             var triBtns = document.querySelectorAll('#' + PANEL_ID + '-tribox button');
             Array.prototype.forEach.call(triBtns, function (x) { x.classList.remove('on'); });
-            render(lastRenderHistory);
+            dcScheduleRender();
         });
 
         // 范围滑块（分差）
@@ -7967,7 +7976,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             diffFrom = v;
             if (diffFrom > diffTo) diffTo = diffFrom;
             syncDiffRange();
-            render(lastRenderHistory);
+            dcScheduleRender();
         });
         diffToEl.addEventListener('input', function () {
             var v = parseInt(this.value, 10);
@@ -7976,7 +7985,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             diffTo = v;
             if (diffTo < diffFrom) diffFrom = diffTo;
             syncDiffRange();
-            render(lastRenderHistory);
+            dcScheduleRender();
         });
 
         var scrollRowEl = document.getElementById(PANEL_ID + '-scrollrow');
@@ -7999,7 +8008,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                 dcViewerAnchored = false;
                 showFrom = a; showTo = bb; syncRange();
             }
-            render(lastRenderHistory);
+            dcScheduleRender();
         });
 
         // 榜单切换
@@ -8239,6 +8248,14 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         return [a, b];
     }
 
+    var dcRenderPending = 0;
+    function dcScheduleRender() {
+        if (dcRenderPending) return;
+        dcRenderPending = requestAnimationFrame(function () {
+            dcRenderPending = 0;
+            dcScheduleRender();
+        });
+    }
     function render(history) {
         history = dcCompFilterHistory(history || []);
         lastRenderHistory = history;
@@ -10906,4 +10923,4 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             if (cv) drawChart(cv, lastRenderHistory);
         }, 150);
     });
-})();
+})(Math, Date, parseInt, parseFloat, Number, String, Boolean, JSON, Object, Array, isNaN, isFinite, RegExp, Error, Promise, WeakMap, document, window, localStorage, sessionStorage, setTimeout, clearTimeout, setInterval, clearInterval, requestAnimationFrame, cancelAnimationFrame, performance, console, Blob, URL, fetch, navigator, Event, MouseEvent, CustomEvent, KeyboardEvent, Element, HTMLElement, Node, getComputedStyle, location, matchMedia, Intl, devicePixelRatio, XMLHttpRequest);
