@@ -377,9 +377,15 @@
     function isViewing() { var c = getSelfConn(); return !!(c && c.meta.viewing === true && c.token); }
 
     function oauthAvailable() {
-        return location.protocol === 'http:' && (location.hostname === '127.0.0.1' || location.hostname === 'localhost') && !!location.port;
+        // 本机预览用回环地址；线上只有登记过的正式域名才开一键授权（是否真的登记成功，以 WFSim 回调为准）。
+        if (location.protocol === 'http:' && (location.hostname === '127.0.0.1' || location.hostname === 'localhost') && !!location.port) return true;
+        return location.protocol === 'https:' && location.hostname === 'dc.jiuuvd.cn';
     }
-    function oauthRedirectUri() { return location.origin + location.pathname; }
+    function oauthRedirectUri() {
+        // 线上固定用 /contributors 当回调地址，和向 WFSim 登记的地址保持一致。
+        if (location.protocol === 'https:' && location.hostname === 'dc.jiuuvd.cn') return location.origin + '/contributors';
+        return location.origin + location.pathname;
+    }
     function b64url(bytes) {
         var s = '';
         for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
@@ -387,7 +393,7 @@
     }
     function randomB64url(n) { var a = new Uint8Array(n); crypto.getRandomValues(a); return b64url(a); }
     async function startOAuth(remember, scopes) {
-        if (!oauthAvailable()) throw makeError('oauth_origin', '当前地址不是本机 HTTP loopback，线上回调域名尚未注册；请改用只读 PAT。');
+        if (!oauthAvailable()) throw makeError('oauth_origin', '当前网址不在已登记的回调范围内（本机回环或 https://dc.jiuuvd.cn）；请改用只读 PAT。');
         if (!window.crypto || !window.crypto.subtle || !window.crypto.getRandomValues) throw makeError('oauth_crypto', '此浏览器不支持 PKCE 所需的加密随机数，请改用只读 PAT。');
         var scopesWanted = [];
         if (scopes && scopes.identity === true) scopesWanted.push('identity:read');
@@ -424,7 +430,12 @@
         cleanupOAuthUrl(); clearPending();
         function oauthFail(msg) { authNotice = msg; if (dialog && !dialog.hidden) setAuthMessage(msg, 'err'); return { handled: true, ok: false, error: msg }; }
         if (!pending || returnedState !== pending.state) return oauthFail('授权回调的状态校验失败，已忽略这次回调。请重新发起授权或改用只读 PAT。');
-        if (q.get('error')) return oauthFail(q.get('error') === 'access_denied' ? '你取消了 WFSim 授权，没有连接账本。可以重新授权或改用只读 PAT。' : 'WFSim 授权没有完成，请重新尝试或改用只读 PAT。');
+        if (q.get('error')) {
+        var oaErr = q.get('error'), oaDesc = q.get('error_description') || '';
+        if (oaErr === 'access_denied') return oauthFail('你取消了 WFSim 授权，没有连接账本。可以重新授权或改用只读 PAT。');
+        if (/redirect/i.test(oaErr + ' ' + oaDesc)) return oauthFail('WFSim 还没把当前回调地址登记为有效（' + ((pending && pending.redirectUri) || oauthRedirectUri()) + '），一键授权暂时用不了；请改用只读 PAT。');
+        return oauthFail('WFSim 授权没有完成，请重新尝试或改用只读 PAT。');
+    }
         var code = q.get('code');
         if (!code) return oauthFail('WFSim 没有返回授权码，请重新授权或改用只读 PAT。');
         var r = await apiRequest('/api/oauth/token', '', { method: 'POST', body: { grant_type: 'authorization_code', code: code, code_verifier: pending.verifier, client_id: 'sim_dcstat', redirect_uri: pending.redirectUri } });
@@ -480,13 +491,13 @@
             '<button type="submit" class="dcs-btn primary" id="dc-self-pat-submit">连接并查看</button></div></div></form>',
             '<p class="dcs-help">仅连接和私有查看时，令牌只会放在 Authorization 请求头里发给 WFSim 官方只读接口，不会进入网址、本站日志或公共历史。按你创建令牌时勾选的只读权限使用：<code>identity:read</code>（身份权限）与 <code>contribution:read</code>（贡献权限）；只有贡献权限也能在本地解析小时数据，但公开、拒绝追踪、清除数据都需要身份权限。点「公开数据」时，令牌才会再发给本站一次用于核对官方账本。</p></div>',
             '<div class="dcs-tabpanel" id="dc-self-panel-oauth" role="tabpanel" aria-labelledby="dc-self-tab-oauth" hidden>',
-            '<div class="dcs-oauthbox"><p>用你在 WFSim 网站的已登录会话完成只读同意。Sim.DCStat 已预注册本机回调，不会接触主站 Cookie 或登录密码；授权码只在本机换取令牌。</p>',
+            '<div class="dcs-oauthbox"><p>用你在 WFSim 网站的已登录会话完成只读同意。Sim.DCStat 用已登记的回调地址（本机预览或 https://dc.jiuuvd.cn/contributors），不会接触主站 Cookie 或登录密码；授权码只在本机换取令牌。</p>',
             '<div class="dcs-scopes" id="dc-self-scopes"><label class="dcs-check"><input type="checkbox" id="dc-self-scope-identity"><span><b>身份权限</b> <code>identity:read</code><small>让本站知道你的账号名与 WFSim 是否公开了用户名；用于公开署名、拒绝追踪和清除数据。只有贡献权限时无法管理本站留档。</small></span></label>',
             '<label class="dcs-check"><input type="checkbox" id="dc-self-scope-contribution"><span><b>贡献权限</b> <code>contribution:read</code><small>读取你的官方小时积分账本并在浏览器本地绘图；用于公开数据的上传与增量更新。</small></span></label></div>',
             '<p class="dcs-help" style="margin:6px 0 8px">请按需要勾选；WFSim 只会在你勾选的范围内授权。PKCE 获得的令牌只在 Sim.DCStat 使用，断开授权时可选择同时通知 WFSim 撤销。</p>',
             '<button type="button" class="dcs-btn primary" id="dc-self-oauth-start">前往 WFSim 授权</button>',
-            '<div class="dcs-oauthoff" id="dc-self-oauth-off" hidden>当前网址不是本机 HTTP loopback（127.0.0.1 / localhost 且带端口）。线上回调域名尚未注册，请在这个页面上使用只读 PAT；在本机预览地址打开时可用一键授权。</div></div>',
-            '<p class="dcs-help">回调地址：<code id="dc-self-redirect"></code>（仅本机回环，不经过第三方中转）。</p></div>',
+            '<div class="dcs-oauthoff" id="dc-self-oauth-off" hidden>当前网址不在已登记的回调范围内（本机 http://127.0.0.1:<端口> / http://localhost:<端口>，或 https://dc.jiuuvd.cn）。请在这个页面上使用只读 PAT。</div></div>',
+            '<p class="dcs-help">回调地址：<code id="dc-self-redirect"></code>（回调地址：本机预览用当前页面，线上固定为 https://dc.jiuuvd.cn/contributors；不经过第三方中转）。</p></div>',
             '<label class="dcs-check"><input type="checkbox" id="dc-self-remember"><span>在本浏览器记住这次授权（默认不勾：只放本标签页的 sessionStorage，关闭标签即清除；勾选后写本机 localStorage。共享电脑请勿勾选。）</span></label>',
             '<p class="dcs-help">连上后不会自动上传：账本先在浏览器本地解析并绘图；只有你点「公开数据」才会把逐小时合计保存到本站。管理入口在个人页底部。</p>',
             '<p class="dcs-help">还没有令牌？到 <a href="' + ACCOUNT_URL + '" target="_blank" rel="noopener noreferrer">WFSim 账户 → OAuth 与个人访问令牌</a> 创建只读 PAT：名称自取，按需勾选权限并设有效期。完整协议见 <a href="' + DOC_URL + '" target="_blank" rel="noopener noreferrer">WFSim OAuth 文档</a>。</p>',
@@ -557,7 +568,7 @@
             var avail = oauthAvailable();
             $id('dc-self-oauth-start').hidden = !avail;
             $id('dc-self-oauth-off').hidden = avail;
-            $id('dc-self-redirect').textContent = oauthAvailable() ? oauthRedirectUri() : '仅当页面在本机 http://127.0.0.1:<端口> 或 http://localhost:<端口> 时启用';
+            $id('dc-self-redirect').textContent = oauthAvailable() ? oauthRedirectUri() : '仅当页面在本机 http://127.0.0.1:<端口> / http://localhost:<端口> 或 https://dc.jiuuvd.cn 时启用';
         }
         syncDialogBusy();
     }

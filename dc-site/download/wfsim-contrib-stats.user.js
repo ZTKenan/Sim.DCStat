@@ -7,13 +7,13 @@
 // @grant        GM_xmlhttpRequest
 // @connect      cdn.wfsim.app
 // @connect      dc.jiuuvd.cn
-// @version      1.86
+// @version      1.87
 // @description  Sim.DCStat · 基于 WFSim 公开贡献者数据的积分统计工具：增速、分差、泳道、积分分布等。读取 https://cdn.wfsim.app/stats/contributors.json
 // ==/UserScript==
 
 // ================= 版本约定 =================
 // 文件名保持不变（避免浏览器内容监听失效、以及被当成另一个脚本重复导入）；
-// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.86
+// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.87
 // ============================================
 
 
@@ -983,7 +983,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
     //   下限 60 秒，避免手贱把间隔写成 0 时把接口打爆。
     function pollMs() {
         var step = (tierList && tierList.length) ? tierList[0].step : 600e3;
-        if (!(step >= 60e3)) step = 60e3;
+        if (!(step >= 600e3)) step = 600e3;   // 最短 10 分钟取一次，别把数据源打爆
         return step;
     }
     function pollLabel() {
@@ -6368,14 +6368,14 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 var scopeLabel = scopeMode === 'week' ? '周榜' : (scopeMode === 'month' ? '月榜' : '总榜');
                 vline.textContent = '默认查看 ' + win.name + ' · 当前' + scopeLabel + '第 ' + win.rank + ' 名 · ' + (dcViewerAnchored ? ('相邻 ' + win.items.length + ' 位用户（以我为 0）') : '已手动调整显示范围（仍以我为 0）');
                 vline.title = '浏览器里的默认查看设置，不是 WFSim 网站的登录态；可在面板菜单里更换或取消。';
-                vline.style.display = '';
+                vline.style.display = 'none';
             } else if (dcViewerId() != null) {
                 var scopeLabel2 = scopeMode === 'week' ? '周榜' : (scopeMode === 'month' ? '月榜' : '总榜');
                 var nameMap = loadIdNames();
                 var chosenName = dcShowName(nameMap[dcViewerId()] || nameMap[String(dcViewerId())] || '') || ('#' + dcViewerId());
                 vline.textContent = '默认查看 ' + chosenName + ' · 当前' + scopeLabel2 + '未上榜，这榜暂按默认名次范围显示；可切换到有排名的榜单查看。';
                 vline.title = '这位贡献者当前在这个榜单没有名次；不会伪造名次。';
-                vline.style.display = '';
+                vline.style.display = 'none';
             } else {
                 vline.textContent = '';
                 vline.style.display = 'none';
@@ -6642,16 +6642,13 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         remarkRow.id = PANEL_ID + '-remarkrow';
         remarkRow.style.cssText = 'position:relative;display:inline-flex;align-items:center;flex:0 0 auto;font-size:10px;color:var(--muted,#8b93a3);';
         remarkRow.innerHTML =
-            '<div id="' + PANEL_ID + '-remarkhead" title="菜单：图像平滑自定义调节 / 用户备注 / 绕缓存 / 采样间隔 / 导出" ' +
+            '<div id="' + PANEL_ID + '-remarkhead" title="菜单：图像平滑自定义调节 / 用户备注 / 采样间隔 / 导出" ' +
             'style="cursor:pointer;user-select:none;color:var(--text-2,#a6adbb);white-space:nowrap;">' +
             '菜单 ▾</div>' +
             // 二级菜单（默认隐藏，点按钮展开，点外面/按 Esc 收起）
             '<div id="' + PANEL_ID + '-datamenu" style="display:none;position:absolute;left:0;bottom:20px;' +
             'min-width:168px;background:var(--surface,#221b0d);border:1px solid var(--line-strong,#2c323d);border-radius:6px;' +
             'padding:4px;z-index:9999;box-shadow:0 6px 18px rgba(0,0,0,.45);">' +
-            // 绕缓存
-            '<div class="' + PANEL_ID + '-mi" data-mi="bust" style="padding:4px 8px;border-radius:4px;' +
-            'cursor:pointer;white-space:nowrap;user-select:none;">绕缓存:关</div>' +
             // 采样间隔
             '<div class="' + PANEL_ID + '-mi" data-mi="tiers" style="padding:4px 8px;border-radius:4px;' +
             'cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;">采样间隔…</div>' +
@@ -6720,27 +6717,6 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             });
             dcSyncThemeMenu();
         }
-
-        // ---- 菜单项：绕缓存 ----
-        var bustMi = dataMenuEl.querySelector('[data-mi="bust"]');
-        function refreshBustMi() {
-            bustMi.textContent = bustCache ? '绕缓存:开' : '绕缓存:关';
-            bustMi.style.color = bustCache ? 'var(--text,#e8eaee)' : 'var(--text-2,#a6adbb)';
-            bustMi.title = '绕开服务端 60 秒缓存，让数据更新更快。代价是服务端每次都要重算，' +
-                           '而且只能快到「上一个 isolate 的 60 秒窗口」，不是真正的实时';
-        }
-        refreshBustMi();
-        bustMi.addEventListener('click', function (ev) {
-            ev.stopPropagation();
-            bustCache = !bustCache;
-            var u = loadUI() || {};
-            u.bust = bustCache;
-            saveUI(u);
-            refreshBustMi();
-            presetToast(bustCache ? '已绕开服务端缓存' : '回到服务端缓存');
-            tick();
-            scheduleNext(pollMs());
-        });
 
         // ---- 菜单项：采样间隔 ----
         var tiersMi = dataMenuEl.querySelector('[data-mi="tiers"]');
