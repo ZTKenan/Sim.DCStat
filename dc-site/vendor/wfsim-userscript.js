@@ -6,13 +6,13 @@
 // @run-at       document-idle
 // @grant        GM_xmlhttpRequest
 // @connect      cdn.wfsim.app
-// @version      1.85
+// @version      1.86
 // @description  Sim.DCStat · 基于 WFSim 公开贡献者数据的积分统计工具：增速、分差、泳道、积分分布等。读取 https://cdn.wfsim.app/stats/contributors.json
 // ==/UserScript==
 
 // ================= 版本约定 =================
 // 文件名保持不变（避免浏览器内容监听失效、以及被当成另一个脚本重复导入）；
-// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.85
+// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.86
 // ============================================
 
 
@@ -6333,7 +6333,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         remarkRow.id = PANEL_ID + '-remarkrow';
         remarkRow.style.cssText = 'position:relative;display:inline-flex;align-items:center;flex:0 0 auto;font-size:10px;color:var(--muted,#8b93a3);';
         remarkRow.innerHTML =
-            '<div id="' + PANEL_ID + '-remarkhead" title="菜单：图像平滑自定义调节 / 用户备注 / 绕缓存 / 加速豁免 / 采样间隔 / 导出" ' +
+            '<div id="' + PANEL_ID + '-remarkhead" title="菜单：图像平滑自定义调节 / 用户备注 / 绕缓存 / 采样间隔 / 导出" ' +
             'style="cursor:pointer;user-select:none;color:var(--text-2,#a6adbb);white-space:nowrap;">' +
             '菜单 ▾</div>' +
             // 二级菜单（默认隐藏，点按钮展开，点外面/按 Esc 收起）
@@ -6343,10 +6343,6 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             // 绕缓存
             '<div class="' + PANEL_ID + '-mi" data-mi="bust" style="padding:4px 8px;border-radius:4px;' +
             'cursor:pointer;white-space:nowrap;user-select:none;">绕缓存:关</div>' +
-            // 加速豁免
-            '<div class="' + PANEL_ID + '-mi" data-mi="exempt" style="padding:4px 8px;border-radius:4px;' +
-            'cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;">加速豁免' +
-            '<span id="' + PANEL_ID + '-exemptn" style="color:var(--muted,#8b93a3)"></span></div>' +
             // 采样间隔
             '<div class="' + PANEL_ID + '-mi" data-mi="tiers" style="padding:4px 8px;border-radius:4px;' +
             'cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;">采样间隔…</div>' +
@@ -6437,13 +6433,6 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             scheduleNext(pollMs());
         });
 
-        // ---- 菜单项：加速豁免 ----
-        dataMenuEl.querySelector('[data-mi="exempt"]').addEventListener('click', function (ev) {
-            ev.stopPropagation();
-            openDataMenu(false);
-            toggleExemptPanel();
-        });
-
         // ---- 菜单项：采样间隔 ----
         var tiersMi = dataMenuEl.querySelector('[data-mi="tiers"]');
         if (tiersMi) {
@@ -6454,17 +6443,6 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 toggleTierPanel();
             });
         }
-        // 菜单上的计数：手动豁免了几个
-        function refreshExemptMenuCount() {
-            var span = dataMenuEl.querySelector('#' + PANEL_ID + '-exemptn');
-            if (!span) return;
-            var cfg = loadExemptCfg();
-            var n = exemptIds().length;
-            span.textContent = n ? ' (' + n + (cfg.auto ? '+榜首' : '') + ')' : (cfg.auto ? ' (榜首)' : '');
-        }
-        exemptMenuCountFn = refreshExemptMenuCount;
-        refreshExemptMenuCount();
-
 // ---- 菜单项：线性 / 对数分界（增速图纵轴）----
         // 本地访问（网页本机）与油猴脚本版可用；网页远程访问时 shim 会把这一项藏起来
         var loglineMi = dataMenuEl.querySelector('[data-mi="logline"]');
@@ -7044,6 +7022,12 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             t0 = (leftMarkT < tMin) ? tMin : Math.min(leftMarkT, t1 - minSpan);
         }
 
+        var dcScopeMaxSpan = (scopeMode === 'week') ? 3 * 86400e3 : (scopeMode === 'month' ? 7 * 86400e3 : 15 * 86400e3);
+        var dcScopeFloor = scopeStartT(tMax);
+        if (dcScopeFloor == null || dcScopeFloor < tMin) dcScopeFloor = tMin;
+        if (t0 < dcScopeFloor) t0 = dcScopeFloor;
+        if (t1 - t0 > dcScopeMaxSpan) { t0 = t1 - dcScopeMaxSpan; if (t0 < dcScopeFloor) t0 = dcScopeFloor; }
+        if (t1 - t0 < minSpan) t1 = Math.min(tMax, t0 + minSpan);
         viewSpanMs = t1 - t0;
         viewEndT = t1;
         followLatest = (t1 >= tMax - Math.max(1000, total * 0.001));
@@ -8209,292 +8193,6 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         if (remarkPanelEl) remarkPanelEl.style.display = 'none';
     }
 
-    // ---------- 加速豁免窗口 ----------
-    // 增速/相对增速会丢掉「单段每分钟 > 2000 分」的跳变（故障补分、跨天错配）。
-    // 榜首这种人本来就跑得快，所以留一份豁免名单，从这里维护。
-    var exemptPanelEl = null;
-
-    function exemptIds() {
-        var cfg = loadExemptCfg();
-        var out = [];
-        for (var k in cfg.ids) if (cfg.ids[k]) out.push(k);
-        out.sort(function (a, b) { return (+a) - (+b); });
-        return out;
-    }
-    function exemptNameOf(id) {
-        var m = loadIdNames();
-        return dcShowName(m[id] || m[String(id)] || '');
-    }
-    function setExemptId(id, on) {
-        var cfg = loadExemptCfg();
-        var k = String(id);
-        if (on) cfg.ids[k] = 1; else delete cfg.ids[k];
-        saveExemptCfg(cfg);
-    }
-    // 解析 "+123 -456 789" 这种输入；没有符号的按「添加」处理
-    function parseExemptText(text) {
-        var added = [], removed = [], bad = [];
-        var parts = String(text || '').split(/[\s,，、;；]+/);
-        for (var i = 0; i < parts.length; i++) {
-            var t = parts[i];
-            if (!t) continue;
-            var m = /^([+-]?)(\d+)$/.exec(t);
-            if (!m) { bad.push(t); continue; }
-            var id = parseInt(m[2], 10);
-            if (!(id > 0)) { bad.push(t); continue; }
-            if (m[1] === '-') removed.push(id); else added.push(id);
-        }
-        return { added: added, removed: removed, bad: bad };
-    }
-    function applyExemptText(text) {
-        var r = parseExemptText(text);
-        r.added.forEach(function (id) { setExemptId(id, true); });
-        r.removed.forEach(function (id) { setExemptId(id, false); });
-        return r;
-    }
-    // 控制台识别代码：页面上下文里读脚本自己存下的 id→名字 映射
-    var EXEMPT_SNIPPET =
-        '(function(q){var m={};try{m=JSON.parse(localStorage["wfsim-contrib-names-v1"]||"{}")}catch(e){}\n' +
-        'var r=Object.keys(m).map(function(k){return{id:+k,name:m[k]}})\n' +
-        '  .filter(function(o){return !q||String(o.name).indexOf(q)>=0});\n' +
-        'if(!r.length)return console.log("没找到，把 q 改成空字符串看全部");\n' +
-        'console.table(r);if(r.length===1)console.log("豁免 ID："+r[0].id);})("")';
-
-    function copyText(text, okMsg) {
-        function done() { presetToast(okMsg || '已复制'); }
-        function fallback() {
-            // 剪贴板 API 不可用（非 https / 无用户手势）→ 退化成「选中让用户自己 Ctrl+C」
-            var ta = document.createElement('textarea');
-            ta.value = text;
-            ta.style.cssText = 'position:fixed;left:-9999px;top:0;';
-            document.documentElement.appendChild(ta);
-            ta.select();
-            var ok = false;
-            try { ok = document.execCommand('copy'); } catch (e) {}
-            document.documentElement.removeChild(ta);
-            if (ok) done(); else window.prompt('手动复制下面的代码：', text);
-        }
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(done, fallback);
-        } else fallback();
-    }
-
-    function buildExemptPanel() {
-        if (exemptPanelEl) return exemptPanelEl;
-        ensureRemarkStyle();
-
-        var p = document.createElement('div');
-        p.id = PANEL_ID + '-exemptpanel';
-        var ui = loadUI() || {};
-        p.style.cssText =
-            'position:fixed;z-index:100002;display:none;flex-direction:column;' +
-            'width:' + (ui.xw || 420) + 'px;height:' + (ui.xh || 470) + 'px;' +
-            'left:' + (ui.xl != null ? ui.xl : Math.max(10, Math.round(window.innerWidth / 2 - 210))) + 'px;' +
-            'top:' + (ui.xt != null ? ui.xt : 80) + 'px;' +
-            'background:var(--panel3,#12151b);color:var(--text,#e8eaee);border:1px solid var(--accent,#4a9eff);border-radius:10px;' +
-            'box-shadow:0 8px 26px rgba(0,0,0,.65);font:12px/1.5 system-ui,sans-serif;overflow:hidden;';
-
-        p.innerHTML =
-            '<div id="' + PANEL_ID + '-xhead" style="display:flex;align-items:center;gap:8px;' +
-            'padding:7px 10px;background:var(--panel-head,#1a1e26);border-bottom:1px solid var(--line,#252a33);cursor:move;user-select:none;flex:0 0 auto;">' +
-            '<span style="color:var(--text,#e8eaee);font-weight:600;">加速豁免</span>' +
-            '<span id="' + PANEL_ID + '-xcount" style="color:var(--muted,#8b93a3);font-size:11px;"></span>' +
-            '<span style="flex:1"></span>' +
-            '<button id="' + PANEL_ID + '-xclose" title="关闭" style="background:none;border:none;' +
-            'color:var(--muted,#8b93a3);font-size:14px;line-height:1;cursor:pointer;padding:0 2px;">✕</button>' +
-            '</div>' +
-            // 说明
-            '<div style="flex:0 0 auto;padding:7px 10px 5px;color:var(--muted,#8b93a3);font-size:10px;line-height:1.55;">' +
-            '增速 / 相对增速会把「单段增量折成每分钟超过 <b style="color:var(--text,#e8eaee)">2000 分</b>」的跳变' +
-            '判成故障补分或跨天错配并丢弃。榜首这种人本来就可能跑得更快，' +
-            '现在所有人默认豁免，这条上限不再区别对待任何用户。' +
-            '</div>' +
-            // 工具行
-            '<div style="flex:0 0 auto;display:flex;gap:6px;padding:0 10px 6px;align-items:center;">' +
-            '<button id="' + PANEL_ID + '-xauto" style="background:none;border:1px solid var(--line-strong,#2c323d);color:var(--text-2,#a6adbb);' +
-            'border-radius:5px;padding:1px 6px;font-size:10px;cursor:pointer;white-space:nowrap;"></button>' +
-            '<button id="' + PANEL_ID + '-xcopysnip" title="复制一段控制台代码，用名字查出数据库 ID" ' +
-            'style="background:none;border:1px solid var(--line-strong,#2c323d);color:var(--text-2,#a6adbb);border-radius:5px;' +
-            'padding:1px 6px;font-size:10px;cursor:pointer;white-space:nowrap;">复制识别代码</button>' +
-            '</div>' +
-            // 输入行
-            '<div style="flex:0 0 auto;display:flex;gap:6px;padding:0 10px 7px;align-items:center;">' +
-            '<input id="' + PANEL_ID + '-xinput" class="wfsim-xinput" style="flex:1 1 auto;" ' +
-            'placeholder="+123 添加 / -123 取消，可一次多个">' +
-            '<button id="' + PANEL_ID + '-xapply" style="background:var(--hover,#262b35);border:1px solid var(--accent,#4a9eff);' +
-            'color:var(--text,#e8eaee);border-radius:5px;padding:2px 10px;font-size:11px;cursor:pointer;white-space:nowrap;">确定</button>' +
-            '</div>' +
-            // 两个列表：当前豁免 / 图中用户
-            '<div style="flex:1 1 auto;min-height:0;display:flex;flex-direction:column;border-top:1px solid var(--line,#252a33);">' +
-            '<div style="flex:0 0 auto;padding:4px 10px;color:var(--muted,#8b93a3);font-size:10px;">当前豁免名单' +
-            '<span style="color:var(--muted-dim,#5c5546)">（点 ✕ 移除）</span></div>' +
-            '<div id="' + PANEL_ID + '-xlist" class="wfsim-rscroll" style="flex:1 1 0;min-height:0;overflow-y:auto;padding:0 8px 4px;"></div>' +
-            '<div style="flex:0 0 auto;padding:4px 10px;border-top:1px solid var(--line,#252a33);color:var(--muted,#8b93a3);font-size:10px;">' +
-            '图中用户<span style="color:var(--muted-dim,#5c5546)">（点 ＋ 直接加入）</span></div>' +
-            '<div id="' + PANEL_ID + '-xusers" class="wfsim-rscroll" style="flex:1 1 0;min-height:0;overflow-y:auto;padding:0 8px 6px;"></div>' +
-            '</div>';
-
-        document.documentElement.appendChild(p);
-        exemptPanelEl = p;
-
-        p.querySelector('#' + PANEL_ID + '-xclose').addEventListener('click', closeExemptPanel);
-
-        var input = p.querySelector('#' + PANEL_ID + '-xinput');
-        function doApply() {
-            var txt = input.value;
-            if (!txt.trim()) return;
-            var r = applyExemptText(txt);
-            input.value = '';
-            refreshExemptUI();
-            render(lastRenderHistory);
-            var msg = [];
-            if (r.added.length) msg.push('已豁免 ' + r.added.length + ' 个');
-            if (r.removed.length) msg.push('已取消 ' + r.removed.length + ' 个');
-            if (r.bad.length) msg.push('无法识别：' + r.bad.join(' '));
-            if (exemptMenuCountFn) exemptMenuCountFn();
-            presetToast(msg.join('，') || '没有变化');
-        }
-        p.querySelector('#' + PANEL_ID + '-xapply').addEventListener('click', doApply);
-        input.addEventListener('keydown', function (ev) {
-            if (ev.key === 'Enter') { ev.preventDefault(); doApply(); }
-        });
-        p.querySelector('#' + PANEL_ID + '-xauto').addEventListener('click', function () {
-            var cfg = loadExemptCfg();
-            cfg.auto = !cfg.auto;
-            saveExemptCfg(cfg);
-            refreshExemptUI();
-            render(lastRenderHistory);
-            presetToast(cfg.auto ? '已自动豁免当前榜首' : '不再自动豁免榜首');
-        });
-        p.querySelector('#' + PANEL_ID + '-xcopysnip').addEventListener('click', function () {
-            copyText(EXEMPT_SNIPPET, '识别代码已复制，粘贴到控制台回车即可');
-        });
-
-        // 标题栏拖动
-        var head = p.querySelector('#' + PANEL_ID + '-xhead');
-        head.addEventListener('mousedown', function (downEv) {
-            if (downEv.target && downEv.target.id === PANEL_ID + '-xclose') return;
-            downEv.preventDefault();
-            var r = p.getBoundingClientRect();
-            var ox = downEv.clientX - r.left, oy = downEv.clientY - r.top;
-            function move(ev) {
-                p.style.left = Math.max(0, Math.min(window.innerWidth - 120, ev.clientX - ox)) + 'px';
-                p.style.top = Math.max(0, Math.min(window.innerHeight - 40, ev.clientY - oy)) + 'px';
-            }
-            function up() {
-                document.removeEventListener('mousemove', move);
-                document.removeEventListener('mouseup', up);
-                var u2 = loadUI() || {};
-                u2.xl = parseInt(p.style.left, 10);
-                u2.xt = parseInt(p.style.top, 10);
-                saveUI(u2);
-            }
-            document.addEventListener('mousemove', move);
-            document.addEventListener('mouseup', up);
-        });
-
-        return p;
-    }
-
-    function refreshExemptUI() {
-        var p = exemptPanelEl;
-        if (!p) return;
-        var cfg = loadExemptCfg();
-        var ids = exemptIds();
-
-        var countEl = p.querySelector('#' + PANEL_ID + '-xcount');
-        if (countEl) {
-            countEl.textContent = '（已默认全体豁免，本名单暂不生效）';
-        }
-        var autoBtn = p.querySelector('#' + PANEL_ID + '-xauto');
-        if (autoBtn) {
-            autoBtn.textContent = '自动豁免榜首:' + (cfg.auto ? '开' : '关');
-            autoBtn.style.color = cfg.auto ? 'var(--text,#e8eaee)' : 'var(--text-2,#a6adbb)';
-        }
-        if (exemptMenuCountFn) exemptMenuCountFn();
-
-        // 当前豁免名单
-        var listEl = p.querySelector('#' + PANEL_ID + '-xlist');
-        if (listEl) {
-            if (!ids.length) {
-                listEl.innerHTML = '<div style="color:var(--muted-dim,#5c5546);padding:2px 2px 6px;">还没有手动豁免的人' +
-                    (cfg.auto ? '（榜首已自动豁免）' : '') + '</div>';
-            } else {
-                var html = [];
-                ids.forEach(function (id) {
-                    var nm = exemptNameOf(id) || '（未知用户）';
-                    html.push('<div style="display:flex;align-items:center;gap:6px;min-width:0;padding:1px 0;">' +
-                        '<span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;' +
-                        'white-space:nowrap;color:var(--text-2,#a6adbb);">' + nm + '</span>' +
-                        '<span style="color:var(--muted-dim,#5c5546);font-size:10px;flex:0 0 auto;">#' + id + '</span>' +
-                        '<button data-xdel="' + id + '" title="取消豁免" style="background:none;border:none;' +
-                        'color:var(--muted,#8b93a3);cursor:pointer;font-size:12px;line-height:1;padding:0 2px;flex:0 0 auto;">✕</button>' +
-                        '</div>');
-                });
-                listEl.innerHTML = html.join('');
-                Array.prototype.forEach.call(listEl.querySelectorAll('[data-xdel]'), function (b) {
-                    b.addEventListener('click', function () {
-                        setExemptId(parseInt(b.getAttribute('data-xdel'), 10), false);
-                        refreshExemptUI();
-                        render(lastRenderHistory);
-                    });
-                });
-            }
-        }
-
-        // 图中用户：名字来自最后一帧，id 用来加豁免
-        var usersEl = p.querySelector('#' + PANEL_ID + '-xusers');
-        if (usersEl) {
-            var lst = (lastPeopleList || []).slice(0, 30);
-            if (!lst.length) {
-                usersEl.innerHTML = '<div style="color:var(--muted-dim,#5c5546);padding:2px 2px 6px;">还没有数据</div>';
-            } else {
-                var uh = [];
-                lst.forEach(function (u) {
-                    var on = !!cfg.ids[String(u.id)];
-                    var nm = dcNameForId(u.id, u.name);
-                    uh.push('<div style="display:flex;align-items:center;gap:6px;min-width:0;padding:1px 0;">' +
-                        '<span style="color:var(--muted-dim,#5c5546);font-size:10px;flex:0 0 auto;">' + (u.rank || '') + '</span>' +
-                        '<span style="flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;' +
-                        'white-space:nowrap;color:' + (on ? 'var(--text,#e8eaee)' : 'var(--text-2,#a6adbb)') + ';' +
-                        (u.isRemark ? 'font-style:italic;' : '') + '">' + nm + '</span>' +
-                        '<span style="color:var(--muted-dim,#5c5546);font-size:10px;flex:0 0 auto;">#' + u.id + '</span>' +
-                        '<button data-xadd="' + u.id + '" title="' + (on ? '已在名单里' : '加入豁免') + '" ' +
-                        'style="background:none;border:none;color:' + (on ? 'var(--text,#e8eaee)' : 'var(--muted,#8b93a3)') + ';' +
-                        'cursor:pointer;font-size:12px;line-height:1;padding:0 2px;flex:0 0 auto;">' +
-                        (on ? '✓' : '＋') + '</button>' +
-                        '</div>');
-                });
-                usersEl.innerHTML = uh.join('');
-                Array.prototype.forEach.call(usersEl.querySelectorAll('[data-xadd]'), function (b) {
-                    b.addEventListener('click', function () {
-                        var id = parseInt(b.getAttribute('data-xadd'), 10);
-                        var on = !!loadExemptCfg().ids[String(id)];
-                        setExemptId(id, !on);
-                        refreshExemptUI();
-                        render(lastRenderHistory);
-                    });
-                });
-            }
-        }
-    }
-
-    function toggleExemptPanel() {
-        var p = buildExemptPanel();
-        if (p.style.display === 'flex') {
-            closeExemptPanel();
-        } else {
-            p.style.display = 'flex';
-            // 夹到视口内（display:none 时拿不到真实尺寸）
-            var r = p.getBoundingClientRect();
-            p.style.left = Math.max(0, Math.min(window.innerWidth - (p.offsetWidth || 420) - 4, r.left)) + 'px';
-            p.style.top = Math.max(0, Math.min(window.innerHeight - 40, r.top)) + 'px';
-            refreshExemptUI();
-        }
-    }
-    function closeExemptPanel() {
-        if (exemptPanelEl) exemptPanelEl.style.display = 'none';
-    }
 
     // ---------- 采样间隔（分层降采样）设置 ----------
     var tierPanelEl = null;
@@ -9119,8 +8817,17 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             var weekHadData = false, monthHadData = false;
 
             // ★ 只比较前 TOP_N 位（总榜部分位置稳定；后面追加的周/月榜用户成员会变动）
+            var dcPrevPts = {};
+            var dcPrevNames = loadIdNames();
+            if (Array.isArray(last.i)) {
+                for (var dp = 0; dp < last.i.length && dp < last.p.length; dp++) {
+                    var dpName = dcPrevNames[last.i[dp]] || dcPrevNames[String(last.i[dp])];
+                    if (dpName) dcPrevPts[dpName] = last.p[dp];
+                }
+            }
             for (var d = 0; d < TOP_N && d < top.length; d++) {
-                if (top[d].pts < last.p[d]) dropped++;
+                var dqName = dcShowName(top[d].name);
+                if (dqName && dcPrevPts[dqName] != null && top[d].pts < dcPrevPts[dqName]) dropped++;
 
                 if (last.w && last.w[d] != null) {
                     weekHadData = true;
