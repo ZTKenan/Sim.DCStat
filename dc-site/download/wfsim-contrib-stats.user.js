@@ -7,13 +7,13 @@
 // @grant        GM_xmlhttpRequest
 // @connect      cdn.wfsim.app
 // @connect      dc.jiuuvd.cn
-// @version      1.93
+// @version      1.94
 // @description  Sim.DCStat · 基于 WFSim 公开贡献者数据的积分统计工具：增速、分差、泳道、积分分布等。读取 https://cdn.wfsim.app/stats/contributors.json
 // ==/UserScript==
 
 // ================= 版本约定 =================
 // 文件名保持不变（避免浏览器内容监听失效、以及被当成另一个脚本重复导入）；
-// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.93
+// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.94
 // ============================================
 
 
@@ -8757,7 +8757,9 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
             if (!byKey[br0.key]) byKey[br0.key] = br0;
         }
         function isNamedRow(r) { var nm = String((r && r.name) || '').trim(); return !!nm && nm.indexOf('匿名') !== 0; }
-        var allRows = Object.keys(byKey).map(function (k) { return byKey[k]; }).filter(isNamedRow);
+        // 名次按全量榜单（含匿名空位）计算，记录和选人目录只保留具名行。
+        var allRows = Object.keys(byKey).map(function (k) { return byKey[k]; });
+        var namedRows = allRows.filter(isNamedRow);
         var rankedAll = allRows.slice().sort(function (a, b) { return (Number(b.pts) || 0) - (Number(a.pts) || 0); });
         var rankedWeek = allRows.slice().sort(function (a, b) { return (Number(b.week) || 0) - (Number(a.week) || 0); });
         var rankedRecent = allRows.slice().sort(function (a, b) { return (Number(b.recent) || 0) - (Number(a.recent) || 0); });
@@ -8790,7 +8792,7 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
         for (var rk = 0; rk < rankedAll.length; rk++) if (pickKeys[rankedAll[rk].key]) rec.push(rankedAll[rk]);
         top = rec;
         dcStandaloneRanks = { all: rankAllByKey, week: rankWeekByKey, recent: rankRecentByKey };
-        dcStandaloneCatalog = allRows.filter(isNamedRow).map(function (r) { return { name: String(r.name).trim(), points: Number(r.pts) || 0, week: Number(r.week) || 0, recent: Number(r.recent) || 0 }; });
+        dcStandaloneCatalog = namedRows.map(function (r) { return { name: String(r.name).trim(), points: Number(r.pts) || 0, week: Number(r.week) || 0, recent: Number(r.recent) || 0, rankAll: rankAllByKey[r.key] || null, rankWeek: rankWeekByKey[r.key] || null, rankRecent: rankRecentByKey[r.key] || null }; });
         lastNames = top.map(function (r) { return dcShowName(r.name); });
         lastRecent = top.map(function (r) { return typeof r.recent === 'number' ? r.recent : null; });
         lastWeek = top.map(function (r) { return typeof r.week === 'number' ? r.week : null; });
@@ -10309,13 +10311,18 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                 if (old) { if (old._dcEsc) document.removeEventListener('keydown', old._dcEsc, true); old.remove(); }
                 var dlg = document.createElement('div'); dlg.id = 'dc-standalone-viewer-dialog';
                 dlg.style.cssText = 'position:fixed;inset:0;z-index:100003;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px';
-                var box = document.createElement('div'); box.style.cssText = 'position:relative;display:flex;flex-direction:column;width:min(420px,100%);max-height:min(520px,86vh);overflow:hidden;background:var(--panel3,#12151b);color:var(--text,#e8eaee);border:1px solid var(--line-strong,#2c323d);border-radius:12px;padding:14px;font:13px/1.5 system-ui,sans-serif';
+                var box = document.createElement('div'); box.style.cssText = 'position:relative;display:flex;flex-direction:column;width:min(560px,100%);max-height:min(520px,86vh);overflow:hidden;background:var(--panel3,#12151b);color:var(--text,#e8eaee);border:1px solid var(--line-strong,#2c323d);border-radius:12px;padding:14px;font:13px/1.5 system-ui,sans-serif';
+                try {
+                    var dcPickTokens = dcCvTokens();
+                    for (var dcPickTk in dcPickTokens) if (Object.prototype.hasOwnProperty.call(dcPickTokens, dcPickTk)) box.style.setProperty('--' + dcPickTk, dcPickTokens[dcPickTk]);
+                    box.style.colorScheme = dcIsLight() ? 'light' : 'dark';
+                } catch (e) {}
                 box.innerHTML = '<div id="dc-standalone-viewer-head" style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;cursor:move;user-select:none;touch-action:none"><b>设置默认查看的用户</b><button type="button" data-dc-close style="background:none;border:0;color:var(--text-2,#a6adbb);font-size:18px;cursor:pointer">×</button></div>' +
                     '<p style="margin:0 0 8px;color:var(--text-2,#a6adbb);font-size:11.5px">选择后默认查看该用户；列表记录全部公开具名用户。</p>' +
                     '<input id="dc-standalone-viewer-search" type="search" placeholder="输入用户名" style="width:100%;box-sizing:border-box;padding:7px 9px;border-radius:8px;border:1px solid var(--line,#2c323d);background:var(--panel2,#171a21);color:var(--text,#e8eaee);font:12px system-ui">' +
                     '<div id="dc-standalone-viewer-list" style="margin-top:8px;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-right:2px"></div>' +
                     '<div style="margin-top:8px;text-align:right;flex:none"><button type="button" id="dc-standalone-viewer-clear" style="background:none;border:1px solid var(--line,#2c323d);color:var(--text-2,#a6adbb);border-radius:8px;padding:5px 9px;cursor:pointer;font:12px system-ui">清除默认查看</button></div>' +
-                    '<style>#dc-standalone-viewer-list{scrollbar-width:thin;scrollbar-color:var(--line-strong,#3a4250) transparent}#dc-standalone-viewer-list::-webkit-scrollbar{width:8px;height:8px}#dc-standalone-viewer-list::-webkit-scrollbar-track{background:transparent}#dc-standalone-viewer-list::-webkit-scrollbar-thumb{background:var(--line-strong,#3a4250);border-radius:8px;border:2px solid transparent;background-clip:content-box}#dc-standalone-viewer-list::-webkit-scrollbar-thumb:hover{background:var(--text-2,#a6adbb);background-clip:content-box}</style>';
+                    '<style>#dc-standalone-viewer-list{scrollbar-width:thin;scrollbar-color:var(--line-strong,#3a4250) transparent}#dc-standalone-viewer-list::-webkit-scrollbar{width:8px;height:8px}#dc-standalone-viewer-list::-webkit-scrollbar-track{background:transparent}#dc-standalone-viewer-list::-webkit-scrollbar-thumb{background:var(--line-strong,#3a4250);border-radius:8px;border:2px solid transparent;background-clip:content-box}#dc-standalone-viewer-list::-webkit-scrollbar-thumb:hover{background:var(--text-2,#a6adbb);background-clip:content-box}#dc-standalone-viewer-list [data-dc-pick]:hover{background:var(--hover,#12233c)!important}</style>';
                 dlg.appendChild(box); document.documentElement.appendChild(dlg);
                 (function () {
                     var head = box.querySelector('#dc-standalone-viewer-head');
@@ -10360,10 +10367,10 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                     rows = rows.slice(0, q ? 40 : 12);
                     list.innerHTML = rows.length ? rows.map(function (r) {
                         var cur = dcStandaloneKeyFor(r.name) === dcStandaloneKeyFor(dcStandaloneViewerName);
-                        function cell(lbl, val, on) {
-                            return '<span style="display:flex;align-items:baseline;justify-content:space-between;gap:4px;min-width:0;white-space:nowrap;font-size:11px;font-variant-numeric:tabular-nums;' + (on ? 'color:var(--text,#e8eaee);font-weight:700;' : 'color:var(--text-2,#a6adbb);') + '">' + lbl + '<b style="font-weight:inherit;text-align:right;flex:1 1 auto">' + fmtAxis(val || 0) + '</b></span>';
+                        function cell(lbl, rank, val, on) {
+                            return '<span style="display:grid;grid-template-columns:auto auto minmax(0,1fr);align-items:baseline;column-gap:4px;min-width:0;white-space:nowrap;font-size:11px;font-variant-numeric:tabular-nums;' + (on ? 'color:var(--text,#e8eaee);font-weight:700;' : 'color:var(--text-2,#a6adbb);') + '"><span style="font-weight:400;font-size:10px;color:var(--muted,#8b93a3)">' + lbl + '</span><span style="font-weight:400;font-size:10px;color:var(--muted,#8b93a3)">' + (rank == null || rank === '' ? '' : '#' + rank) + '</span><span style="font-weight:inherit;text-align:right">' + fmtAxis(val || 0) + '</span></span>';
                         }
-                        return '<button type="button" data-dc-pick="' + encodeURIComponent(r.name) + '" style="display:grid;grid-template-columns:minmax(0,1fr) 72px 72px 72px;align-items:center;gap:6px;width:100%;box-sizing:border-box;text-align:left;padding:6px 8px;margin:2px 0;border:1px solid ' + (cur ? 'var(--accent,#4a9eff)' : 'transparent') + ';border-radius:7px;background:var(--panel2,#171a21);color:var(--text,#e8eaee);cursor:pointer;font:12px system-ui"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + dcEscHtml(r.name) + '</span>' + cell('总', r.points, sc === 'total') + cell('周', r.week, sc === 'week') + cell('月', r.recent, sc === 'month') + '</button>';
+                        return '<button type="button" data-dc-pick="' + encodeURIComponent(r.name) + '" style="display:grid;grid-template-columns:minmax(0,1fr) 104px 104px 104px;align-items:center;column-gap:16px;width:100%;box-sizing:border-box;text-align:left;padding:6px 8px;margin:2px 0;border:1px solid ' + (cur ? 'var(--accent,#4a9eff)' : 'transparent') + ';border-radius:7px;background:var(--panel2,#171a21);color:var(--text,#e8eaee);cursor:pointer;font:12px system-ui"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + dcEscHtml(r.name) + '</span>' + cell('总', r.rankAll, r.points, sc === 'total') + cell('周', r.rankWeek, r.week, sc === 'week') + cell('月', r.rankRecent, r.recent, sc === 'month') + '</button>';
                     }).join('') : '<div style="padding:8px;color:var(--muted,#8b93a3);font-size:12px">当前榜单里没有匹配的公开用户。</div>';
                 }
                 function choose(name) {

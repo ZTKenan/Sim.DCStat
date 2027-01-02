@@ -1861,6 +1861,8 @@ require('./patch81')({ replace: replace, standalone: STANDALONE });
 require('./patch82')({ replace: replace, standalone: STANDALONE });
 // 独立版选人窗：可拖动、三榜积分分列对齐、滚动条只包住用户列表（patch83）
 require('./patch83')({ replace: replace, standalone: STANDALONE });
+// 独立版选人窗跟随主题、加宽、显示真实名次；独立版名次按全量榜单计算（patch84）
+require('./patch84')({ replace: replace, standalone: STANDALONE });
 
 const TARGET = STANDALONE ? OUT_STANDALONE : OUT;
 fs.writeFileSync(TARGET, code, 'utf8');
