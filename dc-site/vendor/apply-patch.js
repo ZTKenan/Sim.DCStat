@@ -1858,6 +1858,7 @@ require('./patch79')({ replace: replace, standalone: STANDALONE });
 // 上线规格修正：图例转义、周/月榜日界改 UTC、独立版选人窗 Esc、删备注面板死代码、版本 1.90（patch80）
 require('./patch80')({ replace: replace, transform: transform, standalone: STANDALONE });
 require('./patch81')({ replace: replace, standalone: STANDALONE });
+require('./patch82')({ replace: replace, standalone: STANDALONE });
 
 const TARGET = STANDALONE ? OUT_STANDALONE : OUT;
 fs.writeFileSync(TARGET, code, 'utf8');

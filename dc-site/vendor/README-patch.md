@@ -261,3 +261,7 @@ window.__dcSetView = function (opts) {
 ## 补丁 81：时间选区只默认不限制
 
 - **patch81**：只有泳道模式强制限定在当前榜单周期内；其它模式只是**默认**选区向前 3 / 7 / 15 天（周榜 / 月榜 / 总榜，最早到本期榜单开始），手动拖动时间选区仍可继续往前看历史。去掉 `applyWindow` 里 patch76 加的 3 / 7 / 15 天跨度上限与榜单起点硬限幅；`defaultScopeSpan` 对月榜同样按「最早到本月开始」计算。版本号 1.90 → 1.91。
+
+## 补丁 82：历史优先用内存，localStorage 写不下时改存 gzip
+
+- **patch82**：网站版 30 天的历史 JSON 已经超过 localStorage 的 5MB 配额（实测 `/api/bootstrap` 5.39MB），写入失败后页面就没有历史可画、数据停在最后一次写成功的时刻，清除站点数据后也画不出曲线。改法：① `shim.js` 把服务端取回的历史同时放进 `window.__dcHistory`（内存），所有 `readHistory()` 优先读内存；② 明文写入超配额时改用 `CompressionStream('gzip')` 存到 `wfsim-contrib-history-v2-gz`（约 0.5MB），启动时异步解压；③ 脚本 `loadHistory()` 优先取 `window.__dcHistory`。版本号 1.91 → 1.92。

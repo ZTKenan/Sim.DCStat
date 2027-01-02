@@ -7,13 +7,13 @@
 // @grant        GM_xmlhttpRequest
 // @connect      cdn.wfsim.app
 // @connect      dc.jiuuvd.cn
-// @version      1.91
+// @version      1.92
 // @description  Sim.DCStat · 基于 WFSim 公开贡献者数据的积分统计工具：增速、分差、泳道、积分分布等。读取 https://cdn.wfsim.app/stats/contributors.json
 // ==/UserScript==
 
 // ================= 版本约定 =================
 // 文件名保持不变（避免浏览器内容监听失效、以及被当成另一个脚本重复导入）；
-// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.91
+// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.92
 // ============================================
 
 
@@ -1349,7 +1349,8 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
     function loadHistory() {
         if (memHistory) return memHistory;
         var arr = null;
-        try { arr = JSON.parse(localStorage.getItem(STORE_KEY)); } catch (e) { arr = null; }
+        if (Array.isArray(window.__dcHistory)) arr = window.__dcHistory;
+        else { try { arr = JSON.parse(localStorage.getItem(STORE_KEY)); } catch (e) { arr = null; } }
 
         if (!Array.isArray(arr)) {
             var old = null;

@@ -23,7 +23,7 @@
     var LOG_LINE_KEY = 'wfsim-hist-logline-v1';     // 增速纵轴「线性/对数」分界（分/分钟），0 = 不用对数段
     var PANEL_ID = 'wfsim-hist-panel';
     // 脚本本体换过一次（apply-patch 重新生成）时改这个号，让浏览器别用缓存里的旧 vendor 脚本
-    var SCRIPT_VER = '20270102e';   // 规格修正：图例转义、周/月榜 UTC 日界、独立版选人窗 Esc（patch80，1.90）；时间选区只默认不限制（patch81，1.91）
+    var SCRIPT_VER = '20270102f';   // 规格修正：图例转义、周/月榜 UTC 日界、独立版选人窗 Esc（patch80，1.90）；时间选区只默认不限制（patch81，1.91）；历史改内存+gzip 存储（patch82，1.92）
     var VENDOR_SRC = '/vendor/wfsim-userscript.js?v=' + SCRIPT_VER;
     var TOP_BAR_H = 0;   // dc: 网页顶栏已隐藏，面板从窗口顶部开始
     // ?noclamp=1：截图用。放开「面板必须压在顶栏下面」的限制，允许顶到最上面
@@ -77,11 +77,16 @@
 
     // ---------------------------------------------------------------- 本地存储
 
-    function readHistory() {
+    function readStoredHistory() {
         try {
             var a = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
             return Array.isArray(a) ? a : [];
         } catch (e) { return []; }
+    }
+    // dc: 历史优先用内存里那份（shim 从服务端取回后放的）；localStorage 装不下时也能画图
+    function readHistory() {
+        if (Array.isArray(window.__dcHistory)) return window.__dcHistory;
+        return readStoredHistory();
     }
 
     /** 整张榜全 0 的坏快照（站点抽风时 WFSim 会返回）——一律不认 */
@@ -136,14 +141,50 @@
     // 与 i 并列的数组：裁剪时长度必须保持一致，否则 vendor 侧会判定快照非法。
     var PARALLEL_FIELDS = ['p', 'w', 'r', 'ra', 'rw', 'rm'];
 
+    // dc: 30 天的历史 JSON 已经超过 localStorage 5MB 配额，写不进明文就改存 gzip（约 0.5MB）。
+    var HISTORY_GZ_KEY = 'wfsim-contrib-history-v2-gz';
+    function dcB64FromBytes(u8) {
+        var s = '';
+        for (var i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+        return btoa(s);
+    }
+    function dcBytesFromB64(b64) {
+        var s = atob(b64), u = new Uint8Array(s.length);
+        for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i);
+        return u;
+    }
+    function readStoredHistoryAsync() {
+        var gz = null;
+        try { gz = localStorage.getItem(HISTORY_GZ_KEY); } catch (e) {}
+        if (!gz || typeof DecompressionStream !== 'function') return Promise.resolve(readStoredHistory());
+        try {
+            var bytes = dcBytesFromB64(gz);
+            return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
+                .then(function (txt) { var a = JSON.parse(txt); return Array.isArray(a) ? a : readStoredHistory(); })
+                .catch(function () { return readStoredHistory(); });
+        } catch (e) { return Promise.resolve(readStoredHistory()); }
+    }
     function writeHistory(list) {
         try {
             localStorage.setItem(HISTORY_KEY, JSON.stringify(list));
+            try { localStorage.removeItem(HISTORY_GZ_KEY); } catch (e) {}
             return true;
         } catch (e) {
-            toast('本地存储写入失败（空间不足？仍可从服务器读取）', 4000);
+            writeHistoryGz(list);
             return false;
         }
+    }
+    function writeHistoryGz(list) {
+        if (typeof CompressionStream !== 'function') { toast('本地存储写入失败（空间不足？仍可从服务器读取）', 4000); return; }
+        try {
+            var stream = new Response(JSON.stringify(list)).body.pipeThrough(new CompressionStream('gzip'));
+            new Response(stream).arrayBuffer().then(function (buf) {
+                try {
+                    localStorage.setItem(HISTORY_GZ_KEY, dcB64FromBytes(new Uint8Array(buf)));
+                    try { localStorage.removeItem(HISTORY_KEY); } catch (e) {}
+                } catch (e) { toast('本地存储写入失败（空间不足？仍可从服务器读取）', 4000); }
+            }).catch(function () { toast('本地存储写入失败（空间不足？仍可从服务器读取）', 4000); });
+        } catch (e) { toast('本地存储写入失败（空间不足？仍可从服务器读取）', 4000); }
     }
 
     /**
@@ -491,11 +532,12 @@
     /** 首屏：取服务端历史，合并本地还没上报的旧条目，写进 localStorage，再加载脚本 */
     function loadBootstrap() {
         var url = '/api/bootstrap' + ((readAllHistory() || FORCE_ALL) ? '?days=0' : '');
-        return fetchJson(url, { timeout: 15000 }).then(function (r) {
+        return readStoredHistoryAsync().then(function (stored) {
+            return fetchJson(url, { timeout: 15000 }).then(function (r) {
             if (!r.ok || !r.data || !r.data.ok) throw new Error('bootstrap 返回 ' + r.status);
             var d = r.data;
             var server = (Array.isArray(d.entries) ? d.entries : []).filter(function (e) { return !isZeroEntry(e); });
-            var local = readHistory().filter(function (e) { return !isZeroEntry(e); });   // 顺手清掉本地残存的全 0 快照
+            var local = (Array.isArray(stored) ? stored : []).filter(function (e) { return !isZeroEntry(e); });   // 顺手清掉本地残存的全 0 快照
 
             // 服务端是唯一真源；只保留本地比服务端更新的条目（本页会话里自己采到的）
             var serverLast = server.length ? server[server.length - 1].t : 0;
@@ -508,6 +550,7 @@
 
             // 载入全部历史时按人数裁剪，控制 localStorage 体积；30 天窗口原样保存。
             var toStore = (readAllHistory() || FORCE_ALL) ? trimHistoryUsers(merged, ALL_HISTORY_MAX_USERS) : merged;
+            window.__dcHistory = toStore;   // 内存一份：localStorage 装不下时也照常画图
             if (toStore.length) writeHistory(toStore);
 
             // key→id 映射：让本页自己采的样本用服务端那套 id，历史与新点才能接上同一个人
@@ -540,6 +583,7 @@
             lastMeta = d.meta;
             renderStatus(d.meta, merged.length);
             return merged.length;
+            });
         });
     }
 
@@ -1260,7 +1304,7 @@
                 if (h) h.classList.toggle('show');
             }),
             menuItem('script', '下载油猴脚本', function () {
-                window.open('/download/wfsim-contrib-stats.user.js?v=1.91', '_blank');
+                window.open('/download/wfsim-contrib-stats.user.js?v=1.92', '_blank');
             }, '该版本除向服务器获取历史数据外，用户端也可自行采集数据，当网站不稳定时可作为备用')
         ];
         for (var j = items.length - 1; j >= 0; j--) dm.insertBefore(items[j], dm.firstChild);
@@ -1667,7 +1711,9 @@
             if (!r.ok || !r.data || !r.data.ok || !r.data.entries) return;
             var before = readHistory().length;
             var after = r.data.entries.length;
-            writeHistory((readAllHistory() || FORCE_ALL) ? trimHistoryUsers(r.data.entries, ALL_HISTORY_MAX_USERS) : r.data.entries);
+            var storeList = (readAllHistory() || FORCE_ALL) ? trimHistoryUsers(r.data.entries, ALL_HISTORY_MAX_USERS) : r.data.entries;
+            window.__dcHistory = storeList;
+            writeHistory(storeList);
             // 服务端已清掉转匿名者的行：下一条快照一到，默认查看设置立即失效，窗口回到前 5 名。
             checkViewerInvalidation();
             applyNames(r.data.names);
