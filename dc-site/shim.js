@@ -23,7 +23,7 @@
     var LOG_LINE_KEY = 'wfsim-hist-logline-v1';     // 增速纵轴「线性/对数」分界（分/分钟），0 = 不用对数段
     var PANEL_ID = 'wfsim-hist-panel';
     // 脚本本体换过一次（apply-patch 重新生成）时改这个号，让浏览器别用缓存里的旧 vendor 脚本
-    var SCRIPT_VER = '20270103b';   // 规格修正：图例转义、周/月榜 UTC 日界、独立版选人窗 Esc（patch80，1.90）；时间选区只默认不限制（patch81，1.91）；历史改内存+gzip 存储（patch82，1.92）；独立版选人窗可拖动并对齐三榜（patch83，1.93）；独立版选人窗跟随主题并显示真实名次（patch84，1.94）
+    var SCRIPT_VER = '20270103d';   // 规格修正：图例转义、周/月榜 UTC 日界、独立版选人窗 Esc（patch80，1.90）；时间选区只默认不限制（patch81，1.91）；历史改内存+gzip 存储（patch82，1.92）；独立版选人窗可拖动并对齐三榜（patch83，1.93）；独立版选人窗跟随主题并显示真实名次（patch84，1.94）；独立版换默认查看用户后菜单立即刷新（patch85，1.0.95）；分差图像平滑改为匹配斜线容差（patch86，1.0.96）
     var VENDOR_SRC = '/vendor/wfsim-userscript.js?v=' + SCRIPT_VER;
     var TOP_BAR_H = 0;   // dc: 网页顶栏已隐藏，面板从窗口顶部开始
     // ?noclamp=1：截图用。放开「面板必须压在顶栏下面」的限制，允许顶到最上面
@@ -1304,7 +1304,7 @@
                 if (h) h.classList.toggle('show');
             }),
             menuItem('script', '下载油猴脚本', function () {
-                window.open('/download/wfsim-contrib-stats.user.js?v=1.94', '_blank');
+                window.open('/download/wfsim-contrib-stats.user.js?v=1.0.96', '_blank');
             }, '该版本除向服务器获取历史数据外，用户端也可自行采集数据，当网站不稳定时可作为备用')
         ];
         for (var j = items.length - 1; j >= 0; j--) dm.insertBefore(items[j], dm.firstChild);

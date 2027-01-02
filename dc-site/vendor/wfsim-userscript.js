@@ -6,13 +6,13 @@
 // @run-at       document-idle
 // @grant        GM_xmlhttpRequest
 // @connect      cdn.wfsim.app
-// @version      1.94
+// @version      1.0.96
 // @description  Sim.DCStat · 基于 WFSim 公开贡献者数据的积分统计工具：增速、分差、泳道、积分分布等。读取 https://cdn.wfsim.app/stats/contributors.json
 // ==/UserScript==
 
 // ================= 版本约定 =================
 // 文件名保持不变（避免浏览器内容监听失效、以及被当成另一个脚本重复导入）；
-// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.94
+// 版本号只维护 @version，每次改动把最后一段加 1。当前 @version: 1.0.96
 // ============================================
 
 
@@ -195,18 +195,20 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
         var level = Math.max(0, Math.min(DC_READ_MAX, Math.round(Number(dcReadLevel) || 0)));
         var spanH = Number(spanMs) / 3600e3;
         if (!(spanH > 0) || !isFinite(spanH)) spanH = 72;
-        if (level <= 0) return { tol: 0, windowH: 0, ruleMix: 0, curve: false };
+        if (level <= 0) return { tol: 0, diffTol: 0, windowH: 0, ruleMix: 0, curve: false };
         var u = level / DC_READ_REF_MAX;
         var spanFactor = Math.max(0.35, Math.min(1, (spanH - 2) / 30));
         // 0..20 的每一档都拉开容差；顶档在长时间选区内到达单项滑块允许的 40% 上限。
         var tol = Math.min(0.40, 0.20 * Math.pow(u, 1.05) * spanFactor);
+        // 分差始终画折线：图像平滑档位单独映射为「匹配斜线」的容差（占图高 0–15%，0 = 不合并）。
+        var diffTol = 0.15 * Math.pow(level / DC_READ_MAX, 1.2);
         var baseWin = 0.5 + 23.5 * Math.pow(u, 1.15);
         var cap = Math.max(0.5, spanH * 0.35);
         var winH = Math.max(0.5, Math.min(24, baseWin, cap));
         // Below the default the window looks both ways; as the slider reaches
         // stronger settings the blend leans toward later confirmations without a switch point.
         var ruleMix = rateSmoothRuleMix;   // 规则由用户手选，主滑块不再联动
-        return { tol: tol, windowH: winH, ruleMix: ruleMix, curve: true };
+        return { tol: tol, diffTol: diffTol, windowH: winH, ruleMix: ruleMix, curve: true };
     }
     var dcReadUiSync = null;
     function dcApplyReadability(spanMs) {
@@ -215,11 +217,11 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
             RATE_SMOOTH_TOLERANCE_PX = plan.tol;
             RATIO_SMOOTH_TOLERANCE_PX = plan.tol;
             GLOBAL_SMOOTH_TOLERANCE_PX = plan.tol;
-            DIFF_SMOOTH_TOLERANCE_PX = plan.tol;
+            DIFF_SMOOTH_TOLERANCE_PX = plan.diffTol;
             CONFIG.RATE_SMOOTH_TOLERANCE_PX = plan.tol;
             CONFIG.RATIO_SMOOTH_TOLERANCE_PX = plan.tol;
             CONFIG.GLOBAL_SMOOTH_TOLERANCE_PX = plan.tol;
-            CONFIG.DIFF_SMOOTH_TOLERANCE_PX = plan.tol;
+            CONFIG.DIFF_SMOOTH_TOLERANCE_PX = plan.diffTol;
             rateSmoothWindowH = plan.windowH;
             rateSmoothRuleMix = plan.ruleMix;
             dcReadCurve = plan.curve;
@@ -1574,9 +1576,11 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 for (var d0 = 0; d0 < dotIdx.length; d0++) anchors.push(shape[dotIdx[d0]]);
                 kept = anchors;
             }
-            if (shape.length > 1) {
+            // 折线模式按弦容差只连保留下来的点（匹配斜线）；曲线模式仍穿过每个软化后的样本。
+            var linePts = useCurve ? shape : kept;
+            if (linePts.length > 1) {
                 ctx.beginPath();
-                dcReadTrace(ctx, shape, useCurve);
+                dcReadTrace(ctx, linePts, useCurve);
                 ctx.stroke();
             }
             if (radius > 0) {
@@ -1587,7 +1591,7 @@ var dcScopeSpanAuto = true;      // dc: 时间选区还跟随当前榜单的默�
                 }
                 ctx.fill();
             }
-            drawnLast = shape[shape.length - 1];
+            drawnLast = linePts[linePts.length - 1];
         }
         ctx.restore();
     }

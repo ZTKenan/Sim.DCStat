@@ -1863,6 +1863,10 @@ require('./patch82')({ replace: replace, standalone: STANDALONE });
 require('./patch83')({ replace: replace, standalone: STANDALONE });
 // 独立版选人窗跟随主题、加宽、显示真实名次；独立版名次按全量榜单计算（patch84）
 require('./patch84')({ replace: replace, standalone: STANDALONE });
+// 独立版选默认查看用户后菜单立即刷新（patch85）
+require('./patch85')({ replace: replace, standalone: STANDALONE });
+// 分差：图像平滑映射为匹配斜线容差，折线按容差只连保留点（patch86）
+require('./patch86')({ replace: replace, standalone: STANDALONE });
 
 const TARGET = STANDALONE ? OUT_STANDALONE : OUT;
 fs.writeFileSync(TARGET, code, 'utf8');
