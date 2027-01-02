@@ -23,7 +23,7 @@
     var LOG_LINE_KEY = 'wfsim-hist-logline-v1';     // 增速纵轴「线性/对数」分界（分/分钟），0 = 不用对数段
     var PANEL_ID = 'wfsim-hist-panel';
     // 脚本本体换过一次（apply-patch 重新生成）时改这个号，让浏览器别用缓存里的旧 vendor 脚本
-    var SCRIPT_VER = '20270102a';   // 本地站：0–20 档图像平滑、可拖动自定义面板、线性增速时间轴 + 真实名次具名下拉等部署补丁
+    var SCRIPT_VER = '20270102e';   // 规格修正：图例转义、周/月榜 UTC 日界、独立版选人窗 Esc（patch80，1.90）；时间选区只默认不限制（patch81，1.91）
     var VENDOR_SRC = '/vendor/wfsim-userscript.js?v=' + SCRIPT_VER;
     var TOP_BAR_H = 0;   // dc: 网页顶栏已隐藏，面板从窗口顶部开始
     // ?noclamp=1：截图用。放开「面板必须压在顶栏下面」的限制，允许顶到最上面
@@ -33,6 +33,7 @@
     var FORCE_ALL = /[?&]all=1/.test(location.search);
     // 首屏默认只载入服务端最近 30 天；图表「数据 ▾」里可以切到全部历史（记在本机）
     var ALL_HISTORY_KEY = 'wfsim-dc-allhistory-v1';
+    var MENU_USED_KEY = 'wfsim-dc-menu-used-v1';   // 点过任意菜单项后记 1，菜单按钮不再呼吸引导
     // 载入全部历史时只保留当前查看的用户本人（以及同榜的少量人）：
     // 每条快照的 i/p/w/r… 是并列数组，长度就是当前榜人数，占了几乎所有体积。
     // 只裁剪本地存档，服务端原始数据不动；换一批人看会重新拉一次。
@@ -389,7 +390,19 @@
         return totalHours + ' 小时';
     }
 
-    /** 「菜单」里补一条：载入全部历史 / 只看最近 30 天（切换后重载页面）。悬停文字说明折算后的记录时长，不列条数。 */
+    /** 「菜单」里补一条：切换长期历史模式 / 退出（切换后重载页面）。
+     *  审读稿：筛选的用户超过 10 位时选项置灰——打开菜单那一刻按名次下拉框的实际范围判断。 */
+    var ALL_HISTORY_TIP_OVER = '选中的用户不超过10位时，方可进入该模式';
+    var ALL_HISTORY_TIP_OK = '筛选的用户不超过10位时，可以在此选择载入全部历史数据';
+    var ALL_HISTORY_TIP_ON = '当前已载入全部历史数据；点一下改回最近 30 天';
+    function allHistoryGate() {
+        // 两个名次下拉框背后的隐藏 input 直接存名次值；读不到就当允许
+        var f = $(PANEL_ID + '-from'), t = $(PANEL_ID + '-to');
+        var a = f ? parseInt(f.value, 10) : NaN, b = t ? parseInt(t.value, 10) : NaN;
+        if (!(a >= 0) || !(b >= 0)) return { width: 0, over: false };
+        var width = Math.abs(b - a) + 1;
+        return { width: width, over: width > ALL_HISTORY_MAX_USERS };
+    }
     function decorateDataMenu(meta) {
         var dm = $(PANEL_ID + '-datamenu');
         if (!dm || dm.querySelector('[data-dc-all]')) return;
@@ -406,22 +419,73 @@
         item.className = PANEL_ID + '-mi';
         item.setAttribute('data-dc-all', '1');
         item.style.cssText = 'padding:4px 8px;border-radius:4px;cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;';
-        // 全部历史只保留前 ALL_HISTORY_MAX_USERS 名，体积才不会失控。
-        var capNote = '；只保存总榜前 ' + ALL_HISTORY_MAX_USERS + ' 名，换人查看时会重新拉取';
-        if (all) {
-            item.textContent = '只看最近 ' + BOOTSTRAP_DAYS + ' 天数据';
-            item.title = '当前已载入全部历史数据' + totalNote + capNote + '；点一下改回只载入最近 ' + BOOTSTRAP_DAYS + ' 天的数据';
-        } else {
-            item.textContent = '载入全部历史数据';
-            item.title = '当前载入最近 ' + BOOTSTRAP_DAYS + ' 天的数据' + winNote + allNote + capNote + '；点一下载入全部历史数据';
-        }
+        item.textContent = all ? '退出长期历史模式' : '切换长期历史模式';
+        item.title = all ? (ALL_HISTORY_TIP_ON + totalNote) : ('当前载入最近 ' + BOOTSTRAP_DAYS + ' 天的数据' + winNote + allNote + '；' + ALL_HISTORY_TIP_OK);
         item.addEventListener('click', function () {
+            if (!all && allHistoryGate().over) { toast(ALL_HISTORY_TIP_OVER, 2600); return; }
             var on = !readAllHistory();
             try { localStorage.setItem(ALL_HISTORY_KEY, on ? '1' : '0'); } catch (e) {}
-            toast(on ? ('正在载入全部历史（只保存前 ' + ALL_HISTORY_MAX_USERS + ' 名）…') : ('改回最近 ' + BOOTSTRAP_DAYS + ' 天…'), 2000);
+            toast(on ? '正在载入全部历史…' : ('改回最近 ' + BOOTSTRAP_DAYS + ' 天…'), 2000);
             setTimeout(function () { location.reload(); }, 350);
         });
         dm.appendChild(item);
+        // 菜单每次打开都重新判断一次（筛选范围随时会变）
+        if (!dm.getAttribute('data-dc-allgate')) {
+            dm.setAttribute('data-dc-allgate', '1');
+            if (window.MutationObserver) {
+                try {
+                    new MutationObserver(function () { refreshAllHistoryGate(); }).observe(dm, { attributes: true, attributeFilter: ['style', 'class'] });
+                } catch (e) {}
+            }
+            dm.addEventListener('click', function () { refreshAllHistoryGate(); }, true);
+        }
+        refreshAllHistoryGate();
+        syncAllHistoryLock();
+    }
+    /** >10 位时置灰并换提示；已在模式内则始终可点（要能退出） */
+    function refreshAllHistoryGate() {
+        var item = document.querySelector('[data-dc-all]');
+        if (!item) return;
+        if (readAllHistory()) return;
+        var g = allHistoryGate();
+        item.style.opacity = g.over ? '.45' : '';
+        item.style.cursor = g.over ? 'not-allowed' : '';
+        if (g.over) item.setAttribute('aria-disabled', '1'); else item.removeAttribute('aria-disabled');
+        item.title = ALL_HISTORY_TIP_OVER;
+    }
+    /** 长期历史模式内：两个名次下拉框置灰，右侧给一个「退出长期历史模式」按钮 */
+    function syncAllHistoryLock() {
+        var p = $(PANEL_ID);
+        if (!p) return;
+        var on = readAllHistory();
+        var pickRow = null;
+        var pickWrap = $(PANEL_ID + '-fromPick');
+        // 往上找到同时包含起止两个下拉框的那一行
+        for (var n = pickWrap; n && n !== p; n = n.parentNode) {
+            if (n.querySelector && n.querySelector('#' + PANEL_ID + '-toPick')) { pickRow = n; break; }
+        }
+        var visible = !!(pickRow && pickRow.offsetParent !== null);
+        p.classList.toggle('dc-allhist-lock', on && visible);
+        var exit = $('dc-exit-allhist');
+        if (on && visible) {
+            if (!exit) {
+                exit = document.createElement('button');
+                exit.type = 'button';
+                exit.id = 'dc-exit-allhist';
+                exit.className = 'wfsim-hb';
+                exit.textContent = '退出长期历史模式';
+                exit.title = ALL_HISTORY_TIP_ON;
+                exit.addEventListener('click', function (ev) {
+                    ev.stopPropagation();
+                    try { localStorage.setItem(ALL_HISTORY_KEY, '0'); } catch (e) {}
+                    toast('改回最近 ' + BOOTSTRAP_DAYS + ' 天…', 2000);
+                    setTimeout(function () { location.reload(); }, 350);
+                });
+                (pickRow.parentNode || p).insertBefore(exit, pickRow.nextSibling);
+            }
+        } else if (exit && exit.parentNode) {
+            exit.parentNode.removeChild(exit);
+        }
     }
 
     /** 首屏：取服务端历史，合并本地还没上报的旧条目，写进 localStorage，再加载脚本 */
@@ -716,6 +780,15 @@
         '#dc-panel-fs:hover{background:var(--panel3,#081120);color:var(--text,#e8eaee)}',
         '@media (orientation:landscape) and (max-height:520px){#dc-panel-fs{display:inline-flex!important}}',
         '#dc-panel-fs-hint{display:none}',
+        // 长期历史模式：两个名次下拉框置灰（范围锁定），旁边给退出按钮
+        '.dc-allhist-lock .dc-rpbtn{opacity:.45;pointer-events:none}',
+        '#dc-exit-allhist{display:inline-flex;align-items:center;gap:4px;margin-left:8px;background:transparent;border:1px solid var(--line,#2c323d);',
+        'color:var(--text-2,#a6adbb);border-radius:8px;padding:2px 8px;font:inherit;font-size:11px;line-height:1.5;cursor:pointer;white-space:nowrap}',
+        '#dc-exit-allhist:hover{border-color:var(--accent,#4a9eff);color:var(--text,#e8eaee)}',
+        // 菜单呼吸引导：从未点过菜单功能时缓慢亮暗；系统减少动态效果时关掉
+        '@keyframes dcMenuBreath{0%,100%{opacity:.55}50%{opacity:1}}',
+        '#wfsim-hist-panel-remarkhead.dc-menu-breath{animation:dcMenuBreath 2.4s ease-in-out infinite}',
+        '@media (prefers-reduced-motion:reduce){#wfsim-hist-panel-remarkhead.dc-menu-breath{animation:none}}',
         // 手机横屏（高度只有 390 左右）：把「名次快捷按钮」「图例留白」这些省掉，把高度让给图
         '@media (max-height:470px){',
         '#wfsim-hist-panel-tribox{display:none!important}',
@@ -734,7 +807,7 @@
         '[data-mi="import"],[data-mi="export"]{display:block!important}',
         'html:not(.is-local) [data-mi="import"]{display:none!important}',
         'html:not(.is-local) [data-mi="clear"]{display:none!important}',
-        '#hint.show{top:8px!important;max-height:calc(100vh - 16px)!important}',
+        // dc: 关于卡片改为居中浮层（定位与高度见 index.html 的 #hint.show），这里不再用 !important 顶到右上角
         '#wfsim-hist-panel-head{display:none!important}',
         // 面板已经常驻在页面里，关闭键没有意义（关了整页就空了）
         '#wfsim-hist-panel-x{display:none!important}',
@@ -780,12 +853,6 @@
         '.dcv-hint a{color:var(--accent,#4a9eff);text-decoration:none}',
         '.dcv-hint a:hover{text-decoration:underline}',
         '.dcv-hint b{color:var(--text,#e8eaee);font-weight:600}',
-        '.dcv-self-entry{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:6px 22px 4px;padding:10px 12px;border:1px solid rgba(61,220,132,.28);border-radius:11px;background:rgba(61,220,132,.055);flex:0 0 auto}',
-        '.dcv-self-entry b{display:block;color:var(--text,#e8eaee);font-size:12.5px;margin-bottom:2px}',
-        '.dcv-self-entry small{display:block;color:var(--text-2,#a6adbb);font-size:11px;line-height:1.55}',
-        '.dcv-self-entry button{flex:0 0 auto;padding:6px 11px;border:1px solid rgba(61,220,132,.42);border-radius:8px;background:rgba(61,220,132,.1);color:var(--good,#3ddc84);font:inherit;font-size:11.5px;font-weight:650;cursor:pointer;white-space:nowrap}',
-        '.dcv-self-entry button:hover{background:rgba(61,220,132,.17)}',
-        '@media (max-width:620px){.dcv-self-entry{margin:4px 12px 4px;padding:8px 10px;align-items:flex-start;flex-wrap:wrap}.dcv-self-entry button{white-space:normal}}',
         '.dcv-foot{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 22px 16px;border-top:1px solid var(--line,#252a33);flex:0 0 auto}',
         '.dcv-foot button{padding:6px 12px;border-radius:8px;border:1px solid var(--line-strong,#303846);background:var(--panel2,#1e222b);color:var(--text-2,#a6adbb);font:12px system-ui,sans-serif;cursor:pointer}',
         '.dcv-foot button:hover{border-color:var(--accent,#4a9eff);color:var(--text,#f2f4f8)}',
@@ -794,13 +861,14 @@
         '@media (max-width:620px){.dcv-head{padding:14px 14px 6px}.dcv-look{padding:6px 14px 2px}.dcv-count{padding:6px 14px 4px}#dc-viewer-results{margin:0 4px}.dcv-hint{margin:2px 12px 8px}.dcv-foot{padding:10px 14px 14px}.dcv-row{grid-template-columns:54px minmax(0,1fr);gap:8px;padding:8px}.dcv-metrics{gap:3px}.dcv-metric{padding:3px 4px}.dcv-metric b{font-size:10px}}'
     ].join('\n');
 
-    function menuItem(key, label, handler) {
+    function menuItem(key, label, handler, title) {
         var it = document.createElement('div');
         it.className = PANEL_ID + '-mi';
         it.setAttribute('data-dc-' + key, '1');
         if (key === 'clear') it.setAttribute('data-mi', 'clear');
         it.style.cssText = 'padding:4px 8px;border-radius:4px;cursor:pointer;color:var(--text-2,#a6adbb);white-space:nowrap;user-select:none;';
         it.textContent = label;
+        if (title) it.title = title;
         it.addEventListener('click', handler);
         return it;
     }
@@ -933,26 +1001,27 @@
         var change = document.querySelector('[data-dc-viewer]');
         var out = document.querySelector('[data-dc-viewerlogout]');
         var sl = window.DCSelfLedger || null;
-        var selfOn = !!(sl && sl.isConnected());
         var selfView = !!(sl && sl.isViewing());
         var selfItem = document.querySelector('[data-dc-self]');
         if (selfItem) {
-            selfItem.textContent = selfView ? '个人数据与授权（当前）' : (selfOn ? '查看个人数据与授权' : '连接 WFSim 授权…');
-            selfItem.title = selfView ? '当前显示个人数据与授权（设备积分历史与授权管理，仅本人可见）' : (selfOn ? '打开个人数据与授权（仅本人可见）' : '用 WFSim 只读 OAuth / PAT 查看自己的积分历史并管理授权');
+            // 审读稿：单一标签，不随连接状态变化，也不带 tooltip
+            selfItem.textContent = '数据解析与授权…';
+            selfItem.title = '';
         }
         if (change) {
+            var tip = '每次访问页面时，默认查看该用户附近5名用户的数据';
             if (selfView) {
-                change.textContent = '当前默认：个人数据与授权 · 更换…';
-                change.title = '当前是仅本人可见的个人数据页；可以在这里切换到公开榜单或另一位公开用户名的用户';
+                change.textContent = '默认查看：我的授权账本';
+                change.title = tip;
             } else if (active) {
-                change.textContent = '当前默认：' + viewerDisplayName(active) + ' · 更换…';
-                change.title = '更换浏览器默认查看的公开用户（仅保存在本机）';
+                change.textContent = '默认查看：' + viewerDisplayName(active);
+                change.title = tip;
             } else if (s && s.revokedName) {
-                change.textContent = '重新选择默认用户…';
+                change.textContent = '设置默认查看用户';
                 change.title = '上次默认查看的 ' + s.revokedName + ' 已转为匿名或撤回公开';
             } else {
-                change.textContent = '设置默认查看的用户…';
-                change.title = '选择浏览器默认查看的公开用户（仅保存在本机）';
+                change.textContent = '设置默认查看用户';
+                change.title = tip;
             }
         }
         if (out) {
@@ -968,34 +1037,27 @@
         el.hidden = true;
         el.innerHTML = [
             '<div class="dcv-card" role="dialog" aria-modal="true" aria-labelledby="dc-viewer-title" aria-describedby="dc-viewer-sub">',
-            '  <div class="dcv-head"><div><h2 id="dc-viewer-title">默认查看的用户</h2>',
-            '    <p class="dcv-sub" id="dc-viewer-sub">用用户名搜索公开了用户名的贡献者。选中后，历史图会显示该用户及前后相邻的用户；列表同时显示三榜积分并按当前榜单排序；换周榜、月榜或总榜时按该榜名次重新居中。</p></div>',
+            '  <div class="dcv-head"><div><h2 id="dc-viewer-title">设置默认查看的用户</h2>',
+            '    <p class="dcv-sub" id="dc-viewer-sub">您可以根据用户名搜索<b>具名用户</b>（已在WFSim公开了用户名的用户）。选中后，涉及积分历史的功能将默认展示该用户及与其相邻的前后各 2 位公开了积分历史的用户。</p></div>',
             '    <button type="button" class="dcv-x" id="dc-viewer-close" aria-label="关闭选人弹窗">×</button></div>',
             '  <div class="dcv-notice" id="dc-viewer-notice" role="status"></div>',
-            '  <div class="dcv-self-entry" id="dc-viewer-self-entry"><div><b>个人数据与授权</b><small>仅本人可见 · 授权后先在浏览器本地解析官方小时数据，尚未上传；点「公开数据」才会公开到本站</small></div><button type="button" id="dc-viewer-self-btn">连接 WFSim 授权…</button></div>',
-            '  <div class="dcv-look"><label for="dc-viewer-search">按用户名搜索</label>',
+            '  <div class="dcv-look"><label for="dc-viewer-search">搜索WFSim用户</label>',
             '    <input id="dc-viewer-search" type="search" autocomplete="off" spellcheck="false" placeholder="输入用户名"></div>',
             '  <div class="dcv-count" id="dc-viewer-count" role="status" aria-live="polite"></div>',
             '  <div id="dc-viewer-results" role="listbox" aria-label="公开用户名的贡献者搜索结果"></div>',
-            '  <div class="dcv-hint">想让自己也能被搜到？可以在 <a href="https://wfsim.app/signup" target="_blank" rel="noopener noreferrer">WFSim 注册 / 登录</a>，再到 <a href="https://wfsim.app/account" target="_blank" rel="noopener noreferrer">账户设置</a>里公开用户名。<br>',
-            '    <b>公开榜单只记录公开用户名的贡献者。</b>仍匿名或改回匿名后，服务端会从下一条快照起清除其个人历史；本页的默认查看设置也会退出，图表回到当前榜前 5 位用户。<br>',
-            '    这里只是浏览器里的默认查看设置，不会登录或修改你的 WFSim 账号。</div>',
-            '  <div class="dcv-foot"><button type="button" class="dcv-logout" id="dc-viewer-logout">取消默认查看设置</button>',
+            '  <div class="dcv-hint">想让自己也能被搜到？可以在 <a href="https://wfsim.app/signup" target="_blank" rel="noopener noreferrer">WFSim 注册 / 登录</a>，再到 <a href="https://wfsim.app/account" target="_blank" rel="noopener noreferrer">账户设置</a>里公开用户名；或保持匿名，授权网页定期获取积分历史，并自由选择是否上传到网站、是否公开用户名。<br>',
+            '    根据WFSim隐私要求，只有具名用户才会被本站自动记录积分历史。变更为匿名后，服务器将在下一次同步数据时（每10分钟）清除其所有数据。<br>',
+            '    您可以将本功能理解为浏览器的模拟登录，不会登录或修改你的 WFSim 账号。</div>',
+            '  <div class="dcv-foot"><button type="button" class="dcv-logout" id="dc-viewer-logout">清除默认查看</button>',
             '    <button type="button" class="dcv-esc" id="dc-viewer-skip">暂不选择</button></div>',
             '</div>'
         ].join('');
         document.body.appendChild(el);
         viewerUi = el;
-        el.addEventListener('click', function (e) { if (e.target === el) cancelViewerPicker(); });
+        // dc: 弹窗只能点 × 关闭，点遮罩空白不再关闭（审读稿规范）。
         document.getElementById('dc-viewer-close').addEventListener('click', cancelViewerPicker);
         document.getElementById('dc-viewer-skip').addEventListener('click', cancelViewerPicker);
         document.getElementById('dc-viewer-logout').addEventListener('click', logoutViewerSession);
-        document.getElementById('dc-viewer-self-btn').addEventListener('click', function () {
-            var sl = window.DCSelfLedger;
-            if (!sl) { toast('个人数据模块未加载，请强制刷新后再试', 3500); return; }
-            if (sl.isConnected()) { closeViewerPickerUi(); sl.activateView(); updateViewerMenu(); }
-            else sl.openDialog({ reason: 'viewer' });
-        });
         document.getElementById('dc-viewer-search').addEventListener('input', function () { renderViewerResults(this.value); });
         document.getElementById('dc-viewer-results').addEventListener('click', function (e) {
             var btn = e.target && e.target.closest ? e.target.closest('button[data-viewer-id]') : null;
@@ -1071,21 +1133,13 @@
         box.innerHTML = html;
     }
 
-    function updateSelfEntryButton() {
-        var sl = window.DCSelfLedger;
-        var btn = document.getElementById('dc-viewer-self-btn');
-        if (!sl || !btn) return;
-        btn.textContent = sl.isViewing() ? '个人页面已打开' : (sl.isConnected() ? '查看个人数据' : '连接 WFSim 授权…');
-    }
-
     function openViewerPicker(opts) {
         opts = opts || {};
         buildViewerUi();
         var active = viewerActiveSession();
         var s = readViewerSession();
         var mode = opts.reason || (active ? 'change' : 'choose');
-        var title = mode === 'first' ? '第一次来，想默认查看谁的曲线？' : (mode === 'revoked' ? '默认查看设置已失效' : (active ? '更换默认查看的用户' : '设置默认查看的用户'));
-        document.getElementById('dc-viewer-title').textContent = title;
+        // 审读稿：标题固定，不随场景变化
         var notice = document.getElementById('dc-viewer-notice');
         if (mode === 'revoked') {
             var old = opts.name || (s && s.revokedName) || '所选用户';
@@ -1096,9 +1150,8 @@
             notice.style.display = 'none';
         }
         document.getElementById('dc-viewer-logout').style.display = active ? '' : 'none';
-        document.getElementById('dc-viewer-skip').textContent = active ? '取消' : '暂不选择，按排名浏览';
+        document.getElementById('dc-viewer-skip').textContent = '暂不选择';
         document.getElementById('dc-viewer-search').value = '';
-        updateSelfEntryButton();
         viewerUi.hidden = false;
         renderViewerResults('');
         setTimeout(function () {
@@ -1115,36 +1168,48 @@
         closeViewerPickerUi();
         updateViewerMenu();
     }
-    function chooseViewerRow(id) {
+    function chooseViewerRow(id, quiet) {
         var row = null;
         for (var i = 0; i < viewerRows.length; i++) if (Number(viewerRows[i].id) === Number(id)) { row = viewerRows[i]; break; }
-        if (!row) return;
+        if (!row) return false;
         if (!latestSnapshotHasId(row.id)) {
-            document.getElementById('dc-viewer-count').textContent = '这位用户已不在最新公开榜单，请刷新页面后再试。';
-            return;
+            if (!quiet) document.getElementById('dc-viewer-count').textContent = '这位用户已不在最新公开榜单，请刷新页面后再试。';
+            return false;
         }
         var applied = window.__dcViewerApi ? window.__dcViewerApi.setViewer(row.id) : false;
         if (!applied) {
-            document.getElementById('dc-viewer-count').textContent = '暂时无法切换（图表还没准备好），请刷新页面后再试。';
-            return;
+            if (!quiet) document.getElementById('dc-viewer-count').textContent = '暂时无法切换（图表还没准备好），请刷新页面后再试。';
+            return false;
         }
         window.__dcViewer = { id: Number(row.id) };
         writeViewerSession({ v: 1, skipped: false, id: Number(row.id), name: row.name });
         if (window.DCSelfLedger && window.DCSelfLedger.isViewing()) window.DCSelfLedger.deactivateView();
         closeViewerPickerUi();
         updateViewerMenu();
-        toast('默认查看：' + row.name + ' · ' + viewerFmtRank(row.rankAll), 3000);
+        if (!quiet) toast('默认查看：' + row.name + ' · ' + viewerFmtRank(row.rankAll), 3000);
+        return true;
     }
+    // 审读稿：具名用户授权身份后静默设为默认查看——self-ledger 拿到 WFSim 用户名后调这里，由榜单名单找到本人
+    window.__dcViewerAutoSet = {
+        setByName: function (name) {
+            var uname = String(name == null ? '' : name).trim();
+            if (!uname) return false;
+            for (var i = 0; i < viewerRows.length; i++) {
+                if (viewerRows[i].name === uname) return chooseViewerRow(viewerRows[i].id, true);
+            }
+            return false;
+        }
+    };
     function logoutViewerSession() {
         var s = viewerActiveSession();
-        if (!s) { toast('当前没有默认查看设置', 2000); closeViewerPickerUi(); return; }
+        if (!s) { toast('当前没有默认查看', 2000); closeViewerPickerUi(); return; }
         var oldName = viewerDisplayName(s);
         writeViewerSession({ v: 1, skipped: true });
         window.__dcViewer = null;
         if (window.__dcViewerApi) window.__dcViewerApi.clearViewer();
         closeViewerPickerUi();
         updateViewerMenu();
-        toast('已取消默认查看设置：' + oldName + '；图表回到默认前 5 名。这里只是浏览器的默认查看，不影响 WFSim 账号。', 3500);
+        toast('已清除默认查看：' + oldName + '；图表回到默认前 5 名。这里只是浏览器的模拟登录，不影响 WFSim 账号。', 3500);
     }
     function markViewerRevoked(s) {
         var oldName = viewerDisplayName(s);
@@ -1178,29 +1243,25 @@
                     break;
                 }
             }
-            head.title = '面板菜单：默认用户 / 个人数据与授权 / 关于 / 重置 / 下载脚本；★ 为仅本机访问可用的管理项';
+            head.title = '面板菜单：默认用户 / 数据解析与授权 / 关于 / 下载脚本；★ 为仅本机访问可用的管理项';
         }
         var items = [
-            menuItem('viewer', '设置默认查看的用户…', function () {
+            menuItem('viewer', '设置默认查看用户', function () {
                 openViewerPicker({ reason: viewerActiveSession() ? 'change' : 'choose' });
             }),
-            menuItem('self', '个人数据与授权…', function () {
+            menuItem('self', '数据解析与授权…', function () {
                 var sl = window.DCSelfLedger;
                 if (!sl) { toast('个人数据模块未加载，请强制刷新后再试', 3500); return; }
                 if (sl.isConnected() && !sl.isViewing()) { sl.activateView(); updateViewerMenu(); return; }
                 sl.openDialog({ reason: 'menu' });
             }),
-            menuItem('hint', '关于…', function () {
+            menuItem('hint', '关于Sim.DCStat', function () {
                 var h = $('hint');
                 if (h) h.classList.toggle('show');
             }),
-            menuItem('resetUI', '重置面板位置', function () {
-                try { localStorage.removeItem(UI_KEY); } catch (e) {}
-                location.reload();
-            }),
             menuItem('script', '下载油猴脚本', function () {
-                window.open('/download/wfsim-contrib-stats.user.js', '_blank');
-            })
+                window.open('/download/wfsim-contrib-stats.user.js?v=1.91', '_blank');
+            }, '该版本除向服务器获取历史数据外，用户端也可自行采集数据，当网站不稳定时可作为备用')
         ];
         for (var j = items.length - 1; j >= 0; j--) dm.insertBefore(items[j], dm.firstChild);
         // 砍掉导入/导出与清空服务端历史：普通访客与管理员都从菜单里看不见。
@@ -1212,14 +1273,33 @@
             n.textContent = '★ ' + n.textContent;
             n.title = '★ 仅在本机访问（127.0.0.1 / localhost）时才开放的管理项';
         });
-        if (!dm.querySelector('[data-dc-starhint]')) {
+        // dc: ★ 项对远程访客是隐藏的，「★ 仅本机访问可用」也只在知道自己是谁之后再追加（原来对所有人生成，远程用户看到提示却找不到 ★ 项）
+        if (isLocal && !dm.querySelector('[data-dc-starhint]')) {
             var starHint = document.createElement('div');
             starHint.setAttribute('data-dc-starhint', '1');
             starHint.style.cssText = 'padding:4px 10px 3px;color:var(--muted,#8b93a3);font-size:10px;white-space:nowrap';
             starHint.textContent = '★ 仅本机访问可用';
             dm.appendChild(starHint);
         }
+        // dc: 菜单呼吸引导——从未点过任何菜单功能时，菜单按钮缓慢亮暗；第一次点击任意菜单项即停并记住
+        if (!dm.getAttribute('data-dc-menuseen')) {
+            dm.setAttribute('data-dc-menuseen', '1');
+            dm.addEventListener('click', function () {
+                try { localStorage.setItem(MENU_USED_KEY, '1'); } catch (e) {}
+                syncMenuBreath();
+            }, true);
+        }
+        syncMenuBreath();
         updateViewerMenu();
+    }
+
+    // 菜单按钮「呼吸」：只在从未用过菜单时亮暗；系统开启减少动态效果时不动画
+    function syncMenuBreath() {
+        var head = $(PANEL_ID + '-remarkhead');
+        if (!head) return;
+        var used = false;
+        try { used = localStorage.getItem(MENU_USED_KEY) === '1'; } catch (e) {}
+        head.classList.toggle('dc-menu-breath', !used);
     }
 
     // The vendor rebuilds the quick buttons with inline @media widths. Keep
@@ -1313,6 +1393,8 @@
             decorateDataMenu(lastMeta);
             injectMenuExtras();
             updateViewerMenu();
+            // decoratePanel 会被反复调用；长期历史模式的锁与退出按钮在这里同步（decorateDataMenu 已存在时不会重跑）
+            syncAllHistoryLock();
         quickObserver.disconnect();
         quickObserver.observe(p, { childList: true, subtree: true });
         equalizeQuickButtons();
@@ -1428,12 +1510,16 @@
             setTimeout(decoratePanel, 600);
             // 视口尺寸可能晚一拍才定下来，补一次「只收不放」的检查
             setTimeout(clampPanelIntoView, 800);
-            // 首次访问先问默认查看方式（公开具名用户 / 个人数据与授权）。
+            // 首次访问：弹「关于」卡片引导（审读稿），不再弹选人窗；选人窗只从菜单进。
+            // 记下 skipped，只在第一次来时弹一次。
             if (viewerBootMode === 'self' && window.DCSelfLedger) {
                 window.DCSelfLedger.activateView();
                 updateViewerMenu();
-            } else if (viewerBootMode === 'first') openViewerPicker({ reason: 'first' });
-            else if (viewerBootMode === 'revoked') {
+            } else if (viewerBootMode === 'first') {
+                var firstHint = $('hint');
+                if (firstHint) firstHint.classList.add('show');
+                if (readViewerSession() === null) writeViewerSession({ v: 1, skipped: true });
+            } else if (viewerBootMode === 'revoked') {
                 var rv = readViewerSession();
                 openViewerPicker({ reason: 'revoked', name: rv && rv.revokedName });
             } else if (window.__dcViewer && window.__dcViewerApi) {
@@ -1878,13 +1964,9 @@
         document.addEventListener('keydown', function (e) {
             if (e.key === 'Escape' && hint && hint.classList.contains('show')) hint.classList.remove('show');
         });
-        // 点卡片外面也收起（点「说明」按钮本身交给它自己的 click 处理）
-        document.addEventListener('click', function (e) {
-            if (!hint || !hint.classList.contains('show')) return;
-            if (hint.contains(e.target)) return;
-            if (e.target && e.target.closest && e.target.closest('#btn-hint')) return;
-            hint.classList.remove('show');
-        }, true);
+        // dc: 关于卡片只能点右上角 ×（或 Esc）关闭，点卡片外面不再收起（审读稿规范）
+        var hintX = $('hint-close');
+        if (hintX) hintX.addEventListener('click', function () { hint.classList.remove('show'); });
     }
 
     // ---------------------------------------------------------------- 启动

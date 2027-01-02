@@ -15,6 +15,7 @@ const https = require('https');
 const tls = require('tls');
 const { resetTimes, markResetFlags } = require('./reset-flags');
 const { markCompFlags } = require('./comp-flags');
+const { clientIp, isLocal, requestIsSecure } = require('./request-info');
 
 // Node 24 默认不加载 Windows 系统证书；GitHub API 会报 unable to verify the first certificate。
 // 把系统根证书并入默认信任列表（不设置 NODE_OPTIONS/--use-system-ca，服务重启用原命令即可生效）。
@@ -1035,9 +1036,17 @@ function resetHistory() {
 
 const JSON_TYPE = 'application/json; charset=utf-8';
 
+// 基础安全头。CSP 暂不加：面板脚本是内联执行且要连 wfsim / GitHub 等多个外部域名，需单独评估。
+const SECURITY_HEADERS = {
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'SAMEORIGIN',
+    'Referrer-Policy': 'strict-origin-when-cross-origin'
+};
+
 function sendJson(res, code, obj) {
     const body = Buffer.from(JSON.stringify(obj), 'utf8');
     res.writeHead(code, {
+        ...SECURITY_HEADERS,
         'Content-Type': JSON_TYPE,
         'Content-Length': body.length,
         'Cache-Control': 'no-store',
@@ -1046,19 +1055,7 @@ function sendJson(res, code, obj) {
     res.end(body);
 }
 
-function clientIp(req) {
-    const raw = req.headers['x-real-ip'] || (req.headers['x-forwarded-for'] || '').split(',')[0] || req.socket.remoteAddress || '';
-    return String(raw).trim().replace(/^::ffff:/, '');
-}
-
-function isLocal(req) {
-    const ip = clientIp(req);
-    return ip === '127.0.0.1' || ip === '::1' || ip === 'localhost';
-}
-
-function requestIsSecure(req) {
-    return req.socket.encrypted === true || isLocal(req) || String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase() === 'https';
-}
+// clientIp / isLocal / requestIsSecure 在 ./request-info：转发头只信本机回环或 DC_TRUSTED_PROXY。
 
 async function readJsonSmall(req) {
     if (!String(req.headers['content-type'] || '').toLowerCase().startsWith('application/json')) {
@@ -1133,10 +1130,10 @@ function serveStatic(req, res) {
     let rel = decodeURIComponent((req.url || '/').split('?')[0]);
     if (rel === '/' || rel === '') rel = '/index.html';
     const file = path.resolve(SITE_DIR, '.' + rel);
-    if (!file.startsWith(SITE_DIR)) { res.writeHead(403); res.end('forbidden'); return; }
+    if (!file.startsWith(SITE_DIR)) { res.writeHead(403, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' }); res.end('forbidden'); return; }
     fs.readFile(file, (err, buf) => {
-        if (err) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('404'); return; }
-        res.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+        if (err) { res.writeHead(404, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' }); res.end('404'); return; }
+        res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-store' });
         res.end(buf);
     });
 }

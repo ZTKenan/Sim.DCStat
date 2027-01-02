@@ -10,6 +10,7 @@
     var API_BASE = 'https://wfsim.app';
     var ACCOUNT_URL = 'https://wfsim.app/account#oauth-access';
     var DOC_URL = 'https://github.com/magenie33/wfsim/blob/main/docs/OAUTH.md';
+    var SIMFLEET_URL = 'https://github.com/superexboom/simfleet';
     var META_KEY = 'wfsim-dc-self-v1';
     var DIALOG_KEY = 'wfsim-dc-self-dialog-v1';
     var TOKEN_KEY = 'wfsim-dc-self-token-v1';
@@ -116,22 +117,31 @@
     function makeError(kind, message) { var e = new Error(message); e.userKind = kind; e.userMessage = message; return e; }
     function userMessage(e) { return (e && (e.userMessage || e.message)) ? (e.userMessage || e.message) : '操作没有完成，请稍后再试。'; }
 
+    // 出站请求一律带超时：WFSim 接口 20 秒、本站接口 30 秒。超时按 network 失败处理并带 timeout 标记，提示语才分得开。
+    var API_TIMEOUT_MS = 20000, LOCAL_TIMEOUT_MS = 30000;
+    function fetchWithTimeout(url, init, ms) {
+        var ctl = typeof AbortController === 'function' ? new AbortController() : null;
+        var timer = ctl ? setTimeout(function () { ctl.abort(); }, ms) : null;
+        function done() { if (timer) clearTimeout(timer); }
+        return fetch(url, ctl ? Object.assign({}, init, { signal: ctl.signal }) : init).then(function (res) {
+            // 头到了正文卡住也要能超时：正文读完才算结束
+            return res.text().then(function (text) { return { res: res, text: text }; });
+        }).then(function (out) { done(); return out; }, function (err) { done(); throw err; });
+    }
     function apiRequest(path, token, options) {
         options = options || {};
         var headers = {};
         if (token) headers.Authorization = 'Bearer ' + token;
         if (options.body) headers['Content-Type'] = 'application/json';
-        return fetch(API_BASE + path, {
+        return fetchWithTimeout(API_BASE + path, {
             method: options.method || 'GET', headers: headers,
             body: options.body ? JSON.stringify(options.body) : undefined,
             credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer'
-        }).then(function (res) {
-            return res.text().then(function (text) {
-                var body = null;
-                try { body = JSON.parse(text); } catch (e) {}
-                return { httpOk: !!res.ok, status: res.status, body: body };
-            });
-        }).catch(function () { return { httpOk: false, status: 0, body: null, network: true }; });
+        }, API_TIMEOUT_MS).then(function (r) {
+            var body = null;
+            try { body = JSON.parse(r.text); } catch (e) {}
+            return { httpOk: !!r.res.ok, status: r.res.status, body: body };
+        }).catch(function (e) { return { httpOk: false, status: 0, body: null, network: true, timeout: !!(e && e.name === 'AbortError') }; });
     }
 
     async function loadOwnerData(token) {
@@ -146,7 +156,10 @@
         if (meR.status === 401 || conR.status === 401 || ledR.status === 401) {
             throw makeError('invalid', '授权无效、已过期或已被撤回。请重新创建或重新授权只读令牌。');
         }
-        if (meR.network || conR.network || ledR.network) throw makeError('network', '连接 WFSim 只读接口失败，请检查网络或稍后再试。');
+        if (meR.network || conR.network || ledR.network) {
+            if (meR.timeout || conR.timeout || ledR.timeout) throw makeError('network', 'WFSim 只读接口 ' + Math.round(API_TIMEOUT_MS / 1000) + ' 秒内没有响应，请稍后再试。');
+            throw makeError('network', '连接 WFSim 只读接口失败，请检查网络或稍后再试。');
+        }
         if (meR.status === 429 || conR.status === 429 || ledR.status === 429) throw makeError('rate', 'WFSim 接口返回请求过于频繁（429），请稍候再刷新。');
         var hasIdentity = !!(meR.httpOk && meR.body && meR.body.ok === true && typeof meR.body.username === 'string' && meR.body.username);
         if (meR.status === 403) hasIdentity = false;
@@ -237,6 +250,14 @@
         authNotice = ''; clearPending();
         if (!saved) notify('浏览器禁止了存储；这次连接仅在当前页面有效，刷新后需重连。', 4500);
         if (typeof hooks.onFirstRunSettled === 'function') hooks.onFirstRunSettled();
+        // 审读稿：具名用户授权身份后自动设为默认查看（静默，不弹提示）；由 shim 按用户名在榜单里找到本人
+        try {
+            var me = loaded.me || {};
+            if (!loaded.identityRestricted && me.named === true && typeof me.username === 'string' && me.username &&
+                window.__dcViewerAutoSet && typeof window.__dcViewerAutoSet.setByName === 'function') {
+                window.__dcViewerAutoSet.setByName(me.username);
+            }
+        } catch (e) {}
         closeSelfDialog();
         activateView();
         syncOwnerAfterLoad();
@@ -305,7 +326,7 @@
             notify('已通知 WFSim 撤销当前令牌并清除本机连接。', 4500);
             return { ok: true };
         }
-        var msg = '未能确认 WFSim 撤销（' + (r.network ? '网络不可用' : 'HTTP ' + r.status) + '）。请前往 WFSim 账户 → OAuth 与个人访问令牌里手动撤销。';
+        var msg = '未能确认 WFSim 撤销（' + (r.timeout ? '超过 ' + Math.round(API_TIMEOUT_MS / 1000) + ' 秒没有响应' : r.network ? '网络不可用' : 'HTTP ' + r.status) + '）。请前往 WFSim 账户 → OAuth 与个人访问令牌里手动撤销。';
         setBanner(msg, 'err');
         return { ok: false, error: msg };
     }
@@ -471,42 +492,48 @@
         el.id = 'dc-self-dialog'; el.hidden = true;
         el.innerHTML = [
             '<div class="dcs-modal" role="dialog" aria-modal="true" aria-labelledby="dc-self-dialog-title" aria-describedby="dc-self-dialog-sub">',
-            '<div class="dcs-modal-head"><div><h2 id="dc-self-dialog-title">个人数据与授权</h2>',
-            '<p class="dcs-modal-sub" id="dc-self-dialog-sub">只读授权 · 仅本人可见 · 点「公开数据」才会上传</p></div>',
+            '<div class="dcs-modal-head"><div><h2 id="dc-self-dialog-title">授权账户信息与积分历史</h2>',
+            '<p class="dcs-modal-sub" id="dc-self-dialog-sub">只读授权 · 默认仅本人可见 · 公开需另行开启</p></div>',
             '<button type="button" class="dcs-modal-x" id="dc-self-dialog-x" aria-label="关闭授权窗口">×</button></div>',
             '<div class="dcs-modal-scroll">',
             '<div id="dc-self-authmsg" class="dcs-authmsg" role="status" aria-live="polite"></div>',
-            '<div class="dcs-privnote"><b>这是只读的本人视图。</b> 用 WFSim 只读授权查看自己的小时账本。权限由你勾选：身份权限让本站知道 WFSim 提供的显示名和用户名，用于公开署名、拒绝追踪和清除数据；贡献权限用于读取官方小时账本。<b>不公开时</b>，账本只在此浏览器内存中绘图，不发送给本站，不进公共历史、榜单或排名。授权只允许读取，不等于同意公开；点「公开数据」才会把逐小时合计传到这里并公开。</div>',
+            // dc: 审读稿三——说明两段 + 三条权限要点，放在两个连接方式之前
+            '<div class="dcs-privnote"><p>您可以从WFSim向本站授权，解析您不同设备的积分历史，并管理您在本站服务器上存储的公开数据。授权完成后，您所看到的数据默认都只会保存在浏览器本地，不会自动上传到服务器。</p>',
+            '<p>WFSim提供身份（identity）和积分历史（contribution）的只读权限。身份权限将允许<b>本站</b>验证您在WFSim的身份；积分历史权限将允许<b>浏览器</b>获取您在WFSim的积分历史（默认不会上传到本站的服务器）。两项权限相互独立，您可以根据下面的业务需要，自行选择授权的权限。</p>',
+            '<ul class="dcs-scope-list">',
+            '<li>积分历史权限：在浏览器本地解析您账号下不同设备的积分增速，支持<a href="' + SIMFLEET_URL + '" target="_blank" rel="noopener noreferrer">simfleet</a>并发记录的自动合并。</li>',
+            '<li>身份权限：要求本站清除与您的账号相关的所有数据，或进一步要求本站不再记录与您的账号相关的任何历史数据。</li>',
+            '<li>同时授予两项权限：将积分历史上传至本站，或进一步在本站公开积分历史（支持手动与自动）；选择是否在本站匿名。</li>',
+            '</ul></div>',
             '<div id="dc-self-connected" hidden><div class="dcs-connected"><b id="dc-self-who"></b><small id="dc-self-how"></small>',
-            '<button type="button" class="dcs-btn primary" id="dc-self-open">打开个人数据与授权</button>',
-            '<button type="button" class="dcs-btn danger" id="dc-self-dialog-revoke">断开授权…</button></div>',
-            '<p class="dcs-help">断开授权后可选择是否同时通知 WFSim 撤销当前令牌；不自动撤销时，可自行前往 <a href="' + ACCOUNT_URL + '" target="_blank" rel="noopener noreferrer">WFSim 账户 → OAuth 与个人访问令牌</a> 管理。</p></div>',
+            '<div class="dcs-connected-btns">',
+            '<button type="button" class="dcs-btn primary" id="dc-self-open">查看我的账本</button>',
+            '<button type="button" class="dcs-btn" id="dc-self-dialog-localout">仅断开本机</button>',
+            '<button type="button" class="dcs-btn danger" id="dc-self-dialog-revoke">撤回当前令牌并断开</button></div></div>',
+            '<p class="dcs-help">撤回授权的方法：到 <a href="' + ACCOUNT_URL + '" target="_blank" rel="noopener noreferrer">WFSim 账户 → OAuth 与个人访问令牌</a> 撤销 Sim.DCStat 的应用授权或删除对应 PAT；也可以点上面的“撤回当前令牌并断开”。</p></div>',
             '<div id="dc-self-connect">',
+            '<p class="dcs-help dcs-validity">以下两种方式授权的效果相同，PAT授权的有效期最长1年，PKCE授权的有效期固定为30天。</p>',
             '<div class="dcs-tabs" role="tablist" aria-label="连接方式">',
             '<button type="button" class="dcs-tab" role="tab" id="dc-self-tab-pat" data-dcs-authtab="pat" aria-selected="true" aria-controls="dc-self-panel-pat">个人访问令牌（PAT）</button>',
-            '<button type="button" class="dcs-tab" role="tab" id="dc-self-tab-oauth" data-dcs-authtab="oauth" aria-selected="false" aria-controls="dc-self-panel-oauth">WFSim 授权（PKCE）</button></div>',
+            '<button type="button" class="dcs-tab" role="tab" id="dc-self-tab-oauth" data-dcs-authtab="oauth" aria-selected="false" aria-controls="dc-self-panel-oauth">第三方应用授权（PKCE）</button></div>',
             '<div class="dcs-tabpanel" id="dc-self-panel-pat" role="tabpanel" aria-labelledby="dc-self-tab-pat">',
             '<form id="dc-self-pat-form" autocomplete="off"><div class="dcs-field"><label for="dc-self-pat">只读个人访问令牌</label>',
-            '<div class="dcs-field-row"><input id="dc-self-pat" type="password" name="wfsim-pat" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="粘贴只读 PAT…" aria-describedby="dc-self-authmsg">',
-            '<button type="submit" class="dcs-btn primary" id="dc-self-pat-submit">连接并查看</button></div></div></form>',
-            '<p class="dcs-help">仅连接和私有查看时，令牌只会放在 Authorization 请求头里发给 WFSim 官方只读接口，不会进入网址、本站日志或公共历史。按你创建令牌时勾选的只读权限使用：<code>identity:read</code>（身份权限）与 <code>contribution:read</code>（贡献权限）；只有贡献权限也能在本地解析小时数据，但公开、拒绝追踪、清除数据都需要身份权限。点「公开数据」时，令牌才会再发给本站一次用于核对官方账本。</p></div>',
+            '<div class="dcs-field-row"><input id="dc-self-pat" type="password" name="wfsim-pat" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="wfsim_pat_…" aria-describedby="dc-self-authmsg">',
+            '<button type="submit" class="dcs-btn primary" id="dc-self-pat-submit">连接并解析</button></div></div></form>',
+            '<p class="dcs-help">前往 WFSim 账号设置 → <a href="' + ACCOUNT_URL + '" target="_blank" rel="noopener noreferrer">已连接的应用与访问令牌</a>，创建个人访问令牌：令牌名称自取（例如：“Sim.DCStat数据解析”），按需勾选权限、按需选择有效期。</p></div>',
             '<div class="dcs-tabpanel" id="dc-self-panel-oauth" role="tabpanel" aria-labelledby="dc-self-tab-oauth" hidden>',
-            '<div class="dcs-oauthbox"><p>用你在 WFSim 网站的已登录会话完成只读同意。Sim.DCStat 用已登记的回调地址（本机预览或 https://dc.jiuuvd.cn/contributors），不会接触主站 Cookie 或登录密码；授权码只在本机换取令牌。</p>',
-            '<div class="dcs-scopes" id="dc-self-scopes"><label class="dcs-check"><input type="checkbox" id="dc-self-scope-identity"><span><b>身份权限</b> <code>identity:read</code><small>让本站知道你的账号名与 WFSim 是否公开了用户名；用于公开署名、拒绝追踪和清除数据。只有贡献权限时无法管理本站留档。</small></span></label>',
-            '<label class="dcs-check"><input type="checkbox" id="dc-self-scope-contribution"><span><b>贡献权限</b> <code>contribution:read</code><small>读取你的官方小时积分账本并在浏览器本地绘图；用于公开数据的上传与增量更新。</small></span></label></div>',
-            '<p class="dcs-help" style="margin:6px 0 8px">请按需要勾选；WFSim 只会在你勾选的范围内授权。PKCE 获得的令牌只在 Sim.DCStat 使用，断开授权时可选择同时通知 WFSim 撤销。</p>',
-            '<button type="button" class="dcs-btn primary" id="dc-self-oauth-start">前往 WFSim 授权</button>',
-            '<div class="dcs-oauthoff" id="dc-self-oauth-off" hidden>当前网址不在已登记的回调范围内（本机 http://127.0.0.1:<端口> / http://localhost:<端口>，或 https://dc.jiuuvd.cn）。请在这个页面上使用只读 PAT。</div></div>',
-            '<p class="dcs-help">回调地址：<code id="dc-self-redirect"></code>（回调地址：本机预览用当前页面，线上固定为 https://dc.jiuuvd.cn/contributors；不经过第三方中转）。</p></div>',
-            '<label class="dcs-check"><input type="checkbox" id="dc-self-remember"><span>在本浏览器记住这次授权（默认不勾：只放本标签页的 sessionStorage，关闭标签即清除；勾选后写本机 localStorage。共享电脑请勿勾选。）</span></label>',
-            '<p class="dcs-help">连上后不会自动上传：账本先在浏览器本地解析并绘图；只有你点「公开数据」才会把逐小时合计保存到本站。管理入口在个人页底部。</p>',
-            '<p class="dcs-help">还没有令牌？到 <a href="' + ACCOUNT_URL + '" target="_blank" rel="noopener noreferrer">WFSim 账户 → OAuth 与个人访问令牌</a> 创建只读 PAT：名称自取，按需勾选权限并设有效期。完整协议见 <a href="' + DOC_URL + '" target="_blank" rel="noopener noreferrer">WFSim OAuth 文档</a>。</p>',
+            '<div class="dcs-oauthbox"><p>登录 wfsim.app 后，在下面复选框中选择将要授予的权限，然后点击按钮跳转到WFSim授权。使用该方式无需复制令牌。</p>',
+            '<div class="dcs-scopes" id="dc-self-scopes"><label class="dcs-check"><input type="checkbox" id="dc-self-scope-identity"><span>身份权限：允许<b>本站</b>验证您在WFSim的身份。</span></label>',
+            '<label class="dcs-check"><input type="checkbox" id="dc-self-scope-contribution"><span>积分历史权限：允许<b>浏览器</b>获取您在WFSim的积分历史。</span></label></div>',
+            '<button type="button" class="dcs-btn primary" id="dc-self-oauth-start">前往 WFSim 确认授权</button>',
+            '<div class="dcs-oauthoff" id="dc-self-oauth-off" hidden>回调无效：WFSim 未登记当前回调地址（<code id="dc-self-redirect"></code>），一键授权暂不可用，请向开发者反馈，并暂时改用 PAT 授权。</div></div></div>',
+            '<label class="dcs-check"><input type="checkbox" id="dc-self-remember"><span>在浏览器记住此授权（重新打开网页仍然可用）</span></label>',
             '</div></div>',
-            '<div class="dcs-modal-foot"><button type="button" class="dcs-btn dcs-ghost" id="dc-self-dialog-later">稍后再说</button></div>',
+            '<div class="dcs-modal-foot"><a href="' + ACCOUNT_URL + '" target="_blank" rel="noopener noreferrer">管理或撤回我的授权</a><button type="button" class="dcs-btn dcs-ghost" id="dc-self-dialog-later">稍后再说</button></div>',
             '</div>'
         ].join('');
         document.body.appendChild(el); dialog = el;
-        el.addEventListener('click', function (e) { if (e.target === el) closeSelfDialog(); });
+        // dc: 弹窗只能点 × 关闭，点遮罩空白不再关闭（审读稿规范）。
         $id('dc-self-dialog-x').addEventListener('click', closeSelfDialog);
         $id('dc-self-dialog-later').addEventListener('click', closeSelfDialog);
         $id('dc-self-tab-pat').addEventListener('click', function () { authTab = 'pat'; renderDialogState(); });
@@ -539,13 +566,17 @@
             connectToken(raw, 'pat', rem).then(function () { setAuthMessage('', ''); }).catch(function (e) { setAuthMessage(userMessage(e), 'err'); });
         });
         $id('dc-self-open').addEventListener('click', function () { closeSelfDialog(); activateView(); });
-        $id('dc-self-dialog-revoke').addEventListener('click', function () { openDisconnectConfirm(); });
-        document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && dialog && !dialog.hidden) { e.preventDefault(); e.stopPropagation(); closeSelfDialog(); } }, true);
+        // 「仅断开本机」：不通知 WFSim 撤销，只清本机令牌与本站按授权保存的留档。
+        $id('dc-self-dialog-localout').addEventListener('click', function () { disconnectSelfLocal({ revoke: false }).then(function () { renderDialogState(); }); });
+        // 「撤回当前令牌并断开」：先请求官方 revoke，成功后再断开。
+        $id('dc-self-dialog-revoke').addEventListener('click', function () { setAuthMessage('正在请求 WFSim 撤回当前令牌…', ''); revokeCurrent().then(function (r) { if (r.ok) setAuthMessage('已撤回当前令牌并断开本机连接。', 'ok'); else setAuthMessage(r.error || '撤回没有完成。', 'err'); renderDialogState(); }); });
+        // Esc 关窗；确认层叠在上面时让确认层自己处理，免得一次 Esc 关掉两层
+        document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && dialog && !dialog.hidden && !confirmUi) { e.preventDefault(); e.stopPropagation(); closeSelfDialog(); } }, true);
         return el;
     }
     function syncDialogBusy() {
         if (!dialog) return;
-        var btn = $id('dc-self-pat-submit'); if (btn) { btn.disabled = loadingConnect; btn.textContent = loadingConnect ? '读取账本中…' : '连接并查看'; }
+        var btn = $id('dc-self-pat-submit'); if (btn) { btn.disabled = loadingConnect; btn.textContent = loadingConnect ? '连接中…' : '连接并解析'; }
         var inp = $id('dc-self-pat'); if (inp) inp.disabled = loadingConnect;
     }
     function renderDialogState() {
@@ -557,8 +588,8 @@
         if (c) {
             var m = c.meta;
             $id('dc-self-who').textContent = m.label || '已授权的本人';
-            var scopeTxt = (m.hasIdentity === false) ? '仅贡献权限' : (m.hasContribution === false ? '仅身份权限' : '身份权限 + 贡献权限');
-            $id('dc-self-how').textContent = '已连接 · ' + (m.method === 'oauth' ? 'WFSim 只读 OAuth（PKCE）' : '只读个人访问令牌（PAT）') + ' · ' + scopeTxt + ' · ' + (m.remember ? '记住在此浏览器（localStorage）' : '只在本标签页（sessionStorage）');
+            $id('dc-self-how').textContent = '已连接 · ' + (m.method === 'oauth' ? '第三方应用授权' : '个人访问令牌授权') + ' · ' + (m.remember ? '记住在此浏览器（localStorage）' : '只在本标签页（sessionStorage）');
+            $id('dc-self-dialog-localout').hidden = false;
             $id('dc-self-dialog-revoke').hidden = false;
         } else {
             $id('dc-self-tab-pat').setAttribute('aria-selected', authTab === 'pat' ? 'true' : 'false');
@@ -568,7 +599,8 @@
             var avail = oauthAvailable();
             $id('dc-self-oauth-start').hidden = !avail;
             $id('dc-self-oauth-off').hidden = avail;
-            $id('dc-self-redirect').textContent = oauthAvailable() ? oauthRedirectUri() : '仅当页面在本机 http://127.0.0.1:<端口> / http://localhost:<端口> 或 https://dc.jiuuvd.cn 时启用';
+            // 审读稿：回调不可用时显示当前页面地址，让用户反馈给开发者
+            $id('dc-self-redirect').textContent = oauthRedirectUri();
         }
         syncDialogBusy();
     }
@@ -616,16 +648,20 @@
     function writeAutoSync(on) { try { var st = ls(); if (st) st.setItem(AUTOSYNC_KEY, on ? '1' : '0'); } catch (e) {} }
     function authHeader() { var c = getSelfConn(); return c && c.token ? { Authorization: 'Bearer ' + c.token } : {}; }
     function localPost(path, payload, headers) {
-        return fetch(path, { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json', 'Accept': 'application/json' }, headers || {}), body: JSON.stringify(payload || {}), credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' }).then(function (res) {
-            return res.text().then(function (text) { var body = null; try { body = JSON.parse(text); } catch (e) {} return { ok: res.ok && body && body.ok === true, status: res.status, body: body }; });
-        }).catch(function () { return { ok: false, status: 0, body: null, network: true }; });
+        return fetchWithTimeout(path, { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json', 'Accept': 'application/json' }, headers || {}), body: JSON.stringify(payload || {}), credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' }, LOCAL_TIMEOUT_MS).then(function (r) {
+            var body = null; try { body = JSON.parse(r.text); } catch (e) {} return { ok: r.res.ok && body && body.ok === true, status: r.res.status, body: body };
+        }).catch(function (e) { return { ok: false, status: 0, body: null, network: true, timeout: !!(e && e.name === 'AbortError') }; });
     }
     function ownerError(r) {
+        if (r && r.timeout) return '等了 ' + Math.round(LOCAL_TIMEOUT_MS / 1000) + ' 秒本站没有响应。请求可能已经生效，请刷新页面确认结果。';
         if (!r || r.network) return '连接本站失败，数据没有改动。请检查网络后再试。';
         var code = r.body && r.body.error;
+        if (code === 'missing_token') return '本站没有收到授权令牌（可能已断开），请重新连接后再试。';
         if (code === 'identity_required') return '这一步需要身份权限（identity:read）：请重新授权并勾选「身份权限」，才能让本站确认账号并管理本站留档。';
         if (code === 'opt_out_not_applicable') return '只有 WFSim 公开了用户名的账号才能拒绝追踪；匿名账号本来就不会被本站自动记录，也不需要这一步。';
         if (code === 'contribution_required') return '还需要贡献权限（contribution:read）才能读取官方小时账本。请重新授权并勾选「贡献权限」。';
+        if (code === 'upstream_invalid_identity') return 'WFSim 返回的身份信息无法识别，本站没有改动任何数据；请稍后重试，或重新授权。';
+        if (code === 'upstream_invalid_ledger') return 'WFSim 返回的官方账本无法解析，本站没有改动任何数据；请稍后再试。';
         if (code === 'invalid_token' || r.status === 401) return 'WFSim 授权无效或已过期，请重新连接后再试。';
         if (code === 'upstream_busy' || r.status === 429) return 'WFSim 现在限制了请求频率，请稍后再试。';
         if (code === 'upstream_unavailable' || r.status === 503) return 'WFSim 的账本服务暂时不可用，请稍后再试。';
@@ -801,7 +837,14 @@
     }
     // 通用确认弹层：用于清除数据、拒绝/取消拒绝追踪、断开授权；不使用浏览器原生 confirm。
     var confirmUi = null;
-    function closeConfirm() { if (confirmUi) { try { confirmUi.parentNode && confirmUi.parentNode.removeChild(confirmUi); } catch (e) { confirmUi.hidden = true; } confirmUi = null; } }
+    function closeConfirm() {
+        if (confirmUi) {
+            // Esc 监听挂在 document 上（焦点在弹窗外也能关），关窗时一起摘掉
+            if (confirmUi._dcEsc) { document.removeEventListener('keydown', confirmUi._dcEsc, true); confirmUi._dcEsc = null; }
+            try { confirmUi.parentNode && confirmUi.parentNode.removeChild(confirmUi); } catch (e) { confirmUi.hidden = true; }
+            confirmUi = null;
+        }
+    }
     function openConfirm(opts) {
         closeConfirm();
         var el = document.createElement('div'); el.className = 'dcs-confirm'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true');
@@ -823,7 +866,7 @@
         }
         function finish() { closeConfirm(); }
         cancel.addEventListener('click', finish);
-        el.addEventListener('click', function (ev) { if (ev.target === el) finish(); });
+        // dc: 确认层只能点按钮关闭，点遮罩空白不再关闭（审读稿规范）。
         ok.addEventListener('click', function () {
             if (ok.disabled || ok.getAttribute('aria-busy') === 'true') return;
             if (typeof opts.onOk === 'function') {
@@ -834,7 +877,8 @@
                 } else if (res !== false) finish();
             } else finish();
         });
-        el.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') { ev.preventDefault(); finish(); } }, true);
+        el._dcEsc = function (ev) { if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); finish(); } };
+        document.addEventListener('keydown', el._dcEsc, true);
         var focusEl = el.querySelector('[data-cf="cancel"]'); if (focusEl) focusEl.focus();
         return el;
     }
@@ -920,13 +964,18 @@
         });
     }
     function openDisconnectConfirm() {
+        // 审读稿：第三方应用授权（PKCE）断开时不显示“是否在上游撤回”的勾，直接通知 WFSim 撤销；PAT 保留勾选。
+        var conn = getSelfConn();
+        var isOauth = !!(conn && conn.meta && conn.meta.method === 'oauth');
         openConfirm({
             title: '断开授权', okText: '断开授权',
-            bodyHtml: '<p>将清除本机保存的令牌并关闭个人页，回到公开榜单。</p><p>是否同时通知 WFSim 撤销当前令牌？<b>默认不通知</b>，当前令牌仍在 WFSim 有效，之后可自行前往 WFSim 账户管理。若勾选，则先请求 WFSim 撤销当前令牌，成功后再断开；匿名授权账号在本站保存的数据会同时清除，已公开用户名的用户的公开榜单自动记录不受影响。</p><p><a href="' + ACCOUNT_URL + '" target="_blank" rel="noopener noreferrer">前往 WFSim 账户 → OAuth 与个人访问令牌管理 ↗</a></p>',
-            checkbox: { checked: false, label: '同时通知 WFSim 撤销当前令牌' },
+            bodyHtml: isOauth
+                ? '<p>将通知 WFSim 撤销当前令牌，并清除本机保存的令牌、关闭个人页，回到公开榜单。</p><p><a href="' + ACCOUNT_URL + '" target="_blank" rel="noopener noreferrer">前往 WFSim 账户 → OAuth 与个人访问令牌管理 ↗</a></p>'
+                : '<p>将清除本机保存的令牌并关闭个人页，回到公开榜单。</p><p>是否同时通知 WFSim 撤销当前令牌？<b>默认不通知</b>，当前令牌仍在 WFSim 有效，之后可自行前往 WFSim 账户管理。若勾选，则先请求 WFSim 撤销当前令牌，成功后再断开；匿名授权账号在本站保存的数据会同时清除，已公开用户名的用户的公开榜单自动记录不受影响。</p><p><a href="' + ACCOUNT_URL + '" target="_blank" rel="noopener noreferrer">前往 WFSim 账户 → OAuth 与个人访问令牌管理 ↗</a></p>',
+            checkbox: isOauth ? null : { checked: false, label: '同时通知 WFSim 撤销当前令牌' },
             onOk: function (ok, el) {
                 var chk = el.querySelector('#dcs-confirm-check');
-                var revoke = !!(chk && chk.checked);
+                var revoke = isOauth ? true : !!(chk && chk.checked);
                 ok.disabled = true;
                 return (async function () {
                     var res = await disconnectSelfLocal({ revoke: revoke });
@@ -1063,23 +1112,6 @@
         if (dc) dc.disabled = revokeBusy || refreshing;
     }
     function setOwnBusy(v) { revokeBusy = !!v; syncOwnBusy(); }
-    // 个人页顶栏直接复用公开图像的菜单功能；主题与关于只影响界面偏好。
-    function topAction(name) {
-        if (typeof hooks.onTopAction === 'function') { try { hooks.onTopAction(name); return; } catch (e) {} }
-        if (name === 'theme') {
-            if (window.__dcTheme && window.__dcTheme.toggle) { window.__dcTheme.toggle(); return; }
-            var cur = document.documentElement.getAttribute('data-dc-theme');
-            var next = cur === 'light' ? 'dark' : 'light';
-            document.documentElement.setAttribute('data-dc-theme', next);
-            try { localStorage.setItem('wfsim-dc-theme-v1', next); } catch (e) {}
-        }
-        else if (name === 'about') { var h = document.getElementById('hint'); if (h) h.classList.toggle('show'); }
-        else if (name === 'resetpanel') {
-            try { localStorage.removeItem('wfsim-hist-ui-v2'); } catch (e) {}
-            if (window.__dcReload) { window.__dcReload(); notify('已把公开图像的面板位置和大小恢复默认。', 2600); }
-            else location.reload();
-        }
-    }
     function returnFromSelf() {
         notify('已返回公开图像。授权仍只保存在本机；浏览器返回 / 前进也能在个人页与公开图像之间切换。', 3000);
         if (history.state && history.state.dcSelf) history.back(); else deactivateView();

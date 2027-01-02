@@ -32,7 +32,7 @@
     }
     function refreshEngineStyleMenu() {
         if (!engineStyleMi) return;
-        engineStyleMi.textContent = '引擎标记:' + engineStyleLabel(engineStyle);
+        engineStyleMi.textContent = '引擎标记：' + engineStyleLabel(engineStyle);
         engineStyleMi.style.color = engineStyle === 'off' ? '#8b93a3' : '#e8eaee';
     }
     function setEngineStyle(key, persist) {

@@ -1,21 +1,16 @@
 'use strict';
-/** 本地时间周一 08:00 / 每月 1 日 08:00：周榜、月榜清榜时刻。 */
+/** 周榜、月榜清榜时刻跟随 WFSim 的 UTC 日界：周一 00:00 UTC、每月 1 日 00:00 UTC（北京时间 08:00）。
+ *  一律按 UTC 算，不随服务器时区漂移；前端面板的周/月榜起点用同一口径。 */
+const DAY = 86400e3;
 function resetTimes(nowMs) {
     const d = new Date(nowMs);
-    const week = new Date(d);
-    week.setHours(8, 0, 0, 0);
-    const dow = week.getDay();
-    week.setDate(week.getDate() - (dow === 0 ? 6 : dow - 1));
-    let weekT = week.getTime();
-    if (nowMs < weekT) weekT -= 7 * 86400e3;
-    const month = new Date(d);
-    month.setHours(8, 0, 0, 0);
-    month.setDate(1);
-    let monthT = month.getTime();
-    if (nowMs < monthT) {
-        month.setMonth(month.getMonth() - 1);
-        monthT = month.getTime();
-    }
+    const y = d.getUTCFullYear(), m = d.getUTCMonth();
+    const today = Date.UTC(y, m, d.getUTCDate());
+    const dow = new Date(today).getUTCDay();   // 0 = 周日
+    let weekT = today - (dow === 0 ? 6 : dow - 1) * DAY;
+    if (nowMs < weekT) weekT -= 7 * DAY;
+    let monthT = Date.UTC(y, m, 1);
+    if (nowMs < monthT) monthT = Date.UTC(y, m - 1, 1);   // Date.UTC 自己处理跨年
     return { weekT, monthT };
 }
 

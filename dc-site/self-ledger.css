@@ -95,7 +95,11 @@ button.dcs-leg:hover{border-color:var(--line-strong,#303846);color:var(--text,#f
 .dcs-modal-sub{margin:0;color:var(--text-2,#a6adbb);font-size:12px}
 .dcs-modal-x{margin-left:auto;flex:none;padding:2px 9px;border:0;border-radius:8px;background:transparent;color:var(--muted,#8b93a3);font-size:20px;line-height:1.2;font-family:inherit;cursor:pointer}
 .dcs-modal-x:hover{background:var(--panel2,#1e222b);color:var(--text,#fff)}
-.dcs-modal-scroll{overflow-y:auto;padding:2px 22px 10px;flex:1 1 auto;scrollbar-width:thin}
+.dcs-modal-scroll{overflow-y:auto;padding:2px 22px 10px;flex:1 1 auto;scrollbar-width:thin;scrollbar-color:var(--line-strong,#303846) transparent}
+.dcs-modal-scroll::-webkit-scrollbar{width:8px}
+.dcs-modal-scroll::-webkit-scrollbar-track{background:transparent}
+.dcs-modal-scroll::-webkit-scrollbar-thumb{background:var(--line-strong,#303846);border-radius:8px}
+.dcs-modal-scroll::-webkit-scrollbar-button{display:none;width:0;height:0}
 .dcs-authmsg{display:none;margin:2px 0 11px;padding:8px 11px;border:1px solid rgba(232,195,122,.3);border-radius:9px;background:rgba(232,195,122,.08);color:var(--gold,#e8c37a);font-size:12px;line-height:1.65}
 .dcs-authmsg.show{display:block}
 .dcs-authmsg.err{border-color:rgba(240,138,138,.35);background:rgba(240,138,138,.09);color:var(--danger-soft,#f08a8a)}
@@ -126,8 +130,17 @@ button.dcs-leg:hover{border-color:var(--line-strong,#303846);color:var(--text,#f
 .dcs-connected{padding:10px 12px;border:1px solid var(--line,#262c36);border-radius:10px;background:var(--surface,#171a21)}
 .dcs-connected b{display:block;color:var(--text,#f2f4f8);font-size:14px}
 .dcs-connected small{display:block;margin-top:2px;color:var(--muted,#8b93a3);font-size:11.5px}
-.dcs-connected .dcs-btn{margin-top:10px}
+.dcs-connected-btns{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
+.dcs-connected-btns .dcs-btn{margin-top:0}
+.dcs-scope-list{margin:6px 0 0;padding-left:18px}
+.dcs-scope-list li{margin:4px 0}
+.dcs-privnote p{margin:0 0 6px}
+.dcs-privnote a{color:var(--accent,#4a9eff);text-decoration:none}
+.dcs-privnote a:hover{text-decoration:underline}
+.dcs-validity{margin:12px 0 -4px}
+/* 底栏：管理链接靠左，「稍后再说」靠右下（审读稿）；DOM 顺序链接在前、按钮在后 */
 .dcs-modal-foot{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:11px 22px 16px;border-top:1px solid var(--line,#252a33);flex:0 0 auto}
+.dcs-modal-foot .dcs-btn.dcs-ghost{margin-left:auto}
 .dcs-modal-foot .dcs-spacer{flex:1 1 auto}
 .dcs-modal-foot a{color:var(--muted,#8b93a3);font-size:11px;text-decoration:none}
 .dcs-modal-foot a:hover{color:var(--accent,#4a9eff)}
@@ -171,18 +184,7 @@ button.dcs-leg:hover{border-color:var(--line-strong,#303846);color:var(--text,#f
 .dcs-publiccard h3{margin:0 0 3px;color:var(--text,#e8eaee);font-size:12.5px;line-height:1.4;font-weight:650}
 .dcs-publiccard p{margin:0;color:var(--muted,#8b93a3);font-size:11px;line-height:1.65}
 .dcs-publiccard .dcs-btn{flex:0 0 auto;padding:6px 10px;font-size:11.5px}
-#dc-pub-dialog{position:fixed;inset:0;z-index:200020;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(8,10,14,.76);backdrop-filter:blur(4px)}
-#dc-pub-dialog[hidden],#dc-pub-dialog [hidden]{display:none!important}
-#dc-pub-dialog *{box-sizing:border-box}
-#dc-pub-dialog .dcs-modal{width:min(620px,100%)}
-.dcs-pub-list{margin:8px 0 9px;padding-left:20px;color:var(--text-2,#a6adbb);font-size:12px;line-height:1.8}
-.dcs-pub-list li{margin:4px 0}
-.dcs-pub-list b{color:var(--text,#e8eaee);font-weight:620}
-.dcs-pub-pre{margin:8px 0 10px;padding:8px 10px;border:1px solid rgba(232,195,122,.3);border-radius:8px;background:rgba(232,195,122,.075);color:var(--gold,#e8c37a);font-size:11.5px;line-height:1.7}
-.dcs-pub-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:10px 0 3px}
-#dc-pub-dialog .dcs-connected small{margin-top:4px;line-height:1.65}
-#dc-pub-dialog .dcs-help{margin:10px 0 6px}
-@media (max-width:600px){.dcs-publiccard{align-items:flex-start;flex-wrap:wrap;gap:8px}.dcs-pub-actions .dcs-btn{white-space:normal;flex:1 1 auto}.dcs-pub-list{font-size:11.5px;line-height:1.75}}
+@media (max-width:600px){.dcs-publiccard{align-items:flex-start;flex-wrap:wrap;gap:8px}}
 
 /* ---------------------------------------------------------------- 个人数据与授权（bb84432 后续改版） */
 .dcs-rankbadge{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;min-height:38px;padding:2px 9px 3px;border:1px solid rgba(var(--accent-rgb,74,158,255),.34);border-radius:9px;background:rgba(var(--accent-rgb,74,158,255),.10);line-height:1.08;flex:0 0 auto}

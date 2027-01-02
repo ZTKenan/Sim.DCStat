@@ -1852,6 +1852,12 @@ require('./patch74')({ replace: replace, transform: transform });
 require('./patch75')({ replace: replace });
 require('./patch76')({ replace: replace, transform: transform });
 require('./patch77')({ replace: replace, transform: transform });
+// 文案审读落地：平滑弹窗重排、隐藏联动、全角冒号、独立版选人窗对齐、版本 1.88（patch78）
+require('./patch78')({ replace: replace, transform: transform, standalone: STANDALONE });
+require('./patch79')({ replace: replace, standalone: STANDALONE });
+// 上线规格修正：图例转义、周/月榜日界改 UTC、独立版选人窗 Esc、删备注面板死代码、版本 1.90（patch80）
+require('./patch80')({ replace: replace, transform: transform, standalone: STANDALONE });
+require('./patch81')({ replace: replace, standalone: STANDALONE });
 
 const TARGET = STANDALONE ? OUT_STANDALONE : OUT;
 fs.writeFileSync(TARGET, code, 'utf8');

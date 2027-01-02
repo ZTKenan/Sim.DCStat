@@ -4,5 +4,7 @@ dc-server/*.log
 *.out.log
 *.err.log
 .tmp/
+# 本地暂存 / 冒烟测试用的脚本副本与状态，不是仓库内容
+.local/
 node_modules/
 .DS_Store
