@@ -265,3 +265,7 @@ window.__dcSetView = function (opts) {
 ## 补丁 82：历史优先用内存，localStorage 写不下时改存 gzip
 
 - **patch82**：网站版 30 天的历史 JSON 已经超过 localStorage 的 5MB 配额（实测 `/api/bootstrap` 5.39MB），写入失败后页面就没有历史可画、数据停在最后一次写成功的时刻，清除站点数据后也画不出曲线。改法：① `shim.js` 把服务端取回的历史同时放进 `window.__dcHistory`（内存），所有 `readHistory()` 优先读内存；② 明文写入超配额时改用 `CompressionStream('gzip')` 存到 `wfsim-contrib-history-v2-gz`（约 0.5MB），启动时异步解压；③ 脚本 `loadHistory()` 优先取 `window.__dcHistory`。版本号 1.91 → 1.92。
+
+## 补丁 83：独立版选人窗可拖动、三榜分列对齐、列表滚动条
+
+- **patch83**（仅独立版）：独立版「设置默认查看的用户」弹窗的标题栏可按住拖动（限制在视口内）；每一行的总/周/月积分改为固定列宽并各自对齐；改为只在用户列表区域滚动并套用同色系细滚动条（Firefox 用 scrollbar-color，Chromium 用 ::-webkit-scrollbar）。版本号 1.92 → 1.93。

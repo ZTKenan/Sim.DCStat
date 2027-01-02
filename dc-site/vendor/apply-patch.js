@@ -1859,6 +1859,8 @@ require('./patch79')({ replace: replace, standalone: STANDALONE });
 require('./patch80')({ replace: replace, transform: transform, standalone: STANDALONE });
 require('./patch81')({ replace: replace, standalone: STANDALONE });
 require('./patch82')({ replace: replace, standalone: STANDALONE });
+// 独立版选人窗：可拖动、三榜积分分列对齐、滚动条只包住用户列表（patch83）
+require('./patch83')({ replace: replace, standalone: STANDALONE });
 
 const TARGET = STANDALONE ? OUT_STANDALONE : OUT;
 fs.writeFileSync(TARGET, code, 'utf8');

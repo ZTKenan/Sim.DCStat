@@ -7,13 +7,13 @@
 // @grant        GM_xmlhttpRequest
 // @connect      cdn.wfsim.app
 // @connect      dc.jiuuvd.cn
-// @version      1.92
+// @version      1.93
 // @description  Sim.DCStat · 基于 WFSim 公开贡献者数据的积分统计工具：增速、分差、泳道、积分分布等。读取 https://cdn.wfsim.app/stats/contributors.json
 // ==/UserScript==
 
 // ================= 版本约定 =================
 // 文件名保持不变（避免浏览器内容监听失效、以及被当成另一个脚本重复导入）；
-// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.92
+// 版本号只维护 @version，每次改动递增 0.01。当前 @version: 1.93
 // ============================================
 
 
@@ -10309,13 +10309,47 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                 if (old) { if (old._dcEsc) document.removeEventListener('keydown', old._dcEsc, true); old.remove(); }
                 var dlg = document.createElement('div'); dlg.id = 'dc-standalone-viewer-dialog';
                 dlg.style.cssText = 'position:fixed;inset:0;z-index:100003;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px';
-                var box = document.createElement('div'); box.style.cssText = 'width:min(420px,100%);max-height:min(520px,86vh);overflow:auto;background:var(--panel3,#12151b);color:var(--text,#e8eaee);border:1px solid var(--line-strong,#2c323d);border-radius:12px;padding:14px;font:13px/1.5 system-ui,sans-serif';
-                box.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px"><b>设置默认查看的用户</b><button type="button" data-dc-close style="background:none;border:0;color:var(--text-2,#a6adbb);font-size:18px;cursor:pointer">×</button></div>' +
+                var box = document.createElement('div'); box.style.cssText = 'position:relative;display:flex;flex-direction:column;width:min(420px,100%);max-height:min(520px,86vh);overflow:hidden;background:var(--panel3,#12151b);color:var(--text,#e8eaee);border:1px solid var(--line-strong,#2c323d);border-radius:12px;padding:14px;font:13px/1.5 system-ui,sans-serif';
+                box.innerHTML = '<div id="dc-standalone-viewer-head" style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;cursor:move;user-select:none;touch-action:none"><b>设置默认查看的用户</b><button type="button" data-dc-close style="background:none;border:0;color:var(--text-2,#a6adbb);font-size:18px;cursor:pointer">×</button></div>' +
                     '<p style="margin:0 0 8px;color:var(--text-2,#a6adbb);font-size:11.5px">选择后默认查看该用户；列表记录全部公开具名用户。</p>' +
                     '<input id="dc-standalone-viewer-search" type="search" placeholder="输入用户名" style="width:100%;box-sizing:border-box;padding:7px 9px;border-radius:8px;border:1px solid var(--line,#2c323d);background:var(--panel2,#171a21);color:var(--text,#e8eaee);font:12px system-ui">' +
-                    '<div id="dc-standalone-viewer-list" style="margin-top:8px"></div>' +
-                    '<div style="margin-top:8px;text-align:right"><button type="button" id="dc-standalone-viewer-clear" style="background:none;border:1px solid var(--line,#2c323d);color:var(--text-2,#a6adbb);border-radius:8px;padding:5px 9px;cursor:pointer;font:12px system-ui">清除默认查看</button></div>';
+                    '<div id="dc-standalone-viewer-list" style="margin-top:8px;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-right:2px"></div>' +
+                    '<div style="margin-top:8px;text-align:right;flex:none"><button type="button" id="dc-standalone-viewer-clear" style="background:none;border:1px solid var(--line,#2c323d);color:var(--text-2,#a6adbb);border-radius:8px;padding:5px 9px;cursor:pointer;font:12px system-ui">清除默认查看</button></div>' +
+                    '<style>#dc-standalone-viewer-list{scrollbar-width:thin;scrollbar-color:var(--line-strong,#3a4250) transparent}#dc-standalone-viewer-list::-webkit-scrollbar{width:8px;height:8px}#dc-standalone-viewer-list::-webkit-scrollbar-track{background:transparent}#dc-standalone-viewer-list::-webkit-scrollbar-thumb{background:var(--line-strong,#3a4250);border-radius:8px;border:2px solid transparent;background-clip:content-box}#dc-standalone-viewer-list::-webkit-scrollbar-thumb:hover{background:var(--text-2,#a6adbb);background-clip:content-box}</style>';
                 dlg.appendChild(box); document.documentElement.appendChild(dlg);
+                (function () {
+                    var head = box.querySelector('#dc-standalone-viewer-head');
+                    if (!head) return;
+                    var dragState = null;
+                    function currentOffset() {
+                        var m = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)/.exec(box.style.transform || '');
+                        return m ? [parseFloat(m[1]), parseFloat(m[2])] : [0, 0];
+                    }
+                    head.addEventListener('pointerdown', function (ev) {
+                        if (ev.button !== 0) return;
+                        if (ev.target && ev.target.closest && ev.target.closest('[data-dc-close]')) return;
+                        var r = box.getBoundingClientRect(), off = currentOffset();
+                        dragState = { x: ev.clientX, y: ev.clientY, offX: off[0], offY: off[1], baseL: r.left - off[0], baseT: r.top - off[1], w: r.width, h: r.height };
+                        try { head.setPointerCapture(ev.pointerId); } catch (e) {}
+                        ev.preventDefault();
+                    });
+                    head.addEventListener('pointermove', function (ev) {
+                        if (!dragState) return;
+                        var dx = dragState.offX + (ev.clientX - dragState.x);
+                        var dy = dragState.offY + (ev.clientY - dragState.y);
+                        var minX = 4 - dragState.baseL, maxX = window.innerWidth - dragState.w - 4 - dragState.baseL;
+                        var minY = 4 - dragState.baseT, maxY = window.innerHeight - dragState.h - 4 - dragState.baseT;
+                        if (maxX < minX) maxX = minX;
+                        if (maxY < minY) maxY = minY;
+                        dx = Math.max(minX, Math.min(maxX, dx));
+                        dy = Math.max(minY, Math.min(maxY, dy));
+                        box.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
+                    });
+                    function endDrag() { dragState = null; }
+                    head.addEventListener('pointerup', endDrag);
+                    head.addEventListener('pointercancel', endDrag);
+                    head.addEventListener('lostpointercapture', endDrag);
+                })();
                 var list = box.querySelector('#dc-standalone-viewer-list'), inp = box.querySelector('#dc-standalone-viewer-search');
                 function draw() {
                     var q = dcStandaloneKeyFor(inp.value);
@@ -10327,9 +10361,9 @@ var dcW3 = Math.max(380, ow + (e.clientX - sx));
                     list.innerHTML = rows.length ? rows.map(function (r) {
                         var cur = dcStandaloneKeyFor(r.name) === dcStandaloneKeyFor(dcStandaloneViewerName);
                         function cell(lbl, val, on) {
-                            return '<span style="white-space:nowrap;' + (on ? 'color:var(--text,#e8eaee);font-weight:700;' : 'color:var(--text-2,#a6adbb);') + '">' + lbl + ' ' + fmtAxis(val || 0) + '</span>';
+                            return '<span style="display:flex;align-items:baseline;justify-content:space-between;gap:4px;min-width:0;white-space:nowrap;font-size:11px;font-variant-numeric:tabular-nums;' + (on ? 'color:var(--text,#e8eaee);font-weight:700;' : 'color:var(--text-2,#a6adbb);') + '">' + lbl + '<b style="font-weight:inherit;text-align:right;flex:1 1 auto">' + fmtAxis(val || 0) + '</b></span>';
                         }
-                        return '<button type="button" data-dc-pick="' + encodeURIComponent(r.name) + '" style="display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;text-align:left;padding:6px 8px;margin:2px 0;border:1px solid ' + (cur ? 'var(--accent,#4a9eff)' : 'transparent') + ';border-radius:7px;background:var(--panel2,#171a21);color:var(--text,#e8eaee);cursor:pointer;font:12px system-ui"><span>' + dcEscHtml(r.name) + '</span><span style="display:flex;gap:8px;font-size:11px;font-variant-numeric:tabular-nums">' + cell('总', r.points, sc === 'total') + cell('周', r.week, sc === 'week') + cell('月', r.recent, sc === 'month') + '</span></button>';
+                        return '<button type="button" data-dc-pick="' + encodeURIComponent(r.name) + '" style="display:grid;grid-template-columns:minmax(0,1fr) 72px 72px 72px;align-items:center;gap:6px;width:100%;box-sizing:border-box;text-align:left;padding:6px 8px;margin:2px 0;border:1px solid ' + (cur ? 'var(--accent,#4a9eff)' : 'transparent') + ';border-radius:7px;background:var(--panel2,#171a21);color:var(--text,#e8eaee);cursor:pointer;font:12px system-ui"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + dcEscHtml(r.name) + '</span>' + cell('总', r.points, sc === 'total') + cell('周', r.week, sc === 'week') + cell('月', r.recent, sc === 'month') + '</button>';
                     }).join('') : '<div style="padding:8px;color:var(--muted,#8b93a3);font-size:12px">当前榜单里没有匹配的公开用户。</div>';
                 }
                 function choose(name) {
